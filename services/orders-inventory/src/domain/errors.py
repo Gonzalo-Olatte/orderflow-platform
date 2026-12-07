@@ -1,0 +1,33 @@
+"""Errores de dominio de orders-inventory."""
+
+
+class DomainError(Exception):
+    """Base de todas las violaciones de reglas de negocio."""
+
+
+class InvalidSkuError(DomainError):
+    """El SKU no cumple el formato permitido."""
+
+
+class InvalidQuantityError(DomainError):
+    """La cantidad es negativa, no entera o no es válida para la operación."""
+
+
+class InvalidMoneyError(DomainError):
+    """El importe o la moneda no son válidos."""
+
+
+class CurrencyMismatchError(DomainError):
+    """Se intentó operar importes con monedas distintas."""
+
+
+class InvalidProductError(DomainError):
+    """Los datos del producto no son válidos."""
+
+
+class InsufficientStockError(DomainError):
+    """No hay stock disponible suficiente para la operación."""
+
+
+class InvalidStockOperationError(DomainError):
+    """La operación dejaría el stock en un estado inconsistente."""

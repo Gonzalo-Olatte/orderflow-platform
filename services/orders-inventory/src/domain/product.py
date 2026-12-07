@@ -1,0 +1,148 @@
+"""Agregado Product y su value object Stock."""
+
+from dataclasses import dataclass
+
+from src.domain.errors import (
+    InsufficientStockError,
+    InvalidProductError,
+    InvalidQuantityError,
+    InvalidStockOperationError,
+)
+from src.domain.value_objects import Money, Quantity, Sku
+
+_MAX_NAME_LENGTH = 120
+
+
+def _require_positive(quantity: Quantity, operation: str) -> None:
+    if quantity.is_zero:
+        raise InvalidQuantityError(f"La cantidad a {operation} debe ser mayor que cero")
+
+
+@dataclass(frozen=True, slots=True)
+class Stock:
+    """Existencias de un producto.
+
+    Invariante: ``reserved <= on_hand``, por lo que ``available`` nunca es negativo.
+    Cada operación devuelve un nuevo Stock; nunca muta el actual.
+    """
+
+    on_hand: Quantity
+    reserved: Quantity
+
+    def __post_init__(self) -> None:
+        if self.reserved > self.on_hand:
+            raise InvalidStockOperationError(
+                f"Lo reservado ({self.reserved}) supera las existencias ({self.on_hand})"
+            )
+
+    @classmethod
+    def empty(cls) -> "Stock":
+        return cls(on_hand=Quantity.zero(), reserved=Quantity.zero())
+
+    @property
+    def available(self) -> Quantity:
+        return self.on_hand - self.reserved
+
+    def increase(self, quantity: Quantity) -> "Stock":
+        _require_positive(quantity, "ingresar")
+        return Stock(on_hand=self.on_hand + quantity, reserved=self.reserved)
+
+    def decrease(self, quantity: Quantity) -> "Stock":
+        _require_positive(quantity, "retirar")
+        if quantity > self.available:
+            raise InsufficientStockError(
+                f"No se pueden retirar {quantity} unidades: disponibles {self.available}"
+            )
+        return Stock(on_hand=self.on_hand - quantity, reserved=self.reserved)
+
+    def reserve(self, quantity: Quantity) -> "Stock":
+        _require_positive(quantity, "reservar")
+        if quantity > self.available:
+            raise InsufficientStockError(
+                f"No se pueden reservar {quantity} unidades: disponibles {self.available}"
+            )
+        return Stock(on_hand=self.on_hand, reserved=self.reserved + quantity)
+
+    def release(self, quantity: Quantity) -> "Stock":
+        _require_positive(quantity, "liberar")
+        if quantity > self.reserved:
+            raise InvalidStockOperationError(
+                f"No se pueden liberar {quantity} unidades: reservadas {self.reserved}"
+            )
+        return Stock(on_hand=self.on_hand, reserved=self.reserved - quantity)
+
+
+class Product:
+    """Raíz de agregado: un producto vendible con su precio y existencias.
+
+    Toda modificación de stock pasa por este agregado para que las reglas
+    (nunca negativo, no reservar más de lo disponible) se apliquen en un solo lugar.
+    """
+
+    __slots__ = ("_name", "_price", "_sku", "_stock")
+
+    def __init__(self, sku: Sku, name: str, price: Money, stock: Stock | None = None) -> None:
+        self._sku = sku
+        self._name = self._validate_name(name)
+        self._price = price
+        self._stock = stock if stock is not None else Stock.empty()
+
+    @staticmethod
+    def _validate_name(name: str) -> str:
+        cleaned = name.strip()
+        if not cleaned:
+            raise InvalidProductError("El nombre del producto no puede estar vacío")
+        if len(cleaned) > _MAX_NAME_LENGTH:
+            raise InvalidProductError(
+                f"El nombre del producto supera {_MAX_NAME_LENGTH} caracteres"
+            )
+        return cleaned
+
+    @property
+    def sku(self) -> Sku:
+        return self._sku
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def price(self) -> Money:
+        return self._price
+
+    @property
+    def stock(self) -> Stock:
+        return self._stock
+
+    @property
+    def available(self) -> Quantity:
+        return self._stock.available
+
+    def rename(self, name: str) -> None:
+        self._name = self._validate_name(name)
+
+    def change_price(self, price: Money) -> None:
+        self._price = price
+
+    def increase_stock(self, quantity: Quantity) -> None:
+        self._stock = self._stock.increase(quantity)
+
+    def decrease_stock(self, quantity: Quantity) -> None:
+        self._stock = self._stock.decrease(quantity)
+
+    def reserve(self, quantity: Quantity) -> None:
+        self._stock = self._stock.reserve(quantity)
+
+    def release(self, quantity: Quantity) -> None:
+        self._stock = self._stock.release(quantity)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Product):
+            return NotImplemented
+        return self._sku == other._sku
+
+    def __hash__(self) -> int:
+        return hash(self._sku)
+
+    def __repr__(self) -> str:
+        return f"Product(sku={self._sku.value!r}, available={self.available.value})"
