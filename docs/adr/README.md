@@ -1,0 +1,10 @@
+# Architecture Decision Records
+
+Registro de las decisiones de arquitectura de OrderFlow. Cada ADR documenta contexto, decisión,
+alternativas consideradas y consecuencias.
+
+| ADR | Título | Estado |
+|-----|--------|--------|
+| 0001 | Persistencia políglota (PostgreSQL + MongoDB) | Pendiente |
+| 0002 | Arquitectura Hexagonal + DDD | Pendiente |
+| 0003 | Consistencia eventual con RabbitMQ | Pendiente |
