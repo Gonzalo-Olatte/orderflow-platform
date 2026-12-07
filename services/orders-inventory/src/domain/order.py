@@ -5,7 +5,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
+from src.domain.aggregate import AggregateRoot
 from src.domain.errors import InvalidOrderError, InvalidOrderTransitionError
+from src.domain.events import OrderCancelled, OrderCreated, OrderLineSnapshot
 from src.domain.value_objects import Money, Quantity, Sku
 
 
@@ -60,11 +62,14 @@ _ALLOWED_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
 }
 
 
-class Order:
+class Order(AggregateRoot):
     """Raíz de agregado de una orden.
 
     Reglas: al menos una línea, un SKU por línea, una sola moneda y solo transiciones
     PENDING -> CONFIRMED, PENDING -> CANCELLED y CONFIRMED -> CANCELLED.
+
+    El constructor reconstruye una orden existente (por ejemplo, desde la base de datos)
+    sin emitir eventos; ``Order.create`` crea una orden nueva y registra ``OrderCreated``.
     """
 
     __slots__ = ("_id", "_lines", "_status")
@@ -75,9 +80,23 @@ class Order:
         lines: Iterable[OrderLine],
         status: OrderStatus = OrderStatus.PENDING,
     ) -> None:
+        super().__init__()
         self._id = order_id
         self._lines = self._validate_lines(tuple(lines))
         self._status = status
+
+    @classmethod
+    def create(cls, order_id: OrderId, lines: Iterable[OrderLine]) -> "Order":
+        order = cls(order_id, lines)
+        order._record(
+            OrderCreated(
+                order_id=str(order_id),
+                lines=order._snapshot(),
+                total=str(order.total.amount),
+                currency=order.currency,
+            )
+        )
+        return order
 
     @staticmethod
     def _validate_lines(lines: tuple[OrderLine, ...]) -> tuple[OrderLine, ...]:
@@ -126,6 +145,17 @@ class Order:
 
     def cancel(self) -> None:
         self._transition_to(OrderStatus.CANCELLED)
+        self._record(OrderCancelled(order_id=str(self._id), released=self._snapshot()))
+
+    def _snapshot(self) -> tuple[OrderLineSnapshot, ...]:
+        return tuple(
+            OrderLineSnapshot(
+                sku=line.sku.value,
+                quantity=line.quantity.value,
+                unit_price=str(line.unit_price.amount),
+            )
+            for line in self._lines
+        )
 
     def _transition_to(self, target: OrderStatus) -> None:
         if target not in _ALLOWED_TRANSITIONS[self._status]:
