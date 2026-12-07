@@ -40,6 +40,15 @@ orderflow-platform/
 - `QA`: validación integral previa a producción.
 - `development`: integración de funcionalidades.
 
+Las tres ramas están protegidas con el ruleset de GitHub versionado en
+[`.github/rulesets/ramas-protegidas.json`](.github/rulesets/ramas-protegidas.json), sin excepciones para nadie:
+
+- Todo cambio entra por Pull Request; no se permiten pushes directos.
+- El check `CI` (Ruff, mypy y Pytest con cobertura 100%) debe estar en verde y la rama, al día con su destino.
+- Las conversaciones de revisión deben quedar resueltas.
+- No se permite force-push ni borrar la rama.
+- Métodos de merge: squash para `feature/` y `fix/`; merge commit para promover `development` → `QA` → `master`.
+
 ## Comandos
 
 El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker` y `uv`):
