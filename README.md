@@ -19,6 +19,8 @@ orderflow-platform/
 ├── docs/
 │   └── adr/                Decisiones de arquitectura
 ├── docker-compose.yml      PostgreSQL, MongoDB y RabbitMQ
+├── Makefile                Comandos up, down, lint, format y test
+├── ruff.toml               Configuración común de Ruff
 ├── .env.example            Variables de entorno de referencia
 └── README.md
 ```
@@ -38,11 +40,25 @@ orderflow-platform/
 - `QA`: validación integral previa a producción.
 - `development`: integración de funcionalidades.
 
+## Comandos
+
+El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker` y `uv`):
+
+| Comando       | Qué hace                                                              |
+|---------------|-----------------------------------------------------------------------|
+| `make up`     | Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy.  |
+| `make down`   | Detiene la infraestructura (los volúmenes se conservan).              |
+| `make lint`   | Ruff (lint y formato) y mypy en cada servicio.                        |
+| `make format` | Aplica las correcciones automáticas de Ruff y formatea el código.     |
+| `make test`   | Ejecuta Pytest en cada servicio.                                      |
+
+`make` sin argumentos muestra esta lista. Cada comando se detiene en el primer servicio que falla.
+
 ## Calidad de código
 
 Cada servicio Python es un proyecto [uv](https://docs.astral.sh/uv/) independiente (Python 3.12) con su
 `pyproject.toml` y `uv.lock`. Ruff hereda la configuración común de [`ruff.toml`](ruff.toml) y mypy corre en
-modo `strict`. Desde la carpeta de cada servicio:
+modo `strict`. `make lint` y `make test` recorren todos los servicios; para uno solo, desde su carpeta:
 
 ```bash
 uv run ruff check .
