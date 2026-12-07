@@ -33,7 +33,7 @@ def place_order(
         OrderLine(sku=sku, quantity=quantity, unit_price=_product_for(sku, products).price)
         for sku, quantity in items
     ]
-    order = Order(order_id, lines)
+    order = Order.create(order_id, lines)
     for line in order.lines:
         product = products[line.sku]
         if line.quantity > product.available:

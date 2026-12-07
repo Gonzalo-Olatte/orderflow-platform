@@ -2,12 +2,14 @@
 
 from dataclasses import dataclass
 
+from src.domain.aggregate import AggregateRoot
 from src.domain.errors import (
     InsufficientStockError,
     InvalidProductError,
     InvalidQuantityError,
     InvalidStockOperationError,
 )
+from src.domain.events import StockAdjusted
 from src.domain.value_objects import Money, Quantity, Sku
 
 _MAX_NAME_LENGTH = 120
@@ -72,16 +74,19 @@ class Stock:
         return Stock(on_hand=self.on_hand, reserved=self.reserved - quantity)
 
 
-class Product:
+class Product(AggregateRoot):
     """Raíz de agregado: un producto vendible con su precio y existencias.
 
     Toda modificación de stock pasa por este agregado para que las reglas
     (nunca negativo, no reservar más de lo disponible) se apliquen en un solo lugar.
+    Los ajustes de existencias (ingreso y retiro) registran un evento ``StockAdjusted``;
+    las reservas y liberaciones quedan reflejadas en los eventos de la orden.
     """
 
     __slots__ = ("_name", "_price", "_sku", "_stock")
 
     def __init__(self, sku: Sku, name: str, price: Money, stock: Stock | None = None) -> None:
+        super().__init__()
         self._sku = sku
         self._name = self._validate_name(name)
         self._price = price
@@ -126,9 +131,22 @@ class Product:
 
     def increase_stock(self, quantity: Quantity) -> None:
         self._stock = self._stock.increase(quantity)
+        self._record_adjustment(quantity.value)
 
     def decrease_stock(self, quantity: Quantity) -> None:
         self._stock = self._stock.decrease(quantity)
+        self._record_adjustment(-quantity.value)
+
+    def _record_adjustment(self, change: int) -> None:
+        self._record(
+            StockAdjusted(
+                sku=self._sku.value,
+                change=change,
+                on_hand=self._stock.on_hand.value,
+                reserved=self._stock.reserved.value,
+                available=self._stock.available.value,
+            )
+        )
 
     def reserve(self, quantity: Quantity) -> None:
         self._stock = self._stock.reserve(quantity)
