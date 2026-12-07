@@ -31,3 +31,15 @@ class InsufficientStockError(DomainError):
 
 class InvalidStockOperationError(DomainError):
     """La operación dejaría el stock en un estado inconsistente."""
+
+
+class InvalidOrderError(DomainError):
+    """La orden o alguna de sus líneas no es válida."""
+
+
+class InvalidOrderTransitionError(DomainError):
+    """El cambio de estado no está permitido desde el estado actual."""
+
+
+class ProductNotFoundError(DomainError):
+    """La orden referencia un SKU que no existe en el catálogo."""
