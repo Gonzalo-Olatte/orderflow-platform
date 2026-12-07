@@ -26,6 +26,12 @@ files = ["src", "tests"]
 warn_unreachable = true
 pretty = true
 
+# Los tests se tipan de forma opcional (igual que en Ruff), pero mypy sigue revisando su cuerpo.
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
