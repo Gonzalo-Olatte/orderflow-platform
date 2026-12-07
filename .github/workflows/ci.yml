@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [development, QA, master]
+  push:
+    branches: [development, QA, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python · ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [orders-inventory, audit-catalog]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: services/${{ matrix.service }}/uv.lock
+
+      - name: Instalar dependencias (lockfile)
+        run: uv sync --locked
+
+      - name: Ruff lint
+        run: uv run ruff check . --output-format=github
+
+      - name: Ruff formato
+        run: uv run ruff format --check .
+
+      - name: mypy
+        run: uv run mypy
+
+      - name: Pytest
+        run: uv run pytest
+
+  compose:
+    name: Docker Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validar docker-compose.yml
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+  ci:
+    name: CI
+    if: always()
+    needs: [python, compose]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resultado
+        run: |
+          echo "python:  ${{ needs.python.result }}"
+          echo "compose: ${{ needs.compose.result }}"
+          test "${{ needs.python.result }}" = "success"
+          test "${{ needs.compose.result }}" = "success"
