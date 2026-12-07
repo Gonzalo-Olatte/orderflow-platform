@@ -38,6 +38,19 @@ orderflow-platform/
 - `QA`: validación integral previa a producción.
 - `development`: integración de funcionalidades.
 
+## Calidad de código
+
+Cada servicio Python es un proyecto [uv](https://docs.astral.sh/uv/) independiente (Python 3.12) con su
+`pyproject.toml` y `uv.lock`. Ruff hereda la configuración común de [`ruff.toml`](ruff.toml) y mypy corre en
+modo `strict`. Desde la carpeta de cada servicio:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
 ## Configuración local
 
 ```bash
