@@ -18,6 +18,7 @@ orderflow-platform/
 ├── frontend/               Panel web · Angular + TypeScript
 ├── docs/
 │   └── adr/                Decisiones de arquitectura
+├── docker-compose.yml      PostgreSQL, MongoDB y RabbitMQ
 ├── .env.example            Variables de entorno de referencia
 └── README.md
 ```
@@ -42,3 +43,24 @@ orderflow-platform/
 ```bash
 cp .env.example .env
 ```
+
+## Infraestructura local
+
+`docker-compose.yml` levanta los servicios de infraestructura con healthchecks. Puertos y credenciales
+se leen desde `.env`, y los puertos se publican solo en `127.0.0.1`.
+
+```bash
+docker compose up -d --wait   # espera a que los tres servicios estén healthy
+docker compose ps             # estado y puertos
+docker compose down           # detiene (añade -v para borrar los volúmenes)
+```
+
+| Servicio   | Imagen                            | Puerto (`.env`)                                  | Uso                                  |
+|------------|-----------------------------------|--------------------------------------------------|--------------------------------------|
+| PostgreSQL | `postgres:17-alpine`              | `POSTGRES_PORT` (5432)                           | Stock y órdenes (`orders-inventory`) |
+| MongoDB    | `mongo:8.0`                       | `MONGO_PORT` (27017)                             | Auditoría y catálogo (`audit-catalog`) |
+| RabbitMQ   | `rabbitmq:4.1-management-alpine`  | `RABBITMQ_PORT` (5672), `RABBITMQ_MANAGEMENT_PORT` (15672) | Eventos de dominio           |
+
+Panel de gestión de RabbitMQ: <http://localhost:15672> (usuario y contraseña de `.env`).
+
+Si un puerto ya está ocupado en tu máquina, cámbialo en `.env` (por ejemplo `POSTGRES_PORT=5433`).
