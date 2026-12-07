@@ -7,8 +7,11 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "aio-pika>=10.2.3",
     "mypy>=2.4.1",
+    "pymongo>=4.20.2",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
 ]
 
@@ -35,4 +38,28 @@ disallow_incomplete_defs = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = ["-ra", "--strict-markers", "--strict-config"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--cov=src",
+    "--cov-branch",
+    "--cov-report=term-missing",
+]
+markers = [
+    "unit: prueba en memoria, sin servicios externos (tests/unit)",
+    "integration: prueba contra PostgreSQL, MongoDB o RabbitMQ reales (tests/integration)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = false
+exclude_also = [
+    "if TYPE_CHECKING:",
+    '^\s*\.\.\.$',
+]

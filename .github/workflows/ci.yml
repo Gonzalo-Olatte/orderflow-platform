@@ -17,7 +17,7 @@ jobs:
   python:
     name: Python · ${{ matrix.service }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -46,30 +46,32 @@ jobs:
       - name: mypy
         run: uv run mypy
 
-      - name: Pytest
-        run: uv run pytest
+      - name: Pytest unitario
+        run: uv run pytest -m unit --no-cov
 
-  compose:
-    name: Docker Compose
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Validar docker-compose.yml
+      - name: Levantar PostgreSQL, MongoDB y RabbitMQ (docker-compose.yml)
+        working-directory: .
         run: |
           cp .env.example .env
-          docker compose config --quiet
+          docker compose up -d --wait
+
+      - name: Pytest unitario + integración (cobertura 100% de líneas y ramas)
+        run: |
+          set -a; . ../../.env; set +a
+          uv run pytest --cov-report=xml
+
+      - name: Logs de la infraestructura
+        if: failure()
+        working-directory: .
+        run: docker compose logs --tail=100
 
   ci:
     name: CI
     if: always()
-    needs: [python, compose]
+    needs: [python]
     runs-on: ubuntu-latest
     steps:
       - name: Resultado
         run: |
-          echo "python:  ${{ needs.python.result }}"
-          echo "compose: ${{ needs.compose.result }}"
+          echo "python: ${{ needs.python.result }}"
           test "${{ needs.python.result }}" = "success"
-          test "${{ needs.compose.result }}" = "success"

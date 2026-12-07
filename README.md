@@ -44,13 +44,15 @@ orderflow-platform/
 
 El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker` y `uv`):
 
-| Comando       | Qué hace                                                              |
-|---------------|-----------------------------------------------------------------------|
-| `make up`     | Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy.  |
-| `make down`   | Detiene la infraestructura (los volúmenes se conservan).              |
-| `make lint`   | Ruff (lint y formato) y mypy en cada servicio.                        |
-| `make format` | Aplica las correcciones automáticas de Ruff y formatea el código.     |
-| `make test`   | Ejecuta Pytest en cada servicio.                                      |
+| Comando                 | Qué hace                                                                 |
+|-------------------------|--------------------------------------------------------------------------|
+| `make up`               | Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy.     |
+| `make down`             | Detiene la infraestructura (los volúmenes se conservan).                 |
+| `make lint`             | Ruff (lint y formato) y mypy en cada servicio.                           |
+| `make format`           | Aplica las correcciones automáticas de Ruff y formatea el código.        |
+| `make test`             | Gate completo: unit + integración con cobertura 100% (requiere `make up`). |
+| `make test-unit`        | Solo pruebas unitarias en memoria.                                       |
+| `make test-integration` | Solo pruebas contra los servicios reales (requiere `make up`).           |
 
 `make` sin argumentos muestra esta lista. Cada comando se detiene en el primer servicio que falla.
 
@@ -66,6 +68,9 @@ uv run ruff format --check .
 uv run mypy
 uv run pytest
 ```
+
+Ningún cambio se promueve si falla una prueba o si la cobertura de líneas y ramas baja del 100%.
+Detalle en [`docs/testing.md`](docs/testing.md).
 
 ## Configuración local
 
