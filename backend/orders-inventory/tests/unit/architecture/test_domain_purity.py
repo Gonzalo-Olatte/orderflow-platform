@@ -6,6 +6,9 @@ infraestructura, o si importa las capas de aplicación o infraestructura.
 Hay dos defensas: una lista negra con nombres conocidos (para que el mensaje de error sea
 claro) y una lista blanca que solo admite la librería estándar y el propio dominio, de modo
 que cualquier dependencia nueva de terceros también rompe la prueba.
+
+Los imports relativos (``from ..application import ...``) se prohíben en el dominio: así cada
+import se puede comparar por su nombre completo con ambas listas.
 """
 
 import ast
@@ -45,6 +48,14 @@ def imported_modules(source: str) -> set[str]:
     return modules
 
 
+def relative_imports(source: str) -> list[str]:
+    return [
+        f"{'.' * node.level}{node.module or ''}"
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.ImportFrom) and node.level > 0
+    ]
+
+
 def forbidden_in(modules: set[str]) -> set[str]:
     return {
         module
@@ -79,6 +90,24 @@ def test_domain_folder_is_found():
 def test_domain_module_only_uses_pure_python(path):
     violations = forbidden_in(imported_modules(path.read_text(encoding="utf-8")))
     assert not violations, f"{path.name} importa {sorted(violations)}"
+
+
+@pytest.mark.parametrize("path", domain_files(), ids=lambda path: path.name)
+def test_domain_module_uses_only_absolute_imports(path):
+    relative = relative_imports(path.read_text(encoding="utf-8"))
+    assert not relative, f"{path.name} usa imports relativos: {relative}"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("from . import errors", ["."]),
+        ("from ..application.ports import UnitOfWork", ["..application.ports"]),
+        ("import uuid\nfrom orders_inventory.domain import errors", []),
+    ],
+)
+def test_detector_finds_relative_imports(source, expected):
+    assert relative_imports(source) == expected
 
 
 @pytest.mark.parametrize("path", domain_files(), ids=lambda path: path.name)
