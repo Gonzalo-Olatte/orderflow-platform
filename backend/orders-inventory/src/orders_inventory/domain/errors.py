@@ -43,3 +43,7 @@ class InvalidOrderTransitionError(DomainError):
 
 class ProductNotFoundError(DomainError):
     """La orden referencia un SKU que no existe en el catálogo."""
+
+
+class RetractPeriodExpiredError(DomainError):
+    """El plazo del derecho a retracto ya terminó."""

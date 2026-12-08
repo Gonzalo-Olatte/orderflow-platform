@@ -73,14 +73,24 @@ class Stock:
             )
         return Stock(on_hand=self.on_hand, reserved=self.reserved - quantity)
 
+    def consume(self, quantity: Quantity) -> "Stock":
+        """Las unidades reservadas salen de la bodega: bajan on_hand y reserved."""
+        _require_positive(quantity, "despachar")
+        if quantity > self.reserved:
+            raise InvalidStockOperationError(
+                f"No se pueden despachar {quantity} unidades: reservadas {self.reserved}"
+            )
+        return Stock(on_hand=self.on_hand - quantity, reserved=self.reserved - quantity)
+
 
 class Product(AggregateRoot):
     """Raíz de agregado: un producto vendible con su precio y existencias.
 
     Toda modificación de stock pasa por este agregado para que las reglas
     (nunca negativo, no reservar más de lo disponible) se apliquen en un solo lugar.
-    Los ajustes de existencias (ingreso y retiro) registran un evento ``StockAdjusted``;
-    las reservas y liberaciones quedan reflejadas en los eventos de la orden.
+    Todo cambio de existencias (``on_hand``) registra un evento ``StockAdjusted``: ingreso,
+    retiro y despacho de una reserva. Las reservas y liberaciones no cambian ``on_hand`` y
+    quedan reflejadas en los eventos de la orden.
     """
 
     __slots__ = ("_name", "_price", "_sku", "_stock")
@@ -155,6 +165,10 @@ class Product(AggregateRoot):
 
     def release(self, quantity: Quantity) -> None:
         self._stock = self._stock.release(quantity)
+
+    def consume_reservation(self, quantity: Quantity) -> None:
+        self._stock = self._stock.consume(quantity)
+        self._record_adjustment(-quantity.value)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Product):

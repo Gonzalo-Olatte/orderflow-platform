@@ -1,15 +1,32 @@
 """Servicios de dominio que coordinan los agregados Order y Product.
 
-Crear una orden reserva stock de todas sus líneas (todo o nada) y cancelarla lo libera.
-Los casos de uso cargan los productos bloqueados y persisten el resultado; aquí solo
-viven las reglas.
+Efecto de cada paso del ciclo de vida en el stock:
+
+- crear la orden reserva las unidades de todas sus líneas (todo o nada);
+- cancelarla (cliente, tienda, pago rechazado o plazo de pago vencido) libera la reserva;
+- despacharla consume la reserva: las unidades salen de la bodega;
+- el retracto reingresa las unidades devueltas.
+
+Todos siguen el mismo orden: resuelven los productos de cada línea, comprueban que la
+operación sobre la reserva sea posible, aplican la transición de la orden (donde están las
+reglas que pueden fallar) y recién entonces modifican el stock. Si algo falla, nada cambia.
+Los casos de uso cargan los productos bloqueados y persisten el resultado; aquí solo viven
+las reglas.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 
 from orders_inventory.domain.errors import InsufficientStockError, ProductNotFoundError
-from orders_inventory.domain.order import Order, OrderId, OrderLine
-from orders_inventory.domain.product import Product
+from orders_inventory.domain.order import (
+    CancelReason,
+    Order,
+    OrderId,
+    OrderLine,
+    OrderPolicy,
+    Shipment,
+)
+from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Quantity, Sku
 
 
@@ -20,20 +37,39 @@ def _product_for(sku: Sku, products: Mapping[Sku, Product]) -> Product:
     return product
 
 
+StockMoves = list[tuple[Product, Quantity]]
+
+
+def _stock_moves(order: Order, products: Mapping[Sku, Product]) -> StockMoves:
+    return [(_product_for(line.sku, products), line.quantity) for line in order.lines]
+
+
+def _check_reservation(
+    order: Order, moves: StockMoves, operation: Callable[[Stock, Quantity], Stock]
+) -> None:
+    """Prueba la operación sobre una copia del stock, sin modificar los productos.
+
+    Solo aplica a órdenes que mantienen reserva: en cualquier otro estado es la transición de
+    la orden la que rechaza la operación, con su propio mensaje.
+    """
+    if order.holds_stock:
+        for product, quantity in moves:
+            operation(product.stock, quantity)
+
+
 def place_order(
     order_id: OrderId,
     items: Sequence[tuple[Sku, Quantity]],
     products: Mapping[Sku, Product],
+    now: datetime,
+    policy: OrderPolicy,
 ) -> Order:
-    """Crea una orden PENDING con los precios actuales y reserva su stock.
-
-    Valida todas las líneas antes de reservar: si una falla, ningún producto cambia.
-    """
+    """Crea una orden pendiente de pago con los precios actuales y reserva su stock."""
     lines = [
         OrderLine(sku=sku, quantity=quantity, unit_price=_product_for(sku, products).price)
         for sku, quantity in items
     ]
-    order = Order.create(order_id, lines)
+    order = Order.create(order_id, lines, now, policy)
     for line in order.lines:
         product = products[line.sku]
         if line.quantity > product.available:
@@ -46,9 +82,43 @@ def place_order(
     return order
 
 
-def cancel_order(order: Order, products: Mapping[Sku, Product]) -> None:
-    """Cancela la orden y devuelve al stock disponible las unidades reservadas."""
-    releases = [(_product_for(line.sku, products), line.quantity) for line in order.lines]
-    order.cancel()
-    for product, quantity in releases:
+def _release_after(
+    order: Order, products: Mapping[Sku, Product], transition: Callable[[], None]
+) -> None:
+    moves = _stock_moves(order, products)
+    _check_reservation(order, moves, Stock.release)
+    transition()
+    for product, quantity in moves:
         product.release(quantity)
+
+
+def cancel_order(order: Order, products: Mapping[Sku, Product], reason: CancelReason) -> None:
+    """Cancelación del cliente o de la tienda: libera la reserva (y pide el reembolso si pagó)."""
+    _release_after(order, products, lambda: order.cancel(reason))
+
+
+def reject_payment(order: Order, products: Mapping[Sku, Product]) -> None:
+    """La pasarela rechazó el pago: la orden se cancela y libera su reserva."""
+    _release_after(order, products, order.reject_payment)
+
+
+def expire_order(order: Order, products: Mapping[Sku, Product], now: datetime) -> None:
+    """Venció el plazo de pago: la orden se cancela y libera su reserva."""
+    _release_after(order, products, lambda: order.expire(now))
+
+
+def dispatch_order(order: Order, products: Mapping[Sku, Product], shipment: Shipment) -> None:
+    """Entrega la orden al courier: las unidades reservadas salen de la bodega."""
+    moves = _stock_moves(order, products)
+    _check_reservation(order, moves, Stock.consume)
+    order.dispatch(shipment)
+    for product, quantity in moves:
+        product.consume_reservation(quantity)
+
+
+def retract_order(order: Order, products: Mapping[Sku, Product], now: datetime) -> None:
+    """Acepta la devolución por derecho a retracto y reingresa las unidades a la bodega."""
+    moves = _stock_moves(order, products)
+    order.retract(now)
+    for product, quantity in moves:
+        product.increase_stock(quantity)

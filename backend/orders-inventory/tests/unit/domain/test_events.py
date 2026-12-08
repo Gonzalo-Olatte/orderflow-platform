@@ -1,20 +1,26 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from orders_inventory.domain.errors import InsufficientStockError, InvalidOrderTransitionError
+from orders_inventory.domain.errors import InsufficientStockError, InvalidStockOperationError
 from orders_inventory.domain.events import (
     DomainEvent,
     OrderCancelled,
     OrderCreated,
+    OrderDelivered,
+    OrderDispatched,
     OrderLineSnapshot,
+    OrderPaid,
+    OrderReturned,
+    RefundRequested,
     StockAdjusted,
 )
-from orders_inventory.domain.order import Order, OrderId, OrderLine, OrderStatus
+from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderLine
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.services import cancel_order, place_order
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from tests.unit.domain.helpers import NOW, POLICY
 
 TSHIRT = Sku("TSH-001")
 MUG = Sku("MUG-002")
@@ -33,6 +39,12 @@ def mug() -> Product:
     return Product(MUG, "Taza", Money.of("7.50", "USD"), Stock(Quantity(5), Quantity(0)))
 
 
+def place(products: dict[Sku, Product], *items: tuple[Sku, int]) -> Order:
+    return place_order(
+        OrderId.new(), [(sku, Quantity(units)) for sku, units in items], products, NOW, POLICY
+    )
+
+
 class TestDomainEventBase:
     def test_has_unique_id_utc_timestamp_and_version(self):
         a = StockAdjusted(sku="A", change=1, on_hand=1, reserved=0, available=1)
@@ -49,7 +61,19 @@ class TestDomainEventBase:
         with pytest.raises(AttributeError):
             event.sku = "B"  # type: ignore[misc]
 
-    @pytest.mark.parametrize("event_type", [OrderCreated, OrderCancelled, StockAdjusted])
+    @pytest.mark.parametrize(
+        "event_type",
+        [
+            OrderCreated,
+            OrderPaid,
+            OrderCancelled,
+            OrderDispatched,
+            OrderDelivered,
+            OrderReturned,
+            RefundRequested,
+            StockAdjusted,
+        ],
+    )
     def test_all_events_share_the_base(self, event_type):
         assert issubclass(event_type, DomainEvent)
 
@@ -73,6 +97,21 @@ class TestProductEvents:
         assert isinstance(second, StockAdjusted)
         assert (second.change, second.on_hand, second.available) == (-2, 13, 10)
 
+    def test_consuming_a_reservation_records_stock_adjusted(self):
+        product = tshirt(on_hand=10)
+        product.reserve(Quantity(4))
+        product.consume_reservation(Quantity(3))
+
+        (event,) = product.pull_events()
+        assert isinstance(event, StockAdjusted)
+        assert (event.sku, event.change, event.on_hand, event.reserved, event.available) == (
+            "TSH-001",
+            -3,
+            7,
+            1,
+            6,
+        )
+
     def test_reserve_and_release_do_not_record_stock_adjusted(self):
         product = tshirt()
         product.reserve(Quantity(2))
@@ -91,23 +130,31 @@ class TestProductEvents:
             product.decrease_stock(Quantity(2))
         assert product.pull_events() == []
 
+    def test_failed_consumption_records_nothing(self):
+        product = tshirt(on_hand=5)
+        product.reserve(Quantity(1))
+        with pytest.raises(InvalidStockOperationError):
+            product.consume_reservation(Quantity(2))
+        assert product.pull_events() == []
+        assert product.stock == Stock(Quantity(5), Quantity(1))
+
 
 class TestOrderEvents:
     def test_place_order_records_order_created(self):
-        order_id = OrderId.new()
-        order = place_order(order_id, [(TSHIRT, Quantity(2))], {TSHIRT: tshirt()})
+        order = place({TSHIRT: tshirt()}, (TSHIRT, 2))
 
         (event,) = order.pull_events()
         assert isinstance(event, OrderCreated)
-        assert event.order_id == str(order_id)
+        assert event.order_id == str(order.id)
         assert event.lines == (OrderLineSnapshot(sku="TSH-001", quantity=2, unit_price="19.99"),)
         assert (event.total, event.currency) == ("39.98", "USD")
+        assert event.pay_until == NOW + timedelta(minutes=20)
 
     def test_order_created_in_clp_has_no_decimals(self):
         sofa = Product(
             Sku("SOF-1"), "Sofá", Money.of("249990", "CLP"), Stock(Quantity(3), Quantity(0))
         )
-        order = place_order(OrderId.new(), [(sofa.sku, Quantity(2))], {sofa.sku: sofa})
+        order = place({sofa.sku: sofa}, (sofa.sku, 2))
 
         (event,) = order.pull_events()
         assert isinstance(event, OrderCreated)
@@ -116,26 +163,25 @@ class TestOrderEvents:
 
     def test_rehydrating_an_order_records_nothing(self):
         line = OrderLine(TSHIRT, Quantity(1), Money.of("1", "USD"))
-        assert Order(OrderId.new(), [line]).pull_events() == []
+        assert Order(OrderId.new(), [line], pay_until=NOW).pull_events() == []
 
     def test_cancel_records_order_cancelled_with_released_lines(self):
         products = {TSHIRT: tshirt(), MUG: mug()}
-        order = place_order(OrderId.new(), [(TSHIRT, Quantity(3)), (MUG, Quantity(1))], products)
+        order = place(products, (TSHIRT, 3), (MUG, 1))
         order.pull_events()
 
-        cancel_order(order, products)
+        cancel_order(order, products, CancelReason.CUSTOMER)
 
         (event,) = order.pull_events()
         assert isinstance(event, OrderCancelled)
-        assert event.order_id == str(order.id)
+        assert (event.order_id, event.reason, event.currency) == (str(order.id), "CUSTOMER", "USD")
         assert event.released == (
             OrderLineSnapshot(sku="TSH-001", quantity=3, unit_price="19.99"),
             OrderLineSnapshot(sku="MUG-002", quantity=1, unit_price="7.50"),
         )
 
     def test_order_created_lists_every_line(self):
-        products = {TSHIRT: tshirt(), MUG: mug()}
-        order = place_order(OrderId.new(), [(TSHIRT, Quantity(1)), (MUG, Quantity(2))], products)
+        order = place({TSHIRT: tshirt(), MUG: mug()}, (TSHIRT, 1), (MUG, 2))
 
         (event,) = order.pull_events()
         assert isinstance(event, OrderCreated)
@@ -144,11 +190,3 @@ class TestOrderEvents:
             OrderLineSnapshot(sku="MUG-002", quantity=2, unit_price="7.50"),
         )
         assert event.total == "34.99"
-
-    @pytest.mark.parametrize("action", ["confirm", "cancel"])
-    def test_rejected_transition_records_nothing(self, action):
-        line = OrderLine(TSHIRT, Quantity(1), Money.of("1", "USD"))
-        order = Order(OrderId.new(), [line], status=OrderStatus.CANCELLED)
-        with pytest.raises(InvalidOrderTransitionError):
-            getattr(order, action)()
-        assert order.pull_events() == []

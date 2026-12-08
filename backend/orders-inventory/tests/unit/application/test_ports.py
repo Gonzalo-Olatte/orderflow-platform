@@ -18,6 +18,7 @@ from tests.unit.application.fakes import (
     InMemoryUnitOfWork,
     RecordingEventPublisher,
 )
+from tests.unit.domain.helpers import NOW, POLICY
 
 SKU = Sku("TSH-001")
 
@@ -34,7 +35,8 @@ def test_product_repository_contract():
 
 def test_order_repository_contract():
     repo: OrderRepository = InMemoryOrderRepository()
-    order = Order(OrderId.new(), [OrderLine(SKU, Quantity(1), Money.of("10", "USD"))])
+    lines = [OrderLine(SKU, Quantity(1), Money.of("10", "USD"))]
+    order = Order.create(OrderId.new(), lines, NOW, POLICY)
     repo.add(order, idempotency_key="key-1")
     assert repo.get(order.id) is order
     assert repo.get_by_idempotency_key("key-1") is order

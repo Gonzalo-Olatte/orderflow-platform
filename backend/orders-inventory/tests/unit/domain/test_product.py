@@ -77,6 +77,21 @@ class TestStock:
         ):
             Stock(on_hand=q(5), reserved=q(1)).release(q(2))
 
+    def test_consume_takes_reserved_units_out_of_the_warehouse(self):
+        assert Stock(on_hand=q(10), reserved=q(4)).consume(q(4)) == Stock(
+            on_hand=q(6), reserved=q(0)
+        )
+
+    def test_consume_keeps_the_available_units(self):
+        stock = Stock(on_hand=q(10), reserved=q(4)).consume(q(1))
+        assert (stock.on_hand, stock.reserved, stock.available) == (q(9), q(3), q(6))
+
+    def test_consume_more_than_reserved_fails(self):
+        with raises_exactly(
+            InvalidStockOperationError, "No se pueden despachar 3 unidades: reservadas 2"
+        ):
+            Stock(on_hand=q(10), reserved=q(2)).consume(q(3))
+
     @pytest.mark.parametrize(
         ("operation", "verb"),
         [
@@ -84,6 +99,7 @@ class TestStock:
             ("decrease", "retirar"),
             ("reserve", "reservar"),
             ("release", "liberar"),
+            ("consume", "despachar"),
         ],
     )
     def test_zero_quantity_is_rejected(self, operation, verb):
@@ -142,7 +158,8 @@ class TestProduct:
         product.release(q(1))
         product.decrease_stock(q(2))
         product.increase_stock(q(5))
-        assert product.stock == Stock(on_hand=q(13), reserved=q(3))
+        product.consume_reservation(q(2))
+        assert product.stock == Stock(on_hand=q(11), reserved=q(1))
         assert product.available == q(10)
 
     def test_never_oversells(self):
