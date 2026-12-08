@@ -12,7 +12,7 @@ persistencia políglota.
 
 ```text
 orderflow-platform/
-├── services/
+├── backend/                Servicios del backend (uno por proyecto Python)
 │   ├── orders-inventory/   Núcleo transaccional · FastAPI + PostgreSQL
 │   └── audit-catalog/      Auditoría y catálogo · FastAPI + MongoDB
 ├── frontend/               Panel web · Angular + TypeScript
@@ -27,8 +27,8 @@ orderflow-platform/
 
 | Componente | Responsabilidad |
 |------------|-----------------|
-| [`services/orders-inventory`](services/orders-inventory) | Stock, órdenes con `Idempotency-Key`, reservas con bloqueo transaccional y eventos de dominio. |
-| [`services/audit-catalog`](services/audit-catalog) | Consumo idempotente de eventos, línea de tiempo de auditoría y catálogo con atributos dinámicos. |
+| [`backend/orders-inventory`](backend/orders-inventory) | Stock, órdenes con `Idempotency-Key`, reservas con bloqueo transaccional y eventos de dominio. |
+| [`backend/audit-catalog`](backend/audit-catalog) | Consumo idempotente de eventos, línea de tiempo de auditoría y catálogo con atributos dinámicos. |
 | [`frontend`](frontend) | Catálogo con stock, gestión de órdenes y línea de tiempo de auditoría. |
 | [`docs/adr`](docs/adr) | Registro de decisiones de arquitectura. |
 

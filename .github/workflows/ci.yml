@@ -41,7 +41,7 @@ jobs:
         service: [orders-inventory, audit-catalog]
     defaults:
       run:
-        working-directory: services/${{ matrix.service }}
+        working-directory: backend/${{ matrix.service }}
     steps:
       - uses: actions/checkout@v7
 
@@ -49,7 +49,7 @@ jobs:
         uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
-          cache-dependency-glob: services/${{ matrix.service }}/uv.lock
+          cache-dependency-glob: backend/${{ matrix.service }}/uv.lock
 
       - name: Instalar dependencias (lockfile)
         run: uv sync --locked
