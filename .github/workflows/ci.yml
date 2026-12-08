@@ -14,6 +14,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  branch-flow:
+    name: Flujo de ramas
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pruebas del validador
+        run: bash scripts/test-check-branch-flow.sh
+
+      - name: Validar la rama de origen del PR
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: bash scripts/check-branch-flow.sh "$BASE_REF" "$HEAD_REF"
+
   python:
     name: Python · ${{ matrix.service }}
     runs-on: ubuntu-latest
@@ -68,10 +85,20 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [python]
+    needs: [branch-flow, python]
     runs-on: ubuntu-latest
     steps:
       - name: Resultado
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH_FLOW: ${{ needs.branch-flow.result }}
+          PYTHON: ${{ needs.python.result }}
         run: |
-          echo "python: ${{ needs.python.result }}"
-          test "${{ needs.python.result }}" = "success"
+          echo "flujo de ramas: $BRANCH_FLOW"
+          echo "python: $PYTHON"
+          test "$PYTHON" = "success"
+          if [ "$EVENT" = "pull_request" ]; then
+            test "$BRANCH_FLOW" = "success"
+          else
+            test "$BRANCH_FLOW" = "skipped"
+          fi
