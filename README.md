@@ -44,10 +44,23 @@ Las tres ramas están protegidas con el ruleset de GitHub versionado en
 [`.github/rulesets/ramas-protegidas.json`](.github/rulesets/ramas-protegidas.json), sin excepciones para nadie:
 
 - Todo cambio entra por Pull Request; no se permiten pushes directos.
-- El check `CI` (Ruff, mypy y Pytest con cobertura 100%) debe estar en verde y la rama, al día con su destino.
+- El check `CI` (flujo de ramas, Ruff, mypy y Pytest con cobertura 100%) debe estar en verde y la rama, al día con su destino.
 - Las conversaciones de revisión deben quedar resueltas.
 - No se permite force-push ni borrar la rama.
 - Métodos de merge: squash para `feature/` y `fix/`; merge commit para promover `development` → `QA` → `master`.
+
+Cada rama protegida solo acepta Pull Requests desde su origen permitido. El job `Flujo de ramas` del CI lo
+valida con [`scripts/check-branch-flow.sh`](scripts/check-branch-flow.sh) y, si no se cumple, el check `CI`
+queda en rojo y el PR no se puede integrar:
+
+| Destino       | Acepta PR desde                                                        |
+|---------------|------------------------------------------------------------------------|
+| `master`      | `QA` y `hotfix/<clickup-id>-<slug>`                                    |
+| `QA`          | `development` y `master` (devolver un hotfix)                          |
+| `development` | `feature/<clickup-id>-<slug>`, `fix/<clickup-id>-<slug>` y `QA` (devolver un hotfix) |
+
+Un hotfix nace desde `master`, entra a `master` por PR y luego se sincroniza hacia atrás:
+`master` → `QA` → `development`.
 
 ## Comandos
 
