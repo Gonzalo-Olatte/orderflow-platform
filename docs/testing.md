@@ -69,9 +69,10 @@ sobreviva**.
   (sobreviviente, timeout, sospechoso o sin pruebas). `mutmut run` termina con código 0 aunque
   sobrevivan mutantes, por eso el script decide con `mutmut results`.
 - Corre en CI en el job `Mutation testing · dominio`, que el check `CI` exige.
-- Los mensajes de los errores de dominio llegan al cliente en las respuestas de la API, así que
-  las pruebas los comparan completos (`tests/unit/domain/helpers.py`, `raises_exactly`). Así mueren
-  también los mutantes que alteran textos.
+- Los mensajes de los errores de dominio se tratan como contrato, porque la API los devolverá al
+  cliente en sus respuestas de error. Por eso las pruebas los comparan completos
+  (`tests/unit/domain/helpers.py`, `raises_exactly`), y así mueren también los mutantes que
+  alteran textos.
 - Mutantes equivalentes: no se marcan con `# pragma: no mutate`; se elimina la redundancia del
   código o se escribe la prueba que distingue el comportamiento. Ejemplos:
   - `Money.of` convertía con `Decimal(x)` solo si `x` no era `Decimal`; `Decimal(Decimal)` es el
