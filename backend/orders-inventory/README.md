@@ -36,11 +36,12 @@ cliente) y el instante actual llega como parámetro, siempre con zona horaria.
   reintentos de un pago devuelto le corresponde a la capa de aplicación (por referencia de pago).
 - **Cancelación:** desde `PENDING_PAYMENT` o `AWAITING_DISPATCH`; si la orden estaba pagada,
   también pide el reembolso.
-- **Retracto:** 10 días desde la entrega por defecto (Ley 19.496, art. 3 bis). El plazo se
-  configura en `OrderPolicy`, por ejemplo 90 días cuando no se envió la confirmación escrita del
-  art. 12 A. Simplificación actual: el plazo vence en el mismo instante de la entrega, 10 días
-  después; el Código Civil (arts. 48 y 50) cuenta los plazos legales de días hasta la medianoche
-  del último día, así que ajustar el corte a la medianoche en hora de Chile queda pendiente.
+- **Retracto:** 10 días corridos por defecto (Ley 19.496, art. 3 bis), contados como los plazos
+  legales chilenos (Código Civil, arts. 48 y 50): desde el día siguiente a la entrega, según la
+  fecha local, hasta la medianoche del último día. `OrderPolicy` define los días (por ejemplo 90
+  cuando no se envió la confirmación escrita del art. 12 A) y la zona horaria legal del cliente;
+  para empresas chilenas es `America/Santiago`, incluidos sus cambios de horario. El retracto se
+  acepta mientras `now < retract_until`, que se guarda en UTC.
 
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,
 `OrderDelivered`, `OrderReturned`, `RefundRequested` y `StockAdjusted` (cada cambio de existencias:

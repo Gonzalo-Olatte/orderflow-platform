@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -42,7 +43,10 @@ from tests.unit.domain.helpers import (
 )
 
 PAY_UNTIL = NOW + timedelta(minutes=20)
-RETRACT_UNTIL = DELIVERED_AT + timedelta(days=10)
+# Entregada el 10-12 a las 15:00 (UTC): el día 10 de plazo es el 20-12 y vence a su medianoche.
+RETRACT_UNTIL = datetime(2026, 12, 21, tzinfo=UTC)
+SANTIAGO = ZoneInfo("America/Santiago")
+CHILE = OrderPolicy(legal_timezone=SANTIAGO)
 NAIVE = datetime(2026, 12, 8, 15, 0)
 NAIVE_MESSAGE = "El instante debe tener zona horaria: 2026-12-08T15:00:00"
 ALL_STATUSES = list(OrderStatus)
@@ -87,15 +91,19 @@ class TestOrderLine:
 
 
 class TestOrderPolicy:
-    def test_defaults_are_20_minutes_to_pay_and_10_days_to_retract(self):
+    def test_defaults_are_20_minutes_to_pay_and_10_days_to_retract_in_utc(self):
         assert POLICY.payment_window == timedelta(minutes=20)
-        assert POLICY.retract_period == timedelta(days=10)
+        assert POLICY.retract_days == 10
+        assert POLICY.legal_timezone is UTC
 
     def test_accepts_short_positive_periods(self):
-        policy = OrderPolicy(payment_window=timedelta(seconds=1), retract_period=timedelta(hours=1))
-        assert (policy.payment_window, policy.retract_period) == (
+        policy = OrderPolicy(
+            payment_window=timedelta(seconds=1), retract_days=1, legal_timezone=SANTIAGO
+        )
+        assert (policy.payment_window, policy.retract_days, policy.legal_timezone) == (
             timedelta(seconds=1),
-            timedelta(hours=1),
+            1,
+            SANTIAGO,
         )
 
     @pytest.mark.parametrize(
@@ -105,12 +113,83 @@ class TestOrderPolicy:
         with raises_exactly(InvalidOrderError, f"La ventana de pago debe ser positiva: {text}"):
             OrderPolicy(payment_window=window)
 
+    @pytest.mark.parametrize("days", [0, -1, True, 1.5, "10", timedelta(days=10)])
+    def test_retract_days_must_be_a_positive_whole_number(self, days):
+        message = f"El plazo de retracto debe ser un número positivo de días: {days!r}"
+        with raises_exactly(InvalidOrderError, message):
+            OrderPolicy(retract_days=days)
+
+    def test_legal_timezone_must_be_a_tzinfo(self):
+        message = "La zona horaria legal no es válida: 'America/Santiago'"
+        with raises_exactly(InvalidOrderError, message):
+            OrderPolicy(legal_timezone="America/Santiago")  # type: ignore[arg-type]
+
+
+class TestRetractDeadline:
+    """Días corridos desde el día siguiente a la entrega; vence a la medianoche del último."""
+
     @pytest.mark.parametrize(
-        ("period", "text"), [(timedelta(0), "0:00:00"), (timedelta(days=-1), "-1 day, 0:00:00")]
+        ("policy", "delivered_at", "deadline"),
+        [
+            pytest.param(POLICY, DELIVERED_AT, RETRACT_UNTIL, id="utc"),
+            pytest.param(
+                POLICY,
+                datetime(2026, 12, 10, 23, 59, 59, 999999, tzinfo=UTC),
+                RETRACT_UNTIL,
+                id="utc-ultimo-instante-del-dia",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2026, 12, 10, 15, tzinfo=SANTIAGO),
+                datetime(2026, 12, 21, 3, tzinfo=UTC),
+                id="chile-verano",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2026, 12, 11, 2, tzinfo=UTC),
+                datetime(2026, 12, 21, 3, tzinfo=UTC),
+                id="chile-usa-la-fecha-local-no-la-utc",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2026, 12, 10, 3, tzinfo=UTC),
+                datetime(2026, 12, 21, 3, tzinfo=UTC),
+                id="chile-entrega-a-medianoche",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2026, 12, 10, 2, 59, 59, 999999, tzinfo=UTC),
+                datetime(2026, 12, 20, 3, tzinfo=UTC),
+                id="chile-entrega-un-instante-antes-de-medianoche",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2027, 3, 24, 12, tzinfo=SANTIAGO),
+                datetime(2027, 4, 4, 4, tzinfo=UTC),
+                id="chile-vence-el-dia-que-se-atrasa-la-hora",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2027, 8, 25, 12, tzinfo=SANTIAGO),
+                datetime(2027, 9, 5, 4, tzinfo=UTC),
+                id="chile-vence-cuando-no-existe-la-medianoche",
+            ),
+            pytest.param(
+                OrderPolicy(retract_days=90),
+                DELIVERED_AT,
+                datetime(2027, 3, 11, tzinfo=UTC),
+                id="ampliado-a-90-dias",
+            ),
+        ],
     )
-    def test_retract_period_must_be_positive(self, period, text):
-        with raises_exactly(InvalidOrderError, f"El plazo de retracto debe ser positivo: {text}"):
-            OrderPolicy(retract_period=period)
+    def test_ends_at_midnight_of_the_last_day(self, policy, delivered_at, deadline):
+        result = policy.retract_deadline(delivered_at)
+        assert result == deadline
+        assert result.tzinfo is UTC
+
+    def test_rejects_a_naive_instant(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            POLICY.retract_deadline(NAIVE)
 
 
 class TestShipment:
@@ -505,10 +584,10 @@ class TestDeliver:
             RETRACT_UNTIL,
         )
 
-    def test_retract_period_comes_from_the_policy(self):
+    def test_retract_deadline_comes_from_the_policy(self):
         order = order_in(OrderStatus.IN_DISPATCH)
-        order.deliver(DELIVERED_AT, OrderPolicy(retract_period=timedelta(days=90)))
-        assert order.retract_until == DELIVERED_AT + timedelta(days=90)
+        order.deliver(datetime(2026, 12, 11, 2, tzinfo=UTC), CHILE)
+        assert order.retract_until == datetime(2026, 12, 21, 3, tzinfo=UTC)
 
     def test_rejects_a_naive_instant(self):
         order = order_in(OrderStatus.IN_DISPATCH)
@@ -522,7 +601,7 @@ class TestRetract:
         order = order_in(
             OrderStatus.DELIVERED, order_line(quantity=2, price="19990", currency="CLP")
         )
-        order.retract(RETRACT_UNTIL)
+        order.retract(RETRACT_UNTIL - timedelta(microseconds=1))
 
         assert order.status is OrderStatus.RETURNED
         returned, refunded = order.pull_events()
@@ -534,13 +613,13 @@ class TestRetract:
         assert isinstance(refunded, RefundRequested)
         assert refund_fields(refunded) == (str(ORDER_ID), PAYMENT_REF, "39980", "CLP", "RETRACT")
 
-    def test_rejected_after_the_period(self):
+    def test_rejected_from_midnight_of_the_last_day(self):
         order = order_in(OrderStatus.DELIVERED)
         message = (
-            f"El plazo de retracto de la orden {ORDER_ID} terminó el 2026-12-20T15:00:00+00:00"
+            f"El plazo de retracto de la orden {ORDER_ID} terminó el 2026-12-21T00:00:00+00:00"
         )
         with raises_exactly(RetractPeriodExpiredError, message):
-            order.retract(RETRACT_UNTIL + timedelta(microseconds=1))
+            order.retract(RETRACT_UNTIL)
         assert order.status is OrderStatus.DELIVERED
         assert order.pull_events() == []
 

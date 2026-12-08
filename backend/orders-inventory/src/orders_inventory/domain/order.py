@@ -8,7 +8,7 @@ instante actual llega como parámetro, para que el dominio no dependa del reloj 
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from enum import StrEnum
 
 from orders_inventory.domain.aggregate import AggregateRoot
@@ -83,20 +83,38 @@ def _required_text(value: object, message: str) -> str:
 class OrderPolicy:
     """Plazos del ciclo de vida, configurables por cliente.
 
-    Por defecto: 20 minutos para pagar y 10 días de derecho a retracto desde la entrega
-    (Ley 19.496, art. 3 bis, para compras a distancia en Chile).
+    Por defecto: 20 minutos para pagar y 10 días de derecho a retracto (Ley 19.496, art. 3 bis,
+    para compras a distancia en Chile). El retracto se cuenta como los plazos legales chilenos
+    (Código Civil, arts. 48 y 50): días corridos desde el día siguiente a la entrega, según la
+    fecha en ``legal_timezone``, que vencen a la medianoche del último día. Para una empresa
+    chilena, ``legal_timezone`` es ``ZoneInfo("America/Santiago")``.
     """
 
     payment_window: timedelta = timedelta(minutes=20)
-    retract_period: timedelta = timedelta(days=10)
+    retract_days: int = 10
+    legal_timezone: tzinfo = UTC
 
     def __post_init__(self) -> None:
         if self.payment_window <= timedelta(0):
             raise InvalidOrderError(f"La ventana de pago debe ser positiva: {self.payment_window}")
-        if self.retract_period <= timedelta(0):
+        if (
+            not isinstance(self.retract_days, int)
+            or isinstance(self.retract_days, bool)
+            or self.retract_days <= 0
+        ):
             raise InvalidOrderError(
-                f"El plazo de retracto debe ser positivo: {self.retract_period}"
+                f"El plazo de retracto debe ser un número positivo de días: {self.retract_days!r}"
             )
+        if not isinstance(self.legal_timezone, tzinfo):
+            raise InvalidOrderError(f"La zona horaria legal no es válida: {self.legal_timezone!r}")
+
+    def retract_deadline(self, delivered_at: datetime) -> datetime:
+        """Instante (en UTC) en que termina el último día del plazo de retracto."""
+        _require_aware(delivered_at)
+        delivery_date = delivered_at.astimezone(self.legal_timezone).date()
+        day_after_last = delivery_date + timedelta(days=self.retract_days + 1)
+        midnight = datetime.combine(day_after_last, time(), tzinfo=self.legal_timezone)
+        return midnight.astimezone(UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,7 +397,7 @@ class Order(AggregateRoot):
     def deliver(self, now: datetime, policy: OrderPolicy) -> None:
         _require_aware(now)
         self._transition_to(OrderStatus.DELIVERED)
-        self._retract_until = now + policy.retract_period
+        self._retract_until = policy.retract_deadline(now)
         self._record(
             OrderDelivered(
                 order_id=str(self._id), delivered_at=now, retract_until=self._retract_until
@@ -387,12 +405,12 @@ class Order(AggregateRoot):
         )
 
     def retract(self, now: datetime) -> None:
-        """Devolución por derecho a retracto, aceptada mientras ``now <= retract_until``."""
+        """Devolución por derecho a retracto, aceptada mientras ``now < retract_until``."""
         _require_aware(now)
         self._require_status(OrderStatus.DELIVERED, "aceptar un retracto")
         assert self._retract_until is not None  # exigido al reconstruir una orden entregada
         assert self._payment_ref is not None  # exigido al reconstruir una orden pagada
-        if now > self._retract_until:
+        if now >= self._retract_until:
             raise RetractPeriodExpiredError(
                 f"El plazo de retracto de la orden {self._id} terminó el "
                 f"{self._retract_until.isoformat()}"
