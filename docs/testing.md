@@ -38,7 +38,8 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
   frameworks ni librerías de infraestructura (FastAPI, SQLAlchemy, Pydantic, psycopg, clientes de
   RabbitMQ y MongoDB) ni las capas de aplicación o infraestructura. Además, una lista blanca solo
   admite la librería estándar (`sys.stdlib_module_names`) y el propio dominio: cualquier
-  dependencia nueva de terceros también rompe la prueba.
+  dependencia nueva de terceros también rompe la prueba. Los imports relativos están prohibidos en
+  el dominio, para que ningún import escape de esas dos listas.
 
 Más adelante se suma, dentro del marcador `integration`:
 
