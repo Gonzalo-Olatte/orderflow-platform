@@ -131,6 +131,46 @@ class TestMoney:
         with raises_exactly(InvalidMoneyError, f"Moneda inválida: {currency!r}"):
             Money.of("1", currency)
 
+    @pytest.mark.parametrize(
+        ("raw", "currency", "expected", "decimals"),
+        [
+            ("19990", "CLP", "19990", 0),
+            ("1990.5", "clp", "1990", 0),
+            ("1991.5", "CLP", "1992", 0),
+            ("1500.4", "JPY", "1500", 0),
+            ("19.995", "USD", "20.00", 2),
+            ("1.2345", "KWD", "1.234", 3),
+            ("38000.12345", "CLF", "38000.1234", 4),
+            ("38000.12355", "CLF", "38000.1236", 4),
+            ("7.5", "XYZ", "7.50", 2),
+        ],
+    )
+    def test_rounds_to_the_decimals_of_its_currency(self, raw, currency, expected, decimals):
+        money = Money.of(raw, currency)
+        assert str(money.amount) == expected
+        assert money.decimals == decimals
+
+    @pytest.mark.parametrize(
+        ("currency", "decimals"),
+        [
+            *[(code, 0) for code in ("CLP", "ISK", "JPY", "KRW", "PYG", "VND")],
+            *[(code, 3) for code in ("BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND")],
+            ("CLF", 4),
+            *[(code, 2) for code in ("USD", "EUR", "ARS", "PEN", "MXN", "BRL")],
+        ],
+    )
+    def test_decimals_follow_iso_4217(self, currency, decimals):
+        assert Money.of("1", currency).decimals == decimals
+        assert str(Money.zero(currency).amount) == ("0." + "0" * decimals).rstrip(".")
+
+    def test_clp_has_no_decimals_in_text_and_arithmetic(self):
+        total = Money.of("19990", "CLP") * Quantity(3) + Money.of("990", "CLP")
+        assert str(total) == "60960 CLP"
+
+    def test_amount_out_of_range_for_a_zero_decimal_currency(self):
+        with raises_exactly(InvalidMoneyError, "Importe fuera de rango: 1E+40"):
+            Money.of("1E+40", "CLP")
+
     def test_add_same_currency(self):
         assert Money.of("1.50", "USD") + Money.of("2.25", "USD") == Money.of("3.75", "USD")
 

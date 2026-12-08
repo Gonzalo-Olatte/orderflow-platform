@@ -103,6 +103,17 @@ class TestOrderEvents:
         assert event.lines == (OrderLineSnapshot(sku="TSH-001", quantity=2, unit_price="19.99"),)
         assert (event.total, event.currency) == ("39.98", "USD")
 
+    def test_order_created_in_clp_has_no_decimals(self):
+        sofa = Product(
+            Sku("SOF-1"), "Sofá", Money.of("249990", "CLP"), Stock(Quantity(3), Quantity(0))
+        )
+        order = place_order(OrderId.new(), [(sofa.sku, Quantity(2))], {sofa.sku: sofa})
+
+        (event,) = order.pull_events()
+        assert isinstance(event, OrderCreated)
+        assert event.lines == (OrderLineSnapshot(sku="SOF-1", quantity=2, unit_price="249990"),)
+        assert (event.total, event.currency) == ("499980", "CLP")
+
     def test_rehydrating_an_order_records_nothing(self):
         line = OrderLine(TSHIRT, Quantity(1), Money.of("1", "USD"))
         assert Order(OrderId.new(), [line]).pull_events() == []

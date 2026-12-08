@@ -14,7 +14,25 @@ from orders_inventory.domain.errors import (
 
 _SKU_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
 _CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
-_CENTS = Decimal("0.01")
+_DEFAULT_DECIMALS = 2
+# Decimales que define ISO 4217 cuando no son 2. CLP (peso chileno) no usa decimales y
+# CLF (Unidad de Fomento) usa 4.
+_DECIMALS_BY_CURRENCY: dict[str, int] = {
+    "CLP": 0,
+    "ISK": 0,
+    "JPY": 0,
+    "KRW": 0,
+    "PYG": 0,
+    "VND": 0,
+    "BHD": 3,
+    "IQD": 3,
+    "JOD": 3,
+    "KWD": 3,
+    "LYD": 3,
+    "OMR": 3,
+    "TND": 3,
+    "CLF": 4,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,9 +87,16 @@ class Quantity:
         return str(self.value)
 
 
+def _decimals_of(currency: str) -> int:
+    return _DECIMALS_BY_CURRENCY.get(currency, _DEFAULT_DECIMALS)
+
+
 @dataclass(frozen=True, slots=True)
 class Money:
-    """Importe no negativo con dos decimales y moneda ISO 4217.
+    """Importe no negativo en una moneda ISO 4217, con los decimales de esa moneda.
+
+    Se redondea con ROUND_HALF_EVEN: 0 decimales en CLP, 2 en USD, 4 en CLF; una moneda sin
+    entrada en la tabla usa 2.
 
     Un importe negativo se rechaza antes de redondear (``-0.001`` no se convierte en cero) y el
     cero negativo se guarda como cero.
@@ -87,15 +112,16 @@ class Money:
             raise InvalidMoneyError(f"El importe debe ser finito: {self.amount}")
         if self.amount < 0:
             raise InvalidMoneyError(f"El importe no puede ser negativo: {self.amount}")
-        try:
-            amount = self.amount.quantize(_CENTS, rounding=ROUND_HALF_EVEN).copy_abs()
-        except InvalidOperation as exc:
-            raise InvalidMoneyError(f"Importe fuera de rango: {self.amount}") from exc
         if not isinstance(self.currency, str):
             raise InvalidMoneyError(f"La moneda debe ser texto: {self.currency!r}")
         currency = self.currency.strip().upper()
         if not _CURRENCY_PATTERN.fullmatch(currency):
             raise InvalidMoneyError(f"Moneda inválida: {self.currency!r}")
+        quantum = Decimal("1").scaleb(-_decimals_of(currency))
+        try:
+            amount = self.amount.quantize(quantum, rounding=ROUND_HALF_EVEN).copy_abs()
+        except InvalidOperation as exc:
+            raise InvalidMoneyError(f"Importe fuera de rango: {self.amount}") from exc
         object.__setattr__(self, "amount", amount)
         object.__setattr__(self, "currency", currency)
 
@@ -109,6 +135,10 @@ class Money:
         except InvalidOperation as exc:
             raise InvalidMoneyError(f"Importe inválido: {amount!r}") from exc
         return cls(value, currency)
+
+    @property
+    def decimals(self) -> int:
+        return _decimals_of(self.currency)
 
     @classmethod
     def zero(cls, currency: str) -> Self:
