@@ -2,11 +2,16 @@
 
 import pytest
 
-from src.application.ports import EventPublisher, OrderRepository, ProductRepository, UnitOfWork
-from src.domain.events import StockAdjusted
-from src.domain.order import Order, OrderId, OrderLine
-from src.domain.product import Product
-from src.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.application.ports import (
+    EventPublisher,
+    OrderRepository,
+    ProductRepository,
+    UnitOfWork,
+)
+from orders_inventory.domain.events import StockAdjusted
+from orders_inventory.domain.order import Order, OrderId, OrderLine
+from orders_inventory.domain.product import Product
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from tests.unit.application.fakes import (
     InMemoryOrderRepository,
     InMemoryProductRepository,

@@ -5,6 +5,10 @@ description = "Núcleo transaccional de órdenes e inventario de OrderFlow."
 requires-python = ">=3.12"
 dependencies = []
 
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
 [dependency-groups]
 dev = [
     "aio-pika>=10.2.3",
@@ -15,12 +19,9 @@ dev = [
     "ruff>=0.17.6",
 ]
 
-[tool.uv]
-package = false
-
 [tool.ruff]
 extend = "../../ruff.toml"
-src = ["."]
+src = ["src", "."]
 
 [tool.mypy]
 python_version = "3.12"
@@ -42,7 +43,7 @@ addopts = [
     "-ra",
     "--strict-markers",
     "--strict-config",
-    "--cov=src",
+    "--cov=orders_inventory",
     "--cov-branch",
     "--cov-report=term-missing",
 ]
@@ -53,7 +54,7 @@ markers = [
 
 [tool.coverage.run]
 branch = true
-source = ["src"]
+source = ["orders_inventory"]
 
 [tool.coverage.report]
 fail_under = 100

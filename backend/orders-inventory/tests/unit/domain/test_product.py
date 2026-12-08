@@ -1,13 +1,13 @@
 import pytest
 
-from src.domain.errors import (
+from orders_inventory.domain.errors import (
     InsufficientStockError,
     InvalidProductError,
     InvalidQuantityError,
     InvalidStockOperationError,
 )
-from src.domain.product import Product, Stock
-from src.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 
 def q(value: int) -> Quantity:

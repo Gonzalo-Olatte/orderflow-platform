@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Self
 
-from src.domain.errors import (
+from orders_inventory.domain.errors import (
     CurrencyMismatchError,
     InvalidMoneyError,
     InvalidQuantityError,

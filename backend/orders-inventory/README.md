@@ -7,10 +7,13 @@ reserva y liberación de inventario con bloqueo transaccional y publicación de 
 
 ## Capas (Arquitectura Hexagonal + DDD)
 
-| Capa                  | Responsabilidad                                                        |
-|-----------------------|------------------------------------------------------------------------|
-| `src/domain/`         | Entidades, value objects, agregados y eventos. Python puro.            |
-| `src/application/`    | Casos de uso que dependen solo de puertos.                             |
-| `src/infrastructure/` | Adaptadores: API FastAPI, repositorios SQLAlchemy, publicador RabbitMQ.|
+El código vive en `src/orders_inventory/` (src layout estándar de Python) y se importa como
+`orders_inventory.<capa>`.
+
+| Capa              | Responsabilidad                                                         |
+|-------------------|-------------------------------------------------------------------------|
+| `domain/`         | Entidades, value objects, agregados y eventos. Python puro.             |
+| `application/`    | Casos de uso que dependen solo de puertos.                              |
+| `infrastructure/` | Adaptadores: API FastAPI, repositorios SQLAlchemy, publicador RabbitMQ. |
 
 Eventos publicados: `OrderCreated`, `OrderCancelled`, `StockAdjusted`.

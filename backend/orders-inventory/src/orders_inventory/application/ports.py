@@ -8,10 +8,10 @@ from collections.abc import Sequence
 from types import TracebackType
 from typing import Protocol, Self
 
-from src.domain.events import DomainEvent
-from src.domain.order import Order, OrderId
-from src.domain.product import Product
-from src.domain.value_objects import Sku
+from orders_inventory.domain.events import DomainEvent
+from orders_inventory.domain.order import Order, OrderId
+from orders_inventory.domain.product import Product
+from orders_inventory.domain.value_objects import Sku
 
 
 class ProductRepository(Protocol):

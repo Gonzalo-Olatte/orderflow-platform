@@ -1,15 +1,15 @@
 import pytest
 
-from src.domain.errors import (
+from orders_inventory.domain.errors import (
     InsufficientStockError,
     InvalidOrderError,
     InvalidOrderTransitionError,
     ProductNotFoundError,
 )
-from src.domain.order import Order, OrderId, OrderLine, OrderStatus
-from src.domain.product import Product, Stock
-from src.domain.services import cancel_order, place_order
-from src.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.order import Order, OrderId, OrderLine, OrderStatus
+from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.services import cancel_order, place_order
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 TSHIRT = Sku("TSH-001")
 MUG = Sku("MUG-002")

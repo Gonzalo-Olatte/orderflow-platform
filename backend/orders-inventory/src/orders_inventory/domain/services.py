@@ -7,10 +7,10 @@ viven las reglas.
 
 from collections.abc import Mapping, Sequence
 
-from src.domain.errors import InsufficientStockError, ProductNotFoundError
-from src.domain.order import Order, OrderId, OrderLine
-from src.domain.product import Product
-from src.domain.value_objects import Quantity, Sku
+from orders_inventory.domain.errors import InsufficientStockError, ProductNotFoundError
+from orders_inventory.domain.order import Order, OrderId, OrderLine
+from orders_inventory.domain.product import Product
+from orders_inventory.domain.value_objects import Quantity, Sku
 
 
 def _product_for(sku: Sku, products: Mapping[Sku, Product]) -> Product:
