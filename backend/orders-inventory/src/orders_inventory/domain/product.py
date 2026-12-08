@@ -94,6 +94,8 @@ class Product(AggregateRoot):
 
     @staticmethod
     def _validate_name(name: str) -> str:
+        if not isinstance(name, str):
+            raise InvalidProductError(f"El nombre del producto debe ser texto: {name!r}")
         cleaned = name.strip()
         if not cleaned:
             raise InvalidProductError("El nombre del producto no puede estar vacío")

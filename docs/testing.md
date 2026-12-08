@@ -82,7 +82,7 @@ sobreviva**.
   - Quitar `rounding=ROUND_HALF_EVEN` coincide con el contexto decimal por defecto; una prueba fija
     otro redondeo en el contexto y comprueba que `Money` no cambia.
 
-Resultado actual: 288 mutantes, 288 muertos (corrida de unos 6 segundos en Linux).
+Resultado actual: 297 mutantes, 297 muertos (corrida de unos 6 segundos en Linux).
 
 En Windows mutmut funciona de forma nativa, pero al correr en paralelo puede marcar como timeout
 mutantes que sí mueren; el resultado que vale es el del job de CI en Linux.

@@ -109,6 +109,13 @@ class TestProduct:
         with raises_exactly(InvalidProductError, "El nombre del producto no puede estar vacío"):
             Product(Sku("ABC-1"), name, Money.of("1", "USD"))
 
+    @pytest.mark.parametrize("name", [7, None])
+    def test_rejects_non_text_name(self, name):
+        with raises_exactly(
+            InvalidProductError, f"El nombre del producto debe ser texto: {name!r}"
+        ):
+            Product(Sku("ABC-1"), name, Money.of("1", "USD"))
+
     def test_rejects_name_longer_than_120(self):
         with raises_exactly(InvalidProductError, "El nombre del producto supera 120 caracteres"):
             Product(Sku("ABC-1"), "x" * 121, Money.of("1", "USD"))

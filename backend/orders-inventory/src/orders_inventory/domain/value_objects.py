@@ -24,6 +24,8 @@ class Sku:
     value: str
 
     def __post_init__(self) -> None:
+        if not isinstance(self.value, str):
+            raise InvalidSkuError(f"El SKU debe ser texto: {self.value!r}")
         normalized = self.value.strip().upper()
         if not _SKU_PATTERN.fullmatch(normalized):
             raise InvalidSkuError(f"SKU inválido: {self.value!r}")
@@ -69,7 +71,11 @@ class Quantity:
 
 @dataclass(frozen=True, slots=True)
 class Money:
-    """Importe no negativo con dos decimales y moneda ISO 4217."""
+    """Importe no negativo con dos decimales y moneda ISO 4217.
+
+    Un importe negativo se rechaza antes de redondear (``-0.001`` no se convierte en cero) y el
+    cero negativo se guarda como cero.
+    """
 
     amount: Decimal
     currency: str
@@ -79,12 +85,14 @@ class Money:
             raise InvalidMoneyError(f"El importe debe ser Decimal: {self.amount!r}")
         if not self.amount.is_finite():
             raise InvalidMoneyError(f"El importe debe ser finito: {self.amount}")
+        if self.amount < 0:
+            raise InvalidMoneyError(f"El importe no puede ser negativo: {self.amount}")
         try:
-            amount = self.amount.quantize(_CENTS, rounding=ROUND_HALF_EVEN)
+            amount = self.amount.quantize(_CENTS, rounding=ROUND_HALF_EVEN).copy_abs()
         except InvalidOperation as exc:
             raise InvalidMoneyError(f"Importe fuera de rango: {self.amount}") from exc
-        if amount < 0:
-            raise InvalidMoneyError(f"El importe no puede ser negativo: {self.amount}")
+        if not isinstance(self.currency, str):
+            raise InvalidMoneyError(f"La moneda debe ser texto: {self.currency!r}")
         currency = self.currency.strip().upper()
         if not _CURRENCY_PATTERN.fullmatch(currency):
             raise InvalidMoneyError(f"Moneda inválida: {self.currency!r}")
@@ -93,7 +101,9 @@ class Money:
 
     @classmethod
     def of(cls, amount: str | int | Decimal, currency: str) -> Self:
-        """Crea un importe desde texto, entero o Decimal (nunca desde float)."""
+        """Crea un importe desde texto, entero o Decimal (nunca desde float ni bool)."""
+        if isinstance(amount, bool) or not isinstance(amount, str | int | Decimal):
+            raise InvalidMoneyError(f"El importe debe ser texto, entero o Decimal: {amount!r}")
         try:
             value = Decimal(amount)
         except InvalidOperation as exc:
