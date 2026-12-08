@@ -10,6 +10,7 @@ venv/
 .coverage
 .coverage.*
 htmlcov/
+mutants/
 coverage.xml
 
 # Node / Angular

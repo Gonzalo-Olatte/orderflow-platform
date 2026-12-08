@@ -95,7 +95,7 @@ class Money:
     def of(cls, amount: str | int | Decimal, currency: str) -> Self:
         """Crea un importe desde texto, entero o Decimal (nunca desde float)."""
         try:
-            value = amount if isinstance(amount, Decimal) else Decimal(amount)
+            value = Decimal(amount)
         except InvalidOperation as exc:
             raise InvalidMoneyError(f"Importe inválido: {amount!r}") from exc
         return cls(value, currency)

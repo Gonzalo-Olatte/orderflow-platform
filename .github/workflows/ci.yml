@@ -82,10 +82,30 @@ jobs:
         working-directory: .
         run: docker compose logs --tail=100
 
+  mutation:
+    name: Mutation testing · dominio
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/orders-inventory/uv.lock
+
+      - name: Instalar dependencias (lockfile)
+        working-directory: backend/orders-inventory
+        run: uv sync --locked
+
+      - name: mutmut sobre orders_inventory.domain (falla si sobrevive un mutante)
+        run: bash scripts/check-mutation.sh backend/orders-inventory
+
   ci:
     name: CI
     if: always()
-    needs: [branch-flow, python]
+    needs: [branch-flow, python, mutation]
     runs-on: ubuntu-latest
     steps:
       - name: Resultado
@@ -93,10 +113,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           BRANCH_FLOW: ${{ needs.branch-flow.result }}
           PYTHON: ${{ needs.python.result }}
+          MUTATION: ${{ needs.mutation.result }}
         run: |
           echo "flujo de ramas: $BRANCH_FLOW"
           echo "python: $PYTHON"
+          echo "mutation testing: $MUTATION"
           test "$PYTHON" = "success"
+          test "$MUTATION" = "success"
           if [ "$EVENT" = "pull_request" ]; then
             test "$BRANCH_FLOW" = "success"
           else

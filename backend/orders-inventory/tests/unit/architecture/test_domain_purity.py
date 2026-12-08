@@ -2,9 +2,14 @@
 
 Falla si cualquier módulo de orders_inventory/domain importa frameworks o librerías de
 infraestructura, o si importa las capas de aplicación o infraestructura.
+
+Hay dos defensas: una lista negra con nombres conocidos (para que el mensaje de error sea
+claro) y una lista blanca que solo admite la librería estándar y el propio dominio, de modo
+que cualquier dependencia nueva de terceros también rompe la prueba.
 """
 
 import ast
+import sys
 from pathlib import Path
 
 import pytest
@@ -49,6 +54,19 @@ def forbidden_in(modules: set[str]) -> set[str]:
     }
 
 
+ALLOWED_PACKAGE = "orders_inventory.domain"
+
+
+def outside_whitelist(modules: set[str]) -> set[str]:
+    return {
+        module
+        for module in modules
+        if module.split(".")[0] not in sys.stdlib_module_names
+        and module != ALLOWED_PACKAGE
+        and not module.startswith(f"{ALLOWED_PACKAGE}.")
+    }
+
+
 def domain_files() -> list[Path]:
     return sorted(DOMAIN.rglob("*.py"))
 
@@ -61,6 +79,38 @@ def test_domain_folder_is_found():
 def test_domain_module_only_uses_pure_python(path):
     violations = forbidden_in(imported_modules(path.read_text(encoding="utf-8")))
     assert not violations, f"{path.name} importa {sorted(violations)}"
+
+
+@pytest.mark.parametrize("path", domain_files(), ids=lambda path: path.name)
+def test_domain_module_only_imports_stdlib_or_domain(path):
+    extra = outside_whitelist(imported_modules(path.read_text(encoding="utf-8")))
+    assert not extra, f"{path.name} importa fuera de la lista blanca: {sorted(extra)}"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import attrs",
+        "from orders_inventory.application.ports import UnitOfWork",
+        "from orders_inventory import __version__",
+        "import orders_inventory.domainx",
+    ],
+)
+def test_whitelist_rejects_anything_else(source):
+    assert outside_whitelist(imported_modules(source))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import re",
+        "from collections.abc import Mapping",
+        "import orders_inventory.domain",
+        "from orders_inventory.domain.events import DomainEvent",
+    ],
+)
+def test_whitelist_allows_stdlib_and_domain(source):
+    assert not outside_whitelist(imported_modules(source))
 
 
 @pytest.mark.parametrize(
