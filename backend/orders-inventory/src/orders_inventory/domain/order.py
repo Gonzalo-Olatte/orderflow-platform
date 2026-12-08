@@ -321,8 +321,8 @@ class Order(AggregateRoot):
 
         Solo se acepta mientras la orden está pendiente de pago y dentro de su plazo. Un pago
         que llega tarde, o un segundo pago distinto sobre una orden ya pagada, no cambia el
-        estado: se pide su reembolso. La misma confirmación repetida no hace nada, así los
-        reintentos de la pasarela no generan reembolsos dobles.
+        estado: se pide su reembolso. Repetir la confirmación del pago ya aplicado no hace
+        nada; descartar reintentos de un pago devuelto le corresponde a la capa de aplicación.
         """
         _require_aware(now)
         ref = _required_text(payment_ref, "La referencia de pago no puede estar vacía")
