@@ -16,6 +16,21 @@ El código vive en `src/orders_inventory/` (src layout estándar de Python) y se
 | `application/`    | Casos de uso que dependen solo de puertos.                              |
 | `infrastructure/` | Adaptadores: API FastAPI, repositorios SQLAlchemy, publicador RabbitMQ. |
 
+## Carrito
+
+El carrito (`Cart`) es el paso previo a la orden y **no reserva stock**: la reserva ocurre al
+crear la orden. Está `ACTIVE` hasta que se compra (`CHECKED_OUT`, guarda la orden que generó) o
+vence (`EXPIRED`). Dura 2 horas desde el último cambio del cliente; `CartPolicy` lo configura
+por cliente.
+
+Cada ítem guarda el precio que vio el cliente. `checkout_cart` es todo o nada y sigue este orden:
+
+1. Exige un carrito activo, vigente y con ítems.
+2. Si algún precio cambió, lanza `CartPriceChangedError` con los cambios y no toca nada; el
+   cliente acepta el precio nuevo (`accept_price`) y vuelve a intentar.
+3. Crea la orden y reserva el stock de todas las líneas (`place_order`).
+4. Marca el carrito como comprado, así que no se puede comprar dos veces.
+
 ## Ciclo de vida de la orden
 
 Pensado para una tienda online en Chile. Los plazos viven en `OrderPolicy` (configurable por

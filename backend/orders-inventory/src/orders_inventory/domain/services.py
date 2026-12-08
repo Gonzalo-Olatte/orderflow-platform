@@ -1,7 +1,9 @@
-"""Servicios de dominio que coordinan los agregados Order y Product.
+"""Servicios de dominio que coordinan los agregados Cart, Order y Product.
 
 Efecto de cada paso del ciclo de vida en el stock:
 
+- comprar el carrito crea la orden con los precios que vio el cliente (si alguno cambió, no
+  se compra) y reserva las unidades de todas sus líneas (todo o nada);
 - crear la orden reserva las unidades de todas sus líneas (todo o nada);
 - cancelarla (cliente, tienda, pago rechazado o plazo de pago vencido) libera la reserva;
 - despacharla consume la reserva: las unidades salen de la bodega;
@@ -17,7 +19,12 @@ las reglas.
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
-from orders_inventory.domain.errors import InsufficientStockError, ProductNotFoundError
+from orders_inventory.domain.cart import Cart, PriceChange
+from orders_inventory.domain.errors import (
+    CartPriceChangedError,
+    InsufficientStockError,
+    ProductNotFoundError,
+)
 from orders_inventory.domain.order import (
     CancelReason,
     Order,
@@ -79,6 +86,34 @@ def place_order(
             )
     for line in order.lines:
         products[line.sku].reserve(line.quantity)
+    return order
+
+
+def checkout_cart(
+    cart: Cart,
+    order_id: OrderId,
+    products: Mapping[Sku, Product],
+    now: datetime,
+    policy: OrderPolicy,
+) -> Order:
+    """Convierte el carrito en una orden pendiente de pago: todo o nada.
+
+    Primero comprueba el carrito (activo, vigente y con ítems) y que cada precio siga siendo
+    el que vio el cliente; si alguno cambió, no se toca nada y el cliente debe aceptar los
+    precios nuevos. Luego ``place_order`` valida el stock de todas las líneas y lo reserva, y
+    al final el carrito queda comprado con la orden, que no puede fallar a esa altura.
+    """
+    cart.require_checkout_ready(now)
+    changes = tuple(
+        PriceChange(item.sku, seen=item.unit_price, current=current)
+        for item in cart.items
+        if (current := _product_for(item.sku, products).price) != item.unit_price
+    )
+    if changes:
+        raise CartPriceChangedError(str(cart.id), changes)
+    items = [(item.sku, item.quantity) for item in cart.items]
+    order = place_order(order_id, items, products, now, policy)
+    cart.check_out(order.id, now)
     return order
 
 

@@ -2,8 +2,20 @@ from datetime import timedelta
 
 import pytest
 
+from orders_inventory.domain.cart import (
+    Cart,
+    CartId,
+    CartItem,
+    CartPolicy,
+    CartStatus,
+    PriceChange,
+)
 from orders_inventory.domain.errors import (
+    CartExpiredError,
+    CartPriceChangedError,
     InsufficientStockError,
+    InvalidCartError,
+    InvalidCartStateError,
     InvalidOrderError,
     InvalidOrderTransitionError,
     InvalidStockOperationError,
@@ -15,6 +27,7 @@ from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderSta
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.services import (
     cancel_order,
+    checkout_cart,
     dispatch_order,
     expire_order,
     place_order,
@@ -285,3 +298,126 @@ class TestRetractOrder:
         with raises_exactly(ProductNotFoundError, "No existe el producto GONE-1"):
             retract_order(order, catalog(), DELIVERED_AT)
         assert order.status is OrderStatus.DELIVERED
+
+
+CART_ID = CartId.parse("87654321-4321-8765-4321-876543218765")
+CART_EXPIRES_AT = NOW + timedelta(hours=2)
+
+
+def usd(amount: str) -> Money:
+    return Money.of(amount, "USD")
+
+
+def cart(*items: tuple[Sku, int, str]) -> Cart:
+    """Carrito activo con (sku, unidades, precio visto en USD)."""
+    lines = items or ((TSHIRT, 2, "19.99"), (MUG, 1, "7.50"))
+    return Cart(
+        CART_ID,
+        [CartItem(sku, Quantity(units), usd(price)) for sku, units, price in lines],
+        expires_at=CART_EXPIRES_AT,
+    )
+
+
+def checkout(the_cart: Cart, products: dict[Sku, Product], now=NOW) -> Order:
+    return checkout_cart(the_cart, ORDER_ID, products, now, POLICY)
+
+
+ORDER_ID = OrderId.parse("12345678-1234-5678-1234-567812345678")
+
+
+class TestCheckoutCart:
+    def test_creates_the_order_reserves_stock_and_closes_the_cart(self):
+        products = catalog()
+        the_cart = cart()
+        order = checkout(the_cart, products)
+
+        assert order.id == ORDER_ID
+        assert order.status is OrderStatus.PENDING_PAYMENT
+        assert order.pay_until == PAY_UNTIL
+        assert [(line.sku, line.quantity.value) for line in order.lines] == [
+            (TSHIRT, 2),
+            (MUG, 1),
+        ]
+        assert order.total == usd("47.48")
+        assert stock(products) == {"TSH-001": (10, 2), "MUG-002": (5, 1)}
+        assert the_cart.status is CartStatus.CHECKED_OUT
+        assert the_cart.order_id == ORDER_ID
+
+    def test_a_changed_price_stops_the_purchase_without_touching_anything(self):
+        products = catalog()
+        products[TSHIRT].change_price(usd("21"))
+        the_cart = cart()
+
+        with raises_exactly(
+            CartPriceChangedError,
+            f"Cambió el precio en el carrito {CART_ID}: TSH-001 de 19.99 USD a 21.00 USD",
+        ) as error:
+            checkout(the_cart, products)
+
+        assert error.value.changes == (PriceChange(TSHIRT, seen=usd("19.99"), current=usd("21")),)
+        assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
+        assert the_cart.status is CartStatus.ACTIVE
+        assert the_cart.items[0].unit_price == usd("19.99")
+
+    def test_reports_every_changed_price_in_cart_order(self):
+        products = catalog()
+        products[TSHIRT].change_price(usd("18"))
+        products[MUG].change_price(usd("8"))
+        with pytest.raises(CartPriceChangedError) as error:
+            checkout(cart(), products)
+        assert [change.sku for change in error.value.changes] == [TSHIRT, MUG]
+
+    def test_buys_after_the_customer_accepts_the_new_price(self):
+        products = catalog()
+        products[TSHIRT].change_price(usd("21"))
+        the_cart = cart()
+        with pytest.raises(CartPriceChangedError):
+            checkout(the_cart, products)
+
+        the_cart.accept_price(TSHIRT, usd("21"), NOW, CartPolicy())
+        order = checkout(the_cart, products)
+        assert order.total == usd("49.50")
+
+    def test_not_enough_stock_leaves_the_cart_active(self):
+        products = catalog(tshirt_on_hand=10, mug_on_hand=0)
+        the_cart = cart()
+        with raises_exactly(
+            InsufficientStockError, "Stock insuficiente para MUG-002: pedido 1, disponible 0"
+        ):
+            checkout(the_cart, products)
+        assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (0, 0)}
+        assert the_cart.status is CartStatus.ACTIVE
+
+    def test_an_unknown_product_stops_the_purchase(self):
+        products = catalog()
+        del products[MUG]
+        the_cart = cart()
+        with raises_exactly(ProductNotFoundError, "No existe el producto MUG-002"):
+            checkout(the_cart, products)
+        assert stock(products) == {"TSH-001": (10, 0)}
+        assert the_cart.status is CartStatus.ACTIVE
+
+    def test_an_expired_cart_is_checked_before_prices_and_stock(self):
+        products = catalog(mug_on_hand=0)
+        products[TSHIRT].change_price(usd("21"))
+        with raises_exactly(
+            CartExpiredError, f"El carrito {CART_ID} venció el {CART_EXPIRES_AT.isoformat()}"
+        ):
+            checkout(cart(), products, now=CART_EXPIRES_AT)
+
+    def test_an_empty_cart_cannot_be_bought(self):
+        empty = Cart(CART_ID, expires_at=CART_EXPIRES_AT)
+        with raises_exactly(
+            InvalidCartError, f"El carrito {CART_ID} está vacío: no se puede comprar"
+        ):
+            checkout(empty, catalog())
+
+    def test_the_same_cart_cannot_be_bought_twice(self):
+        products = catalog()
+        the_cart = cart()
+        checkout(the_cart, products)
+        with raises_exactly(
+            InvalidCartStateError, f"El carrito {CART_ID} está CHECKED_OUT: no se puede comprar"
+        ):
+            checkout_cart(the_cart, OrderId.new(), products, NOW, POLICY)
+        assert stock(products) == {"TSH-001": (10, 2), "MUG-002": (5, 1)}
