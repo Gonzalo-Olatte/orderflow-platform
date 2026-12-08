@@ -48,7 +48,7 @@ def place_order(
 
 def cancel_order(order: Order, products: Mapping[Sku, Product]) -> None:
     """Cancela la orden y devuelve al stock disponible las unidades reservadas."""
-    affected = [_product_for(line.sku, products) for line in order.lines]
+    releases = [(_product_for(line.sku, products), line.quantity) for line in order.lines]
     order.cancel()
-    for product, line in zip(affected, order.lines, strict=True):
-        product.release(line.quantity)
+    for product, quantity in releases:
+        product.release(quantity)

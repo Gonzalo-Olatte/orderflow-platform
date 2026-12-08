@@ -9,7 +9,7 @@ export
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down lint format test test-unit test-integration
+.PHONY: help up down lint format test test-unit test-integration mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -49,3 +49,6 @@ test-integration: ## Solo pruebas contra los servicios reales (requiere make up)
 		echo "==> $$svc"; \
 		(cd $$svc && uv run pytest -m integration --no-cov); \
 	done
+
+mutation: ## Mutation testing del dominio de orders-inventory (falla si sobrevive un mutante)
+	bash scripts/check-mutation.sh backend/orders-inventory

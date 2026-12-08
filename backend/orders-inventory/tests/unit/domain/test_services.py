@@ -10,6 +10,7 @@ from orders_inventory.domain.order import Order, OrderId, OrderLine, OrderStatus
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.services import cancel_order, place_order
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from tests.unit.domain.helpers import raises_exactly
 
 TSHIRT = Sku("TSH-001")
 MUG = Sku("MUG-002")
@@ -52,7 +53,9 @@ class TestPlaceOrder:
 
     def test_is_all_or_nothing(self):
         products = catalog(tshirt_on_hand=10, mug_on_hand=1)
-        with pytest.raises(InsufficientStockError):
+        with raises_exactly(
+            InsufficientStockError, "Stock insuficiente para MUG-002: pedido 2, disponible 1"
+        ):
             place_order(OrderId.new(), [(TSHIRT, Quantity(2)), (MUG, Quantity(2))], products)
         assert products[TSHIRT].stock.reserved == Quantity(0)
         assert products[MUG].stock.reserved == Quantity(0)
@@ -60,13 +63,23 @@ class TestPlaceOrder:
     def test_never_oversells_across_orders(self):
         products = catalog(tshirt_on_hand=3)
         place_order(OrderId.new(), [(TSHIRT, Quantity(2))], products)
-        with pytest.raises(InsufficientStockError):
+        with raises_exactly(
+            InsufficientStockError, "Stock insuficiente para TSH-001: pedido 2, disponible 1"
+        ):
             place_order(OrderId.new(), [(TSHIRT, Quantity(2))], products)
         assert products[TSHIRT].available == Quantity(1)
 
     def test_unknown_product(self):
-        with pytest.raises(ProductNotFoundError):
+        with raises_exactly(ProductNotFoundError, "No existe el producto NOPE-1"):
             place_order(OrderId.new(), [(Sku("NOPE-1"), Quantity(1))], catalog())
+
+    def test_unknown_second_product_reserves_nothing(self):
+        products = catalog()
+        with raises_exactly(ProductNotFoundError, "No existe el producto NOPE-1"):
+            place_order(
+                OrderId.new(), [(TSHIRT, Quantity(1)), (Sku("NOPE-1"), Quantity(1))], products
+            )
+        assert products[TSHIRT].stock.reserved == Quantity(0)
 
     def test_invalid_order_reserves_nothing(self):
         products = catalog()
@@ -101,6 +114,6 @@ class TestCancelOrder:
 
     def test_missing_product_leaves_order_untouched(self):
         order = Order(OrderId.new(), [OrderLine(Sku("GONE-1"), Quantity(1), Money.of("1", "USD"))])
-        with pytest.raises(ProductNotFoundError):
+        with raises_exactly(ProductNotFoundError, "No existe el producto GONE-1"):
             cancel_order(order, catalog())
         assert order.status is OrderStatus.PENDING

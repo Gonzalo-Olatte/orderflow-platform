@@ -8,6 +8,7 @@ from orders_inventory.domain.errors import (
 )
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from tests.unit.domain.helpers import raises_exactly
 
 
 def q(value: int) -> Quantity:
@@ -34,7 +35,9 @@ class TestStock:
         assert Stock(on_hand=q(10), reserved=q(4)).available == q(6)
 
     def test_reserved_cannot_exceed_on_hand(self):
-        with pytest.raises(InvalidStockOperationError):
+        with raises_exactly(
+            InvalidStockOperationError, "Lo reservado (2) supera las existencias (1)"
+        ):
             Stock(on_hand=q(1), reserved=q(2))
 
     def test_operations_return_new_instances(self):
@@ -49,7 +52,9 @@ class TestStock:
         assert Stock(on_hand=q(5), reserved=q(0)).decrease(q(5)).on_hand == q(0)
 
     def test_decrease_cannot_touch_reserved_units(self):
-        with pytest.raises(InsufficientStockError):
+        with raises_exactly(
+            InsufficientStockError, "No se pueden retirar 3 unidades: disponibles 2"
+        ):
             Stock(on_hand=q(5), reserved=q(3)).decrease(q(3))
 
     def test_reserve_up_to_available(self):
@@ -58,20 +63,32 @@ class TestStock:
         assert stock.available == q(0)
 
     def test_reserve_more_than_available_fails(self):
-        with pytest.raises(InsufficientStockError):
+        with raises_exactly(
+            InsufficientStockError, "No se pueden reservar 4 unidades: disponibles 3"
+        ):
             Stock(on_hand=q(5), reserved=q(2)).reserve(q(4))
 
     def test_release(self):
         assert Stock(on_hand=q(5), reserved=q(3)).release(q(3)).reserved == q(0)
 
     def test_release_more_than_reserved_fails(self):
-        with pytest.raises(InvalidStockOperationError):
+        with raises_exactly(
+            InvalidStockOperationError, "No se pueden liberar 2 unidades: reservadas 1"
+        ):
             Stock(on_hand=q(5), reserved=q(1)).release(q(2))
 
-    @pytest.mark.parametrize("operation", ["increase", "decrease", "reserve", "release"])
-    def test_zero_quantity_is_rejected(self, operation):
+    @pytest.mark.parametrize(
+        ("operation", "verb"),
+        [
+            ("increase", "ingresar"),
+            ("decrease", "retirar"),
+            ("reserve", "reservar"),
+            ("release", "liberar"),
+        ],
+    )
+    def test_zero_quantity_is_rejected(self, operation, verb):
         stock = Stock(on_hand=q(5), reserved=q(1))
-        with pytest.raises(InvalidQuantityError):
+        with raises_exactly(InvalidQuantityError, f"La cantidad a {verb} debe ser mayor que cero"):
             getattr(stock, operation)(q(0))
 
 
@@ -87,10 +104,18 @@ class TestProduct:
         assert product.name == "Camiseta básica"
         assert product.price == Money.of("19.99", "USD")
 
-    @pytest.mark.parametrize("name", ["", "   ", "x" * 121])
-    def test_rejects_invalid_name(self, name):
-        with pytest.raises(InvalidProductError):
+    @pytest.mark.parametrize("name", ["", "   "])
+    def test_rejects_empty_name(self, name):
+        with raises_exactly(InvalidProductError, "El nombre del producto no puede estar vacío"):
             Product(Sku("ABC-1"), name, Money.of("1", "USD"))
+
+    def test_rejects_name_longer_than_120(self):
+        with raises_exactly(InvalidProductError, "El nombre del producto supera 120 caracteres"):
+            Product(Sku("ABC-1"), "x" * 121, Money.of("1", "USD"))
+
+    def test_accepts_name_of_120_after_trimming(self):
+        product = Product(Sku("ABC-1"), f"  {'x' * 120}  ", Money.of("1", "USD"))
+        assert product.name == "x" * 120
 
     def test_rename_trims_and_validates(self):
         product = make_product()
@@ -131,6 +156,7 @@ class TestProduct:
         b = make_product(on_hand=99)
         assert a == b
         assert hash(a) == hash(b)
+        assert hash(a) != hash(Product(Sku("OTHER-1"), "Otro", Money.of("1", "USD")))
         assert a != Product(Sku("OTHER-1"), "Otro", Money.of("1", "USD"))
         assert a != "TSH-001"
 

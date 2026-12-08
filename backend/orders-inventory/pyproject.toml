@@ -12,6 +12,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "aio-pika>=10.2.3",
+    "mutmut>=3.10.0",
     "mypy>=2.4.1",
     "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
@@ -64,3 +65,10 @@ exclude_also = [
     "if TYPE_CHECKING:",
     '^\s*\.\.\.$',
 ]
+
+[tool.mutmut]
+# Mutation testing del dominio: cada mutante debe hacer fallar alguna prueba unitaria.
+source_paths = ["src/"]
+only_mutate = ["src/orders_inventory/domain/*"]
+pytest_add_cli_args = ["--no-cov", "-p", "no:cacheprovider"]
+pytest_add_cli_args_test_selection = ["tests/unit/domain/"]

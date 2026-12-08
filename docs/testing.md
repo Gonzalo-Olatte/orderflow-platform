@@ -15,6 +15,7 @@ Ningún cambio entra a `development`, ni se promueve `development` → `QA` → 
 | Pytest unitario                        | Todas las pruebas `unit` en verde.                                  |
 | Pytest unitario + integración          | Todas las pruebas en verde contra servicios reales.                 |
 | Cobertura                              | **100%** de líneas y ramas (`--cov-branch`, `fail_under = 100`).    |
+| Mutation testing del dominio           | Ningún mutante de `orders_inventory.domain` sobrevive.              |
 | Frontend (cuando exista)               | `ng test` headless con 100% de cobertura y `ng build`.              |
 
 El check agregador `CI` falla si falla cualquier job; es el que exige la protección de ramas.
@@ -35,7 +36,9 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
 
 - **Test de arquitectura** (`tests/unit/architecture/`): `orders_inventory.domain` no importa
   frameworks ni librerías de infraestructura (FastAPI, SQLAlchemy, Pydantic, psycopg, clientes de
-  RabbitMQ y MongoDB) ni las capas de aplicación o infraestructura.
+  RabbitMQ y MongoDB) ni las capas de aplicación o infraestructura. Además, una lista blanca solo
+  admite la librería estándar (`sys.stdlib_module_names`) y el propio dominio: cualquier
+  dependencia nueva de terceros también rompe la prueba.
 
 Más adelante se suma, dentro del marcador `integration`:
 
@@ -50,6 +53,40 @@ Más adelante se suma, dentro del marcador `integration`:
   cuerpos `...` de los `Protocol`.
 - `# pragma: no cover` solo se acepta con una justificación explícita en la descripción del PR.
 
+## Mutation testing del dominio
+
+La cobertura dice qué líneas se ejecutan; no dice si las pruebas detectarían un error en ellas.
+Para el dominio, donde viven las reglas de stock y órdenes, se exige además que **ningún mutante
+sobreviva**.
+
+- Herramienta: [mutmut](https://github.com/boxed/mutmut) 3, configurada en `[tool.mutmut]` del
+  `pyproject.toml` de `orders-inventory`. Solo muta `src/orders_inventory/domain/` y solo ejecuta
+  `tests/unit/domain/`, sin cobertura.
+- mutmut cambia el código de a un punto por vez (invierte condiciones, cambia operadores, borra
+  argumentos, altera textos) y corre las pruebas que tocan esa función. Si ninguna falla, el
+  mutante "sobrevive" y señala una regla sin prueba.
+- `scripts/check-mutation.sh` corre mutmut y **falla si queda cualquier mutante sin matar**
+  (sobreviviente, timeout, sospechoso o sin pruebas). `mutmut run` termina con código 0 aunque
+  sobrevivan mutantes, por eso el script decide con `mutmut results`.
+- Corre en CI en el job `Mutation testing · dominio`, que el check `CI` exige.
+- Los mensajes de los errores de dominio se tratan como contrato, porque la API los devolverá al
+  cliente en sus respuestas de error. Por eso las pruebas los comparan completos
+  (`tests/unit/domain/helpers.py`, `raises_exactly`), y así mueren también los mutantes que
+  alteran textos.
+- Mutantes equivalentes: no se marcan con `# pragma: no mutate`; se elimina la redundancia del
+  código o se escribe la prueba que distingue el comportamiento. Ejemplos:
+  - `Money.of` convertía con `Decimal(x)` solo si `x` no era `Decimal`; `Decimal(Decimal)` es el
+    mismo valor, así que la rama sobraba y se quitó.
+  - `cancel_order` usaba `zip(..., strict=True)` sobre dos listas del mismo largo por construcción;
+    ahora guarda pares `(producto, cantidad)` y no hay `strict` que mutar.
+  - Quitar `rounding=ROUND_HALF_EVEN` coincide con el contexto decimal por defecto; una prueba fija
+    otro redondeo en el contexto y comprueba que `Money` no cambia.
+
+Resultado actual: 288 mutantes, 288 muertos (corrida de unos 6 segundos en Linux).
+
+En Windows mutmut funciona de forma nativa, pero al correr en paralelo puede marcar como timeout
+mutantes que sí mueren; el resultado que vale es el del job de CI en Linux.
+
 ## Ejecución local
 
 ```bash
@@ -57,6 +94,7 @@ make up                # infraestructura con healthchecks
 make test              # gate completo: unit + integración con cobertura 100%
 make test-unit         # rápido, sin servicios ni cobertura
 make test-integration  # solo pruebas contra los servicios reales
+make mutation          # mutation testing del dominio; falla si sobrevive un mutante
 ```
 
 `make` carga `.env`, así que las pruebas usan los mismos puertos y credenciales que `docker compose`.

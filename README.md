@@ -75,6 +75,7 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make test`             | Gate completo: unit + integración con cobertura 100% (requiere `make up`). |
 | `make test-unit`        | Solo pruebas unitarias en memoria.                                       |
 | `make test-integration` | Solo pruebas contra los servicios reales (requiere `make up`).           |
+| `make mutation`         | Mutation testing del dominio de orders-inventory; falla si sobrevive un mutante. |
 
 `make` sin argumentos muestra esta lista. Cada comando se detiene en el primer servicio que falla.
 

@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from orders_inventory.domain.errors import InsufficientStockError
+from orders_inventory.domain.errors import InsufficientStockError, InvalidOrderTransitionError
 from orders_inventory.domain.events import (
     DomainEvent,
     OrderCancelled,
@@ -11,12 +11,13 @@ from orders_inventory.domain.events import (
     OrderLineSnapshot,
     StockAdjusted,
 )
-from orders_inventory.domain.order import Order, OrderId, OrderLine
+from orders_inventory.domain.order import Order, OrderId, OrderLine, OrderStatus
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.services import cancel_order, place_order
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 TSHIRT = Sku("TSH-001")
+MUG = Sku("MUG-002")
 
 
 def tshirt(on_hand: int = 10) -> Product:
@@ -26,6 +27,10 @@ def tshirt(on_hand: int = 10) -> Product:
         Money.of("19.99", "USD"),
         Stock(on_hand=Quantity(on_hand), reserved=Quantity(0)),
     )
+
+
+def mug() -> Product:
+    return Product(MUG, "Taza", Money.of("7.50", "USD"), Stock(Quantity(5), Quantity(0)))
 
 
 class TestDomainEventBase:
@@ -103,8 +108,8 @@ class TestOrderEvents:
         assert Order(OrderId.new(), [line]).pull_events() == []
 
     def test_cancel_records_order_cancelled_with_released_lines(self):
-        products = {TSHIRT: tshirt()}
-        order = place_order(OrderId.new(), [(TSHIRT, Quantity(3))], products)
+        products = {TSHIRT: tshirt(), MUG: mug()}
+        order = place_order(OrderId.new(), [(TSHIRT, Quantity(3)), (MUG, Quantity(1))], products)
         order.pull_events()
 
         cancel_order(order, products)
@@ -112,4 +117,27 @@ class TestOrderEvents:
         (event,) = order.pull_events()
         assert isinstance(event, OrderCancelled)
         assert event.order_id == str(order.id)
-        assert event.released == (OrderLineSnapshot(sku="TSH-001", quantity=3, unit_price="19.99"),)
+        assert event.released == (
+            OrderLineSnapshot(sku="TSH-001", quantity=3, unit_price="19.99"),
+            OrderLineSnapshot(sku="MUG-002", quantity=1, unit_price="7.50"),
+        )
+
+    def test_order_created_lists_every_line(self):
+        products = {TSHIRT: tshirt(), MUG: mug()}
+        order = place_order(OrderId.new(), [(TSHIRT, Quantity(1)), (MUG, Quantity(2))], products)
+
+        (event,) = order.pull_events()
+        assert isinstance(event, OrderCreated)
+        assert event.lines == (
+            OrderLineSnapshot(sku="TSH-001", quantity=1, unit_price="19.99"),
+            OrderLineSnapshot(sku="MUG-002", quantity=2, unit_price="7.50"),
+        )
+        assert event.total == "34.99"
+
+    @pytest.mark.parametrize("action", ["confirm", "cancel"])
+    def test_rejected_transition_records_nothing(self, action):
+        line = OrderLine(TSHIRT, Quantity(1), Money.of("1", "USD"))
+        order = Order(OrderId.new(), [line], status=OrderStatus.CANCELLED)
+        with pytest.raises(InvalidOrderTransitionError):
+            getattr(order, action)()
+        assert order.pull_events() == []
