@@ -33,16 +33,19 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
 - En CI la infraestructura se levanta con el mismo `docker-compose.yml` que en local, con los valores
   de `.env.example`.
 
-Más adelante se suman, dentro de estos dos marcadores:
+- **Test de arquitectura** (`tests/unit/architecture/`): `orders_inventory.domain` no importa
+  frameworks ni librerías de infraestructura (FastAPI, SQLAlchemy, Pydantic, psycopg, clientes de
+  RabbitMQ y MongoDB) ni las capas de aplicación o infraestructura.
+
+Más adelante se suma, dentro del marcador `integration`:
 
 - **Test de concurrencia de sobreventa:** varias reservas simultáneas sobre el mismo SKU nunca dejan
   stock negativo.
-- **Test de arquitectura:** `src/domain/` no importa FastAPI, SQLAlchemy, Pydantic ni clientes de
-  RabbitMQ.
 
 ## Cobertura
 
-- Se mide sobre `src/` con cobertura de ramas. Cualquier valor por debajo de 100% hace fallar Pytest.
+- Se mide sobre el paquete de cada servicio (`orders_inventory`, `audit_catalog`) con cobertura de
+  ramas. Cualquier valor por debajo de 100% hace fallar Pytest.
 - Exclusiones automáticas solo para código que no se ejecuta por diseño: `if TYPE_CHECKING:` y
   cuerpos `...` de los `Protocol`.
 - `# pragma: no cover` solo se acepta con una justificación explícita en la descripción del PR.

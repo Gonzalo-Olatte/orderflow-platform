@@ -1,6 +1,6 @@
 """Base de las raíces de agregado: acumula los eventos de dominio que producen."""
 
-from src.domain.events import DomainEvent
+from orders_inventory.domain.events import DomainEvent
 
 
 class AggregateRoot:

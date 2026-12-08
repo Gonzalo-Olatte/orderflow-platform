@@ -5,10 +5,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from src.domain.aggregate import AggregateRoot
-from src.domain.errors import InvalidOrderError, InvalidOrderTransitionError
-from src.domain.events import OrderCancelled, OrderCreated, OrderLineSnapshot
-from src.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.aggregate import AggregateRoot
+from orders_inventory.domain.errors import InvalidOrderError, InvalidOrderTransitionError
+from orders_inventory.domain.events import OrderCancelled, OrderCreated, OrderLineSnapshot
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 
 @dataclass(frozen=True, slots=True)

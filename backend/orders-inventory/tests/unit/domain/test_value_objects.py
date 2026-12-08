@@ -2,13 +2,13 @@ from decimal import Decimal
 
 import pytest
 
-from src.domain.errors import (
+from orders_inventory.domain.errors import (
     CurrencyMismatchError,
     InvalidMoneyError,
     InvalidQuantityError,
     InvalidSkuError,
 )
-from src.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 
 class TestSku:

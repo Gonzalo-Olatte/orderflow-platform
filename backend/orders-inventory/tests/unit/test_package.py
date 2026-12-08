@@ -1,5 +1,5 @@
-import src
+import orders_inventory
 
 
 def test_package_exposes_version() -> None:
-    assert src.__version__ == "0.1.0"
+    assert orders_inventory.__version__ == "0.1.0"

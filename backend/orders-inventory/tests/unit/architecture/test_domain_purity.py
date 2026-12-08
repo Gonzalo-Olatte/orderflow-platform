@@ -1,7 +1,7 @@
 """Test de arquitectura: la capa de dominio es Python puro.
 
-Falla si cualquier módulo de src/domain importa frameworks o librerías de infraestructura,
-o si importa las capas de aplicación o infraestructura.
+Falla si cualquier módulo de orders_inventory/domain importa frameworks o librerías de
+infraestructura, o si importa las capas de aplicación o infraestructura.
 """
 
 import ast
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-DOMAIN = Path(__file__).resolve().parents[3] / "src" / "domain"
+DOMAIN = Path(__file__).resolve().parents[3] / "src" / "orders_inventory" / "domain"
 
 FORBIDDEN = {
     "fastapi",
@@ -25,8 +25,8 @@ FORBIDDEN = {
     "aiormq",
     "pymongo",
     "motor",
-    "src.application",
-    "src.infrastructure",
+    "orders_inventory.application",
+    "orders_inventory.infrastructure",
 }
 
 
@@ -71,7 +71,7 @@ def test_domain_module_only_uses_pure_python(path):
         "from pydantic import BaseModel",
         "import pika",
         "import aio_pika.abc",
-        "from src.infrastructure.db import engine",
+        "from orders_inventory.infrastructure.db import engine",
     ],
 )
 def test_detector_catches_forbidden_imports(source):
@@ -80,7 +80,11 @@ def test_detector_catches_forbidden_imports(source):
 
 @pytest.mark.parametrize(
     "source",
-    ["import uuid", "from decimal import Decimal", "from src.domain.errors import DomainError"],
+    [
+        "import uuid",
+        "from decimal import Decimal",
+        "from orders_inventory.domain.errors import DomainError",
+    ],
 )
 def test_detector_allows_standard_library_and_domain(source):
     assert not forbidden_in(imported_modules(source))

@@ -3,18 +3,18 @@ from datetime import UTC, datetime
 
 import pytest
 
-from src.domain.errors import InsufficientStockError
-from src.domain.events import (
+from orders_inventory.domain.errors import InsufficientStockError
+from orders_inventory.domain.events import (
     DomainEvent,
     OrderCancelled,
     OrderCreated,
     OrderLineSnapshot,
     StockAdjusted,
 )
-from src.domain.order import Order, OrderId, OrderLine
-from src.domain.product import Product, Stock
-from src.domain.services import cancel_order, place_order
-from src.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.order import Order, OrderId, OrderLine
+from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.services import cancel_order, place_order
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 TSHIRT = Sku("TSH-001")
 

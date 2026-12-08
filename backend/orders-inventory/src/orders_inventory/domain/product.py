@@ -2,15 +2,15 @@
 
 from dataclasses import dataclass
 
-from src.domain.aggregate import AggregateRoot
-from src.domain.errors import (
+from orders_inventory.domain.aggregate import AggregateRoot
+from orders_inventory.domain.errors import (
     InsufficientStockError,
     InvalidProductError,
     InvalidQuantityError,
     InvalidStockOperationError,
 )
-from src.domain.events import StockAdjusted
-from src.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.events import StockAdjusted
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 _MAX_NAME_LENGTH = 120
 

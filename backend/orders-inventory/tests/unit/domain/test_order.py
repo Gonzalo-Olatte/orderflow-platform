@@ -2,9 +2,9 @@ import uuid
 
 import pytest
 
-from src.domain.errors import InvalidOrderError, InvalidOrderTransitionError
-from src.domain.order import Order, OrderId, OrderLine, OrderStatus
-from src.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.errors import InvalidOrderError, InvalidOrderTransitionError
+from orders_inventory.domain.order import Order, OrderId, OrderLine, OrderStatus
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 
 def line(sku: str = "TSH-001", quantity: int = 1, price: str = "10", currency: str = "USD"):
