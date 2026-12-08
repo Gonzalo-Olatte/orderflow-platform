@@ -31,6 +31,11 @@ class TestSku:
         with raises_exactly(InvalidSkuError, f"SKU inválido: {raw!r}"):
             Sku(raw)
 
+    @pytest.mark.parametrize("raw", [123, None, b"ABC-1"])
+    def test_rejects_non_text(self, raw):
+        with raises_exactly(InvalidSkuError, f"El SKU debe ser texto: {raw!r}"):
+            Sku(raw)
+
 
 class TestQuantity:
     def test_zero(self):
@@ -95,6 +100,27 @@ class TestMoney:
     def test_rejects_invalid_amounts(self, raw, message):
         with raises_exactly(InvalidMoneyError, message):
             Money.of(raw, "USD")
+
+    @pytest.mark.parametrize("raw", [10.5, True, False, None])
+    def test_of_rejects_float_bool_and_other_types(self, raw):
+        message = f"El importe debe ser texto, entero o Decimal: {raw!r}"
+        with raises_exactly(InvalidMoneyError, message):
+            Money.of(raw, "USD")
+
+    @pytest.mark.parametrize("raw", ["-0.001", "-0.004", "-1E+40"])
+    def test_rejects_any_negative_amount_before_rounding(self, raw):
+        with raises_exactly(InvalidMoneyError, f"El importe no puede ser negativo: {raw}"):
+            Money.of(raw, "USD")
+
+    @pytest.mark.parametrize("raw", ["-0", "-0.00", Decimal("-0")])
+    def test_negative_zero_is_stored_as_zero(self, raw):
+        money = Money.of(raw, "USD")
+        assert not money.amount.is_signed()
+        assert str(money) == "0.00 USD"
+
+    def test_rejects_non_text_currency(self):
+        with raises_exactly(InvalidMoneyError, "La moneda debe ser texto: 840"):
+            Money.of("1", 840)  # type: ignore[arg-type]
 
     def test_rejects_float_amount(self):
         with raises_exactly(InvalidMoneyError, "El importe debe ser Decimal: 10.5"):
