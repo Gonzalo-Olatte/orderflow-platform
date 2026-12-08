@@ -1,7 +1,8 @@
 """Eventos de dominio publicados por orders-inventory.
 
-Son contratos hacia otros servicios: sus campos usan tipos primitivos (texto y enteros)
-para que el formato publicado no dependa de las clases internas del dominio.
+Son contratos hacia otros servicios: sus campos usan tipos primitivos (texto, enteros e
+instantes con zona horaria) para que el formato publicado no dependa de las clases internas
+del dominio. Los importes viajan como texto con los decimales de su moneda.
 ``version`` identifica la versión del esquema de cada tipo de evento.
 """
 
@@ -42,12 +43,59 @@ class OrderCreated(DomainEvent):
     lines: tuple[OrderLineSnapshot, ...]
     total: str
     currency: str
+    pay_until: datetime
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderPaid(DomainEvent):
+    order_id: str
+    payment_ref: str
+    total: str
+    currency: str
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OrderCancelled(DomainEvent):
+    """Orden cancelada; ``released`` son las unidades que vuelven a quedar disponibles."""
+
     order_id: str
+    reason: str
     released: tuple[OrderLineSnapshot, ...]
+    currency: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderDispatched(DomainEvent):
+    order_id: str
+    courier: str
+    tracking_number: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderDelivered(DomainEvent):
+    order_id: str
+    delivered_at: datetime
+    retract_until: datetime
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderReturned(DomainEvent):
+    """Orden devuelta por derecho a retracto; ``returned`` vuelve al stock."""
+
+    order_id: str
+    returned: tuple[OrderLineSnapshot, ...]
+    currency: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RefundRequested(DomainEvent):
+    """Hay que devolver el pago de la orden (cancelación de una orden pagada o retracto)."""
+
+    order_id: str
+    payment_ref: str
+    amount: str
+    currency: str
+    reason: str
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
