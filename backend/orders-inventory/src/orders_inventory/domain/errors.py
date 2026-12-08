@@ -1,5 +1,10 @@
 """Errores de dominio de orders-inventory."""
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from orders_inventory.domain.cart import PriceChange
+
 
 class DomainError(Exception):
     """Base de todas las violaciones de reglas de negocio."""
@@ -47,3 +52,24 @@ class ProductNotFoundError(DomainError):
 
 class RetractPeriodExpiredError(DomainError):
     """El plazo del derecho a retracto ya terminó."""
+
+
+class InvalidCartError(DomainError):
+    """El carrito o alguno de sus ítems no es válido."""
+
+
+class InvalidCartStateError(DomainError):
+    """La acción no está permitida en el estado actual del carrito."""
+
+
+class CartExpiredError(DomainError):
+    """El carrito venció: ya no acepta cambios ni se puede comprar."""
+
+
+class CartPriceChangedError(DomainError):
+    """Algún precio cambió desde que el cliente lo vio; debe aceptarlo antes de comprar."""
+
+    def __init__(self, cart_id: str, changes: "tuple[PriceChange, ...]") -> None:
+        self.changes = changes
+        detail = "; ".join(str(change) for change in changes)
+        super().__init__(f"Cambió el precio en el carrito {cart_id}: {detail}")
