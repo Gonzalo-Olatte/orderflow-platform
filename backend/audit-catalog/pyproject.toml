@@ -1,0 +1,66 @@
+[project]
+name = "audit-catalog"
+version = "0.1.0"
+description = "Auditoría de eventos y catálogo con atributos dinámicos de OrderFlow."
+requires-python = ">=3.12"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "aio-pika>=10.2.3",
+    "mypy>=2.4.1",
+    "pymongo>=4.20.2",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+extend = "../../ruff.toml"
+src = ["src", "."]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests"]
+warn_unreachable = true
+pretty = true
+
+# Los tests se tipan de forma opcional (igual que en Ruff), pero mypy sigue revisando su cuerpo.
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--cov=audit_catalog",
+    "--cov-branch",
+    "--cov-report=term-missing",
+]
+markers = [
+    "unit: prueba en memoria, sin servicios externos (tests/unit)",
+    "integration: prueba contra PostgreSQL, MongoDB o RabbitMQ reales (tests/integration)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["audit_catalog"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = false
+exclude_also = [
+    "if TYPE_CHECKING:",
+    '^\s*\.\.\.$',
+]
