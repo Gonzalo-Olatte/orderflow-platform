@@ -3,6 +3,10 @@
 Falla si cualquier módulo de orders_inventory/domain importa frameworks o librerías de
 infraestructura, o si importa las capas de aplicación o infraestructura.
 
+El dominio tampoco registra logs: ``logging`` es de la librería estándar, pero registrar es
+responsabilidad de las capas de aplicación e infraestructura (tarea 2.0), así que se prohíbe
+de forma explícita.
+
 Hay dos defensas: una lista negra con nombres conocidos (para que el mensaje de error sea
 claro) y una lista blanca que solo admite la librería estándar y el propio dominio, de modo
 que cualquier dependencia nueva de terceros también rompe la prueba.
@@ -33,6 +37,8 @@ FORBIDDEN = {
     "aiormq",
     "pymongo",
     "motor",
+    "logging",
+    "structlog",
     "orders_inventory.application",
     "orders_inventory.infrastructure",
 }
@@ -151,6 +157,9 @@ def test_whitelist_allows_stdlib_and_domain(source):
         "import pika",
         "import aio_pika.abc",
         "from orders_inventory.infrastructure.db import engine",
+        "import logging",
+        "from logging import getLogger",
+        "import structlog",
     ],
 )
 def test_detector_catches_forbidden_imports(source):
