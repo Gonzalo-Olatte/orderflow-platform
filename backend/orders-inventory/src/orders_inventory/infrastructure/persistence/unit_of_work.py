@@ -1,9 +1,9 @@
 """Unidad de trabajo SQLAlchemy: una transacción de PostgreSQL por caso de uso.
 
 ``commit`` escribe en este orden (el que piden las claves foráneas): productos, órdenes y sus
-líneas, carritos y sus ítems y, al final, los eventos de dominio en el outbox, todo en la
-misma transacción. Así un evento queda guardado si y solo si quedó guardado el cambio que lo
-produjo; la tarea 2.8 los publica después.
+líneas, carritos y sus ítems, claves de idempotencia y, al final, los eventos de dominio en
+el outbox, todo en la misma transacción. Así un evento queda guardado si y solo si quedó
+guardado el cambio que lo produjo; la tarea 2.8 los publica después.
 """
 
 from collections.abc import Callable, Iterable
@@ -21,13 +21,19 @@ from orders_inventory.infrastructure.persistence.mappers import outbox_values
 from orders_inventory.infrastructure.persistence.models import metadata
 from orders_inventory.infrastructure.persistence.repositories import (
     SqlCartRepository,
+    SqlIdempotencyKeyRepository,
     SqlOrderRepository,
     SqlProductRepository,
 )
 from orders_inventory.infrastructure.persistence.tracking import PersistenceUsageError
 
 OUTBOX = metadata.tables["outbox"]
-PRIMARY_KEYS = {"pk_products": "El producto", "pk_orders": "La orden", "pk_carts": "El carrito"}
+PRIMARY_KEYS = {
+    "pk_products": "El producto",
+    "pk_orders": "La orden",
+    "pk_carts": "El carrito",
+    "pk_idempotency_keys": "La clave de idempotencia",
+}
 
 
 def duplicate_of(error: IntegrityError) -> DuplicateAggregateError | None:
@@ -67,6 +73,7 @@ class SqlAlchemyUnitOfWork:
         self._products: SqlProductRepository | None = None
         self._orders: SqlOrderRepository | None = None
         self._carts: SqlCartRepository | None = None
+        self._idempotency_keys: SqlIdempotencyKeyRepository | None = None
 
     def _active[R](self, repository: R | None) -> R:
         if repository is None:
@@ -86,9 +93,12 @@ class SqlAlchemyUnitOfWork:
         return self._active(self._carts)
 
     @property
+    def idempotency_keys(self) -> SqlIdempotencyKeyRepository:
+        return self._active(self._idempotency_keys)
+
+    @property
     def connection(self) -> Connection:
-        """Conexión de la transacción en curso, para adaptadores que deben compartirla
-        (por ejemplo, el registro de claves de idempotencia de la 2.5)."""
+        """Conexión de la transacción en curso, para adaptadores que deban compartirla."""
         return self._active(self._connection)
 
     def __enter__(self) -> Self:
@@ -104,6 +114,7 @@ class SqlAlchemyUnitOfWork:
         self._products = SqlProductRepository(connection)
         self._orders = SqlOrderRepository(connection)
         self._carts = SqlCartRepository(connection)
+        self._idempotency_keys = SqlIdempotencyKeyRepository(connection)
 
     def __exit__(
         self,
@@ -118,6 +129,7 @@ class SqlAlchemyUnitOfWork:
             self._connection = None
             self._transaction = None
             self._products = self._orders = self._carts = None
+            self._idempotency_keys = None
 
     def commit(self) -> None:
         products, orders, carts = self.products, self.orders, self.carts
@@ -125,6 +137,7 @@ class SqlAlchemyUnitOfWork:
             products.flush()
             orders.flush()
             carts.flush()
+            self.idempotency_keys.flush()
         except IntegrityError as error:
             duplicate = duplicate_of(error)
             if duplicate is None:

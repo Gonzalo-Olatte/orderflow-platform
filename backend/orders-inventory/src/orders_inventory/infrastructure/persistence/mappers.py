@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+from orders_inventory.application.ports import IdempotencyRecord
 from orders_inventory.domain.cart import Cart, CartId, CartItem, CartStatus
 from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import (
@@ -208,3 +209,27 @@ def outbox_values(event: DomainEvent, correlation_id: str | None) -> Values:
         "correlation_id": correlation_id,
         "occurred_at": event.occurred_at,
     }
+
+
+# Claves de idempotencia
+
+
+def idempotency_values(record: IdempotencyRecord) -> Values:
+    return {
+        "key": record.key,
+        "request_hash": record.request_hash,
+        "response_status": record.response_status,
+        "response_body": dict(record.response_body),
+        "order_id": None if record.order_id is None else uuid.UUID(record.order_id),
+    }
+
+
+def idempotency_record_from_row(row: Row) -> IdempotencyRecord:
+    order_id = row["order_id"]
+    return IdempotencyRecord(
+        key=row["key"],
+        request_hash=row["request_hash"],
+        response_status=row["response_status"],
+        response_body=row["response_body"],
+        order_id=None if order_id is None else str(order_id),
+    )

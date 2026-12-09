@@ -104,10 +104,10 @@ memoria, que cumple el mismo contrato que la de PostgreSQL.
 
 ## Crear una orden (reserva bloqueante)
 
-`application/use_cases/orders.py` · `create_order(uow, CreateOrder(items=[OrderItem(sku, quantity), ...]), policy)`:
+`application/use_cases/orders.py` · `create_order(uow, CreateOrder(idempotency_key, items=[OrderItem(sku, quantity), ...]), policy)`:
 
 1. Bloquea **todos** los productos de la orden en una sola consulta
-   `SELECT ... WHERE sku IN (...) ORDER BY sku FOR UPDATE`. Dos órdenes con los mismos SKU los
+   `SELECT ... WHERE sku IN (...) ORDER BY sku COLLATE "C" FOR UPDATE`. Dos órdenes con los mismos SKU los
    bloquean siempre en el mismo orden, aunque el cliente los liste distinto: no hay interbloqueos.
 2. Con las filas bloqueadas vuelve a validar: el precio de cada línea es el **actual** del
    producto (aunque el cliente haya visto otro, por ejemplo en el carrito) y el stock disponible
@@ -129,6 +129,26 @@ Un valor inválido detiene el arranque con `OrderPolicyConfigError`. Las pruebas
 (`tests/integration/test_create_order.py`) lanzan compradores simultáneos contra PostgreSQL real:
 de seis por la última unidad solo uno la reserva, y ocho órdenes con los mismos SKU en orden
 inverso terminan todas sin interbloquearse.
+
+## Idempotency-Key (sin órdenes duplicadas)
+
+Cada creación lleva una clave del cliente (`CreateOrder.idempotency_key`; la API de la 2.7 la
+toma del header `Idempotency-Key`). Debe tener de 1 a 255 caracteres ASCII visibles, sin espacios;
+si no, `InvalidIdempotencyKeyError`.
+
+- **Misma clave y mismo cuerpo:** devuelve la respuesta guardada, idéntica, sin bloquear productos
+  ni crear otra orden. Sirve para reintentar sin miedo cuando se cortó la red.
+- **Misma clave con otro cuerpo:** `IdempotencyKeyReusedError` (422 en la 2.7) y nada cambia. El
+  cuerpo se compara por su SHA-256 canónico: el orden de los campos no importa, el de las líneas sí.
+- **Un intento que falló** (por ejemplo, sin stock) no guarda la clave: repetirlo lo vuelve a intentar.
+
+La clave se guarda en `idempotency_keys` con el hash, el estado (201) y la respuesta en JSONB, en el
+mismo commit que la orden, su reserva y `OrderCreated`. Antes de bloquear productos,
+`claim(key)` toma `pg_advisory_xact_lock` sobre la clave: los reintentos simultáneos de la misma
+petición esperan al primero y luego leen su respuesta (con READ COMMITTED cada sentencia ve lo ya
+confirmado), en vez de competir por el stock. La clave primaria de la tabla es el respaldo final:
+si aun así llegara un duplicado, el commit falla con `DuplicateAggregateError` y el caso de uso
+devuelve la respuesta guardada.
 
 ## API y logs estructurados
 

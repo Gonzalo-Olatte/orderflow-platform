@@ -140,7 +140,7 @@ def test_the_shared_connection_belongs_to_the_open_transaction(stocked):
 
 def test_repositories_are_only_available_inside_with(clean_engine):
     uow = SqlAlchemyUnitOfWork(clean_engine)
-    for attribute in ("products", "orders", "carts", "connection"):
+    for attribute in ("products", "orders", "carts", "idempotency_keys", "connection"):
         with pytest.raises(PersistenceUsageError, match="no está abierta"):
             getattr(uow, attribute)
 

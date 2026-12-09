@@ -1,10 +1,18 @@
 """Caso de uso create_order sobre la unidad de trabajo en memoria."""
 
+import copy
+import json
+import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from orders_inventory.application.idempotency import (
+    IdempotencyKeyReusedError,
+    InvalidIdempotencyKeyError,
+)
+from orders_inventory.application.ports import DuplicateAggregateError, IdempotencyRecord
 from orders_inventory.application.use_cases.orders import (
     CreateOrder,
     OrderItem,
@@ -23,7 +31,9 @@ from orders_inventory.domain.order import OrderId, OrderPolicy, OrderStatus
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure.persistence.mappers import product_values
+from tests.unit.application import fakes
 from tests.unit.application.fakes import (
+    InMemoryIdempotencyKeyRepository,
     InMemoryProductRepository,
     InMemoryStore,
     InMemoryUnitOfWork,
@@ -32,6 +42,10 @@ from tests.unit.application.fakes import (
 NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
 POLICY = OrderPolicy(payment_window=timedelta(minutes=30))
 TSHIRT, MUG = Sku("TSH-001"), Sku("MUG-002")
+
+
+def new_key() -> str:
+    return uuid.uuid4().hex
 
 
 def clock() -> datetime:
@@ -67,12 +81,15 @@ def stock(store: InMemoryStore) -> dict[str, tuple[int, int]]:
 
 
 def order_for(uow: InMemoryUnitOfWork, *items: OrderItem) -> OrderView:
-    return create_order(uow, CreateOrder(items=items), POLICY, clock)
+    return create_order(uow, CreateOrder(idempotency_key=new_key(), items=items), POLICY, clock)
 
 
 def test_creates_a_pending_order_that_reserves_its_stock(uow, store):
     view = create_order(
-        uow, CreateOrder(items=[item("TSH-001", 2), item("MUG-002", 2)]), POLICY, clock
+        uow,
+        CreateOrder(idempotency_key=new_key(), items=[item("TSH-001", 2), item("MUG-002", 2)]),
+        POLICY,
+        clock,
     )
 
     assert view.status == "PENDING_PAYMENT"
@@ -151,7 +168,9 @@ def test_invalid_orders_change_nothing(uow, store, items, error, message):
 
 def test_the_default_clock_is_utc_now(uow):
     before = utc_now()
-    view = create_order(uow, CreateOrder(items=[item("MUG-002", 1)]), OrderPolicy())
+    view = create_order(
+        uow, CreateOrder(idempotency_key=new_key(), items=[item("MUG-002", 1)]), OrderPolicy()
+    )
     after = utc_now()
     assert before.tzinfo is UTC
     assert before + timedelta(minutes=20) <= view.pay_until <= after + timedelta(minutes=20)
@@ -167,3 +186,118 @@ def test_is_logged_as_create_order(uow, json_logs):
         if line["message"] in {"use_case.succeeded", "use_case.failed"}
     ]
     assert finished == [("create_order", "success"), ("create_order", "domain_error")]
+
+
+# Idempotency-Key
+
+
+def keyed(key: str, *items: OrderItem) -> CreateOrder:
+    return CreateOrder(idempotency_key=key, items=items)
+
+
+def test_the_same_key_and_body_return_the_same_response(uow, store):
+    first = create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+    second = create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+
+    assert second == first
+    assert len(store.orders) == 1
+    assert stock(store)["MUG-002"] == (2, 1)
+    assert [row["event_type"] for row in store.outbox] == ["OrderCreated"]
+
+
+def test_a_repeated_request_does_not_lock_products(uow, store):
+    create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+    store.products.clear()  # si volviera a bloquear productos, no los encontraría
+
+    replayed = create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+
+    assert replayed.lines[0].sku == "MUG-002"
+
+
+def test_the_key_is_saved_with_the_order(uow, store):
+    view = create_order(uow, keyed("pedido-1", item("MUG-002", 2)), POLICY, clock)
+
+    record = store.idempotency_keys["pedido-1"]
+    assert record.order_id == view.order_id
+    assert record.response_status == 201
+    assert len(record.request_hash) == 64
+    assert record.response_body == view.to_json()
+
+
+def test_the_same_key_with_another_body_is_refused(uow, store):
+    create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+    before = stock(store)
+
+    with pytest.raises(IdempotencyKeyReusedError, match="pedido-1 ya se usó con otro cuerpo"):
+        create_order(uow, keyed("pedido-1", item("MUG-002", 2)), POLICY, clock)
+
+    assert stock(store) == before
+    assert len(store.orders) == 1
+    assert len(store.outbox) == 1
+
+
+def test_a_failed_attempt_keeps_the_key_free(uow, store):
+    with pytest.raises(InsufficientStockError):
+        create_order(uow, keyed("pedido-1", item("MUG-002", 3)), POLICY, clock)
+    assert store.idempotency_keys == {}
+
+    view = create_order(uow, keyed("pedido-1", item("MUG-002", 2)), POLICY, clock)
+    assert view.status == "PENDING_PAYMENT"
+
+
+@pytest.mark.parametrize(
+    ("key", "message"),
+    [
+        ("", "es obligatoria"),
+        ("x" * 256, "supera 255 caracteres"),
+        ("con espacio", "ASCII visibles"),
+    ],
+    ids=["empty", "too_long", "space"],
+)
+def test_an_invalid_key_is_refused_before_anything_else(uow, store, key, message):
+    with pytest.raises(InvalidIdempotencyKeyError, match=message):
+        create_order(uow, keyed(key, item("NOPE-404", 0)), POLICY, clock)
+    assert (store.orders, store.idempotency_keys) == ({}, {})
+
+
+def stored_meanwhile(store: InMemoryStore, record: IdempotencyRecord | None) -> type:
+    """Repositorio que, como una petición simultánea, guarda la clave entre claim y commit."""
+
+    class Racing(InMemoryIdempotencyKeyRepository):
+        def claim(self, key: str) -> IdempotencyRecord | None:
+            found = super().claim(key)
+            if record is not None and len(self.claimed) == 1:
+                store.idempotency_keys[key] = record
+            return found
+
+    return Racing
+
+
+def test_if_another_request_saved_the_key_first_its_response_is_returned(store, monkeypatch):
+    other_uow = InMemoryUnitOfWork(InMemoryStore(products=copy.deepcopy(store.products)))
+    winner = create_order(other_uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+    record = other_uow.store.idempotency_keys["pedido-1"]
+    racing = stored_meanwhile(store, record)
+    monkeypatch.setattr(fakes, "InMemoryIdempotencyKeyRepository", racing)
+    uow = InMemoryUnitOfWork(store)
+
+    view = create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+
+    assert view == winner
+    assert store.orders == {}
+    assert stock(store)["MUG-002"] == (2, 0)
+
+
+def test_another_duplicate_is_not_hidden(store, monkeypatch):
+    def failing_commit() -> None:
+        raise DuplicateAggregateError("La orden ya existe")
+
+    uow = InMemoryUnitOfWork(store)
+    monkeypatch.setattr(uow, "commit", failing_commit)
+    with pytest.raises(DuplicateAggregateError, match="La orden ya existe"):
+        create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+
+
+def test_order_view_survives_a_json_round_trip(uow):
+    view = order_for(uow, item("TSH-001", 1), item("MUG-002", 2))
+    assert OrderView.from_json(json.loads(json.dumps(view.to_json()))) == view
