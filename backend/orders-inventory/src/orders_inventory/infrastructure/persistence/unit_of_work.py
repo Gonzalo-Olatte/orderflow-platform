@@ -28,14 +28,14 @@ OUTBOX = metadata.tables["outbox"]
 
 
 def collect_events(aggregates: Iterable[AggregateRoot]) -> list[DomainEvent]:
-    """Retira los eventos pendientes y los ordena por ``occurred_at`` (orden estable).
+    """Retira los eventos pendientes de cada agregado, en el orden en que ocurrieron.
 
-    Los eventos de un mismo agregado conservan siempre su orden (es la garantía que importa a
-    los consumidores, que ordenan por orden o por producto). Entre agregados distintos el orden
-    sigue ``occurred_at``; con instantes iguales queda el de carga: productos, órdenes, carritos.
+    Se garantiza el orden dentro de un mismo agregado, que es el que usan los consumidores
+    (la auditoría ordena por orden o por producto). Entre agregados distintos el orden es el
+    de carga (productos, órdenes, carritos) y no indica cuál pasó primero: ``occurred_at`` no
+    sirve para eso, porque el reloj puede repetir o retroceder instantes.
     """
-    events = [event for aggregate in aggregates for event in aggregate.pull_events()]
-    return sorted(events, key=lambda event: event.occurred_at)
+    return [event for aggregate in aggregates for event in aggregate.pull_events()]
 
 
 class SqlAlchemyUnitOfWork:
@@ -124,9 +124,9 @@ class SqlAlchemyUnitOfWork:
                 insert(OUTBOX), [outbox_values(event, correlation_id) for event in events]
             )
         self._active(self._transaction).commit()
-        for tracker in (products.tracker, orders.tracker, carts.tracker):
-            tracker.mark_saved()
-        self._transaction = self.connection.begin()
+        # El commit libera los bloqueos: lo cargado ya no está protegido. Se empieza de cero
+        # para que un cambio posterior vuelva a leer y bloquear.
+        self._start(self.connection)
 
     def rollback(self) -> None:
         """Descarta lo hecho y sigue abierta con una transacción y repositorios nuevos."""

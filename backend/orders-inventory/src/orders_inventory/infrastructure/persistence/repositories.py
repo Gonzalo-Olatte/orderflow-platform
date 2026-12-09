@@ -77,7 +77,7 @@ class SqlProductRepository:
         statement = (
             select(PRODUCTS)
             .where(PRODUCTS.c.sku.in_(wanted))
-            .order_by(PRODUCTS.c.sku)
+            .order_by(PRODUCTS.c.sku.collate("C"))
             .with_for_update()
         )
         found: dict[Sku, Product] = {}
@@ -87,7 +87,9 @@ class SqlProductRepository:
         return found
 
     def list(self) -> Sequence[Product]:
-        rows = self._connection.execute(select(PRODUCTS).order_by(PRODUCTS.c.sku)).mappings()
+        rows = self._connection.execute(
+            select(PRODUCTS).order_by(PRODUCTS.c.sku.collate("C"))
+        ).mappings()
         return [
             self.tracker.loaded(Sku(row["sku"]), partial(product_from_row, dict(row)), locked=False)
             for row in rows.all()

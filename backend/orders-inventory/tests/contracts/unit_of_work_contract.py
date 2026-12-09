@@ -319,6 +319,25 @@ class UnitOfWorkContract:
             assert loaded is not None
             assert loaded.items == ()
 
+    @pytest.mark.usefixtures("seeded")
+    def test_after_a_commit_aggregates_are_read_and_locked_again(self, new_uow: NewUow):
+        with new_uow() as uow:
+            first = uow.products.get_for_update(TSHIRT)
+            assert first is not None
+            first.reserve(Quantity(1))
+            uow.commit()
+
+            second = uow.products.get_for_update(TSHIRT)
+            assert second is not None
+            assert second is not first
+            assert second.stock.reserved == Quantity(1)
+            second.reserve(Quantity(1))
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.products.get(TSHIRT)
+            assert loaded is not None
+            assert loaded.stock.reserved == Quantity(2)
+
     # Outbox
 
     @pytest.mark.usefixtures("seeded")
@@ -344,7 +363,6 @@ class UnitOfWorkContract:
         order_events = [event for aggregate, event in by_aggregate if aggregate == str(order.id)]
         assert order_events == ["OrderCreated", "OrderPaid"]
         assert ("TSH-001", "StockAdjusted") in by_aggregate
-        assert [row["occurred_at"] for row in rows] == sorted(row["occurred_at"] for row in rows)
         assert {row["correlation_id"] for row in rows} == {"req-2.2"}
         paid_row = next(row for row in rows if row["event_type"] == "OrderPaid")
         assert paid_row["payload"] == {

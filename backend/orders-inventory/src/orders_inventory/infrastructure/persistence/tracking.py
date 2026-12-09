@@ -91,7 +91,3 @@ class AggregateTracker[K: Hashable, A: AggregateRoot]:
 
     def aggregates(self) -> list[A]:
         return [entry.aggregate for entry in self.entries.values()]
-
-    def mark_saved(self) -> None:
-        for entry in self.entries.values():
-            entry.snapshot = self._values(entry.aggregate)

@@ -86,7 +86,6 @@ class _InMemoryRepository[K: Hashable, A: AggregateRoot]:
     def save(self, aggregates: Iterable[A]) -> None:
         for aggregate in aggregates:
             self._stored[self._key(aggregate)] = copy.deepcopy(aggregate)
-        self.tracker.mark_saved()
 
 
 class InMemoryProductRepository(_InMemoryRepository[Sku, Product]):
@@ -178,6 +177,7 @@ class InMemoryUnitOfWork:
         self.orders.save(orders)
         self.carts.save(carts)
         self.commits += 1
+        self._start()
 
     def rollback(self) -> None:
         self.rollbacks += 1

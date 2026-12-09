@@ -58,10 +58,10 @@ por caso de uso:
 
 ```python
 with SqlAlchemyUnitOfWork(create_database_engine()) as uow:
-    products = uow.products.get_many_for_update(skus)   # SELECT ... ORDER BY sku FOR UPDATE
+    products = uow.products.get_many_for_update(skus)  # SELECT ... ORDER BY sku FOR UPDATE
     order = place_order(order_id, items, products, now, policy)
     uow.orders.add(order)
-    uow.commit()   # guarda lo que cambió y deja los eventos en el outbox, todo junto
+    uow.commit()  # guarda lo que cambió y deja los eventos en el outbox, todo junto
 ```
 
 - **Bloqueo antes de modificar:** `get` no bloquea; para cambiar un agregado se lee con
@@ -74,8 +74,11 @@ with SqlAlchemyUnitOfWork(create_database_engine()) as uow:
   siempre la misma instancia.
 - **Outbox transaccional:** `commit` retira los eventos con `pull_events()` y los inserta en
   `outbox` en la misma transacción que el cambio, con `correlation_id` (el `X-Request-ID` de la
-  petición). Los eventos de un mismo agregado conservan su orden. La 2.8 los publica.
+  petición). Se garantiza el orden de los eventos de un mismo agregado; entre agregados
+  distintos el orden no indica cuál ocurrió primero. La 2.8 los publica.
 - **Salir sin `commit`** (con o sin excepción) revierte la transacción y libera los bloqueos.
+  Después de un `commit` los bloqueos ya se liberaron: lo que se quiera volver a modificar se
+  lee y bloquea otra vez.
 - **Contrato compartido:** `tests/contracts/unit_of_work_contract.py` corre los mismos casos
   contra el fake en memoria (pruebas unitarias) y contra PostgreSQL real (integración), más una
   prueba de dos compradores simultáneos por la última unidad: solo uno la reserva.
