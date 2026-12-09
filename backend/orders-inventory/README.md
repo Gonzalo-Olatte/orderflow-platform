@@ -82,6 +82,25 @@ with SqlAlchemyUnitOfWork(create_database_engine()) as uow:
 - **Contrato compartido:** `tests/contracts/unit_of_work_contract.py` corre los mismos casos
   contra el fake en memoria (pruebas unitarias) y contra PostgreSQL real (integración), más una
   prueba de dos compradores simultáneos por la última unidad: solo uno la reserva.
+- **Clave duplicada:** agregar un agregado cuya clave ya está guardada (por ejemplo, dos altas
+  simultáneas del mismo SKU) falla en `commit` con `DuplicateAggregateError` y no se guarda
+  nada; el caso de uso lo traduce a su error de dominio.
+
+## Casos de uso de productos y stock
+
+`application/use_cases/products.py` reúne el catálogo y el stock. Cada caso de uso abre su
+unidad de trabajo, recibe datos primitivos y devuelve un `ProductView` (SKU, nombre, precio,
+moneda y existencias), así la API no conoce los agregados:
+
+| Caso de uso      | Qué hace                                                   | Eventos al outbox     |
+|------------------|------------------------------------------------------------|-----------------------|
+| `create_product` | Alta con stock inicial opcional; un SKU repetido da `ProductAlreadyExistsError`. | `StockAdjusted` si hay stock inicial |
+| `adjust_stock`   | Ingreso (`change` > 0) o retiro (< 0) con el producto bloqueado; nunca retira lo reservado. | `StockAdjusted` |
+| `change_price`   | Precio nuevo en la moneda del producto; repetir el precio no hace nada. | `ProductPriceChanged` (precio y moneda anteriores y nuevos) |
+| `get_product`, `list_products` | Consultas sin bloqueo, ordenadas por SKU. | — |
+
+Las pruebas (`tests/unit/application/test_product_use_cases.py`) usan la unidad de trabajo en
+memoria, que cumple el mismo contrato que la de PostgreSQL.
 
 ## API y logs estructurados
 

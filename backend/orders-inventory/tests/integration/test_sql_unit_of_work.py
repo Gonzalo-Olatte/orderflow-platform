@@ -5,13 +5,14 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, text
+from sqlalchemy.exc import IntegrityError
 
 from orders_inventory.domain.errors import InsufficientStockError
 from orders_inventory.domain.value_objects import Quantity
 from orders_inventory.infrastructure.persistence.models import metadata
 from orders_inventory.infrastructure.persistence.tracking import PersistenceUsageError
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
-from tests.contracts.unit_of_work_contract import UnitOfWorkContract, mug, tshirt
+from tests.contracts.unit_of_work_contract import UnitOfWorkContract, mug, new_order, tshirt
 from tests.unit.domain.helpers import TSHIRT
 
 OUTBOX = metadata.tables["outbox"]
@@ -101,6 +102,15 @@ def test_get_many_for_update_locks_the_rows(stocked):
             competitor.execute(text("SET lock_timeout = '100ms'"))
             with pytest.raises(Exception, match="lock timeout"):
                 competitor.execute(text("SELECT 1 FROM products WHERE sku = 'TSH-001' FOR UPDATE"))
+
+
+def test_other_integrity_errors_are_not_reported_as_duplicates(clean_engine):
+    """Solo la clave primaria de un agregado es un duplicado; una orden con un SKU que no
+    existe viola una clave foránea y llega como el error original de la base."""
+    with SqlAlchemyUnitOfWork(clean_engine) as uow:
+        uow.orders.add(new_order())
+        with pytest.raises(IntegrityError, match="fk_order_lines_sku_products"):
+            uow.commit()
 
 
 def test_the_outbox_numbers_events_and_stores_their_version(stocked):

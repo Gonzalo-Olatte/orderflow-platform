@@ -13,6 +13,9 @@ Reglas que cumple toda implementación de los repositorios:
   error de programación (podría estar desactualizado).
 - Al confirmar, la unidad de trabajo guarda solo los agregados que cambiaron y deja sus
   eventos de dominio en el outbox, en la misma transacción.
+- ``add`` de un agregado cuya clave ya está guardada (por ejemplo, otro proceso creó el mismo
+  SKU) falla al confirmar con ``DuplicateAggregateError``: no se guarda nada y la unidad de
+  trabajo sigue abierta con una transacción y repositorios nuevos, como tras ``rollback``.
 """
 
 from collections.abc import Iterable, Sequence
@@ -24,6 +27,14 @@ from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.value_objects import Sku
+
+
+class DuplicateAggregateError(Exception):
+    """Se intentó guardar un agregado nuevo con una clave que ya existe.
+
+    Es un error de la persistencia, no del dominio: cada caso de uso lo traduce al error de
+    dominio que corresponda (por ejemplo, ``ProductAlreadyExistsError``).
+    """
 
 
 class ProductRepository(Protocol):

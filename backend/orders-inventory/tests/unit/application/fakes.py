@@ -12,6 +12,7 @@ from types import TracebackType
 from typing import Any, Self
 
 from orders_inventory.application.correlation import current_request_id
+from orders_inventory.application.ports import DuplicateAggregateError
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.events import DomainEvent
@@ -25,10 +26,7 @@ from orders_inventory.infrastructure.persistence.mappers import (
     outbox_values,
     product_values,
 )
-from orders_inventory.infrastructure.persistence.tracking import (
-    AggregateTracker,
-    PersistenceUsageError,
-)
+from orders_inventory.infrastructure.persistence.tracking import AggregateTracker
 from orders_inventory.infrastructure.persistence.unit_of_work import collect_events
 
 
@@ -47,6 +45,7 @@ class _InMemoryRepository[K: Hashable, A: AggregateRoot]:
         self, stored: dict[K, A], kind: str, values: Callable[[A], AggregateValues]
     ) -> None:
         self._stored = stored
+        self._kind = kind
         self.tracker: AggregateTracker[K, A] = AggregateTracker(kind, values)
         self.locked: list[K] = []
 
@@ -79,7 +78,7 @@ class _InMemoryRepository[K: Hashable, A: AggregateRoot]:
         for change in self.tracker.changes():
             key = self._key(change.aggregate)
             if change.snapshot is None and key in self._stored:
-                raise PersistenceUsageError(f"{key} ya existe")
+                raise DuplicateAggregateError(f"{self._kind} ya existe")
             changed.append(change.aggregate)
         return changed
 
@@ -162,9 +161,13 @@ class InMemoryUnitOfWork:
         self.rollback()
 
     def commit(self) -> None:
-        products = self.products.validate()
-        orders = self.orders.validate()
-        carts = self.carts.validate()
+        try:
+            products = self.products.validate()
+            orders = self.orders.validate()
+            carts = self.carts.validate()
+        except DuplicateAggregateError:
+            self.rollback()
+            raise
         aggregates: list[AggregateRoot] = [
             *self.products.tracker.aggregates(),
             *self.orders.tracker.aggregates(),
