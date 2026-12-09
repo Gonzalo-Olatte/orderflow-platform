@@ -18,7 +18,11 @@ from typing import Any
 import pytest
 
 from orders_inventory.application.correlation import bind_request_id, unbind_request_id
-from orders_inventory.application.ports import DuplicateAggregateError, UnitOfWork
+from orders_inventory.application.ports import (
+    DuplicateAggregateError,
+    IdempotencyRecord,
+    UnitOfWork,
+)
 from orders_inventory.domain.cart import Cart, CartId, CartPolicy
 from orders_inventory.domain.errors import InsufficientStockError
 from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderLine
@@ -95,6 +99,13 @@ def cancelled() -> Order:
     order = paid()
     order.cancel(CancelReason.STORE)
     return order
+
+
+def key_record(
+    key: str, order_id: str | None = None, body: dict[str, Any] | None = None
+) -> IdempotencyRecord:
+    response = body if body is not None else {"order_id": order_id, "lines": [{"sku": "MUG-002"}]}
+    return IdempotencyRecord(key, "a" * 64, 201, response, order_id)
 
 
 class UnitOfWorkContract:
@@ -266,6 +277,51 @@ class UnitOfWorkContract:
             add(uow, copy.deepcopy(aggregate))
             with pytest.raises(DuplicateAggregateError, match="ya existe"):
                 uow.commit()
+
+    # Claves de idempotencia
+
+    @pytest.mark.usefixtures("seeded")
+    def test_an_idempotency_key_is_saved_with_its_order(self, new_uow: NewUow):
+        order = new_order()
+        record = key_record("pedido-1", str(order.id.value))
+        with new_uow() as uow:
+            assert uow.idempotency_keys.claim("pedido-1") is None
+            uow.orders.add(order)
+            uow.idempotency_keys.add(record)
+            uow.commit()
+        with new_uow() as uow:
+            assert uow.idempotency_keys.claim("pedido-1") == record
+
+    def test_a_key_without_order_and_a_discarded_key(self, new_uow: NewUow):
+        with new_uow() as uow:
+            uow.idempotency_keys.add(key_record("sin-orden"))
+            uow.idempotency_keys.add(key_record("otra"))
+        with new_uow() as uow:
+            assert uow.idempotency_keys.claim("otra") is None
+            uow.idempotency_keys.add(key_record("sin-orden"))
+            uow.commit()
+        with new_uow() as uow:
+            assert uow.idempotency_keys.claim("sin-orden") == key_record("sin-orden")
+
+    def test_adding_a_key_twice_in_one_unit_of_work_is_refused(self, new_uow: NewUow):
+        with new_uow() as uow:
+            uow.idempotency_keys.add(key_record("pedido-1"))
+            with pytest.raises(PersistenceUsageError, match="ya existe"):
+                uow.idempotency_keys.add(key_record("pedido-1"))
+
+    def test_a_stored_key_cannot_be_saved_again(self, new_uow: NewUow):
+        """La restricción UNIQUE: la segunda escritura de la misma clave falla y no guarda nada."""
+        with new_uow() as uow:
+            uow.idempotency_keys.add(key_record("pedido-1"))
+            uow.commit()
+        with new_uow() as uow:
+            uow.products.add(mug())
+            uow.idempotency_keys.add(key_record("pedido-1", body={"otra": "respuesta"}))
+            with pytest.raises(DuplicateAggregateError, match="La clave de idempotencia ya existe"):
+                uow.commit()
+            assert uow.idempotency_keys.claim("pedido-1") == key_record("pedido-1")
+        with new_uow() as uow:
+            assert uow.products.get(MUG) is None
 
     # Órdenes
 

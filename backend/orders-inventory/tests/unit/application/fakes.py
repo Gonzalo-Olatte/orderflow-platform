@@ -6,13 +6,14 @@ outbox en memoria con el mismo formato que la tabla ``outbox``.
 """
 
 import copy
+import json
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, Self
 
 from orders_inventory.application.correlation import current_request_id
-from orders_inventory.application.ports import DuplicateAggregateError
+from orders_inventory.application.ports import DuplicateAggregateError, IdempotencyRecord
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.events import DomainEvent
@@ -26,7 +27,10 @@ from orders_inventory.infrastructure.persistence.mappers import (
     outbox_values,
     product_values,
 )
-from orders_inventory.infrastructure.persistence.tracking import AggregateTracker
+from orders_inventory.infrastructure.persistence.tracking import (
+    AggregateTracker,
+    PersistenceUsageError,
+)
 from orders_inventory.infrastructure.persistence.unit_of_work import collect_events
 
 
@@ -37,6 +41,7 @@ class InMemoryStore:
     products: dict[Sku, Product] = field(default_factory=dict)
     orders: dict[OrderId, Order] = field(default_factory=dict)
     carts: dict[CartId, Cart] = field(default_factory=dict)
+    idempotency_keys: dict[str, IdempotencyRecord] = field(default_factory=dict)
     outbox: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -123,6 +128,37 @@ class InMemoryCartRepository(_InMemoryRepository[CartId, Cart]):
         return aggregate.id
 
 
+class InMemoryIdempotencyKeyRepository:
+    """Guarda el cuerpo de la respuesta pasando por JSON, como la columna JSONB."""
+
+    def __init__(self, stored: dict[str, IdempotencyRecord] | None = None) -> None:
+        self._stored = {} if stored is None else stored
+        self.added: dict[str, IdempotencyRecord] = {}
+        self.claimed: list[str] = []
+
+    def claim(self, key: str) -> IdempotencyRecord | None:
+        self.claimed.append(key)
+        return self._stored.get(key)
+
+    def add(self, record: IdempotencyRecord) -> None:
+        if record.key in self.added:
+            raise PersistenceUsageError(
+                f"La clave de idempotencia {record.key} ya existe en esta unidad de trabajo"
+            )
+        self.added[record.key] = record
+
+    def validate(self) -> None:
+        if any(key in self._stored for key in self.added):
+            raise DuplicateAggregateError("La clave de idempotencia ya existe")
+
+    def save(self) -> None:
+        for key, record in self.added.items():
+            body = json.loads(json.dumps(dict(record.response_body)))
+            self._stored[key] = IdempotencyRecord(
+                record.key, record.request_hash, record.response_status, body, record.order_id
+            )
+
+
 class RecordingEventPublisher:
     def __init__(self) -> None:
         self.published: list[DomainEvent] = []
@@ -147,6 +183,7 @@ class InMemoryUnitOfWork:
         self.products = InMemoryProductRepository(self.store.products)
         self.orders = InMemoryOrderRepository(self.store.orders)
         self.carts = InMemoryCartRepository(self.store.carts)
+        self.idempotency_keys = InMemoryIdempotencyKeyRepository(self.store.idempotency_keys)
 
     def __enter__(self) -> Self:
         self._start()
@@ -165,6 +202,7 @@ class InMemoryUnitOfWork:
             products = self.products.validate()
             orders = self.orders.validate()
             carts = self.carts.validate()
+            self.idempotency_keys.validate()
         except DuplicateAggregateError:
             self.rollback()
             raise
@@ -179,6 +217,7 @@ class InMemoryUnitOfWork:
         self.products.save(products)
         self.orders.save(orders)
         self.carts.save(carts)
+        self.idempotency_keys.save()
         self.commits += 1
         self._start()
 

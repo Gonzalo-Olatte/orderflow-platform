@@ -7,6 +7,7 @@ compartido (tests/contracts), contra el fake y contra SQLAlchemy.
 from orders_inventory.application.ports import (
     CartRepository,
     EventPublisher,
+    IdempotencyKeyRepository,
     OrderRepository,
     ProductRepository,
     UnitOfWork,
@@ -14,12 +15,14 @@ from orders_inventory.application.ports import (
 from orders_inventory.domain.events import StockAdjusted
 from orders_inventory.infrastructure.persistence.repositories import (
     SqlCartRepository,
+    SqlIdempotencyKeyRepository,
     SqlOrderRepository,
     SqlProductRepository,
 )
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from tests.unit.application.fakes import (
     InMemoryCartRepository,
+    InMemoryIdempotencyKeyRepository,
     InMemoryOrderRepository,
     InMemoryProductRepository,
     InMemoryUnitOfWork,
@@ -31,8 +34,9 @@ def test_fakes_satisfy_the_ports():
     products: ProductRepository = InMemoryProductRepository()
     orders: OrderRepository = InMemoryOrderRepository()
     carts: CartRepository = InMemoryCartRepository()
+    keys: IdempotencyKeyRepository = InMemoryIdempotencyKeyRepository()
     uow: UnitOfWork = InMemoryUnitOfWork()
-    assert all(port is not None for port in (products, orders, carts, uow))
+    assert all(port is not None for port in (products, orders, carts, keys, uow))
 
 
 def test_sql_adapters_satisfy_the_ports():
@@ -41,6 +45,7 @@ def test_sql_adapters_satisfy_the_ports():
         SqlProductRepository,
         SqlOrderRepository,
         SqlCartRepository,
+        SqlIdempotencyKeyRepository,
         SqlAlchemyUnitOfWork,
     ]
 
@@ -48,12 +53,15 @@ def test_sql_adapters_satisfy_the_ports():
         product: SqlProductRepository,
         order: SqlOrderRepository,
         cart: SqlCartRepository,
+        keys: SqlIdempotencyKeyRepository,
         uow: SqlAlchemyUnitOfWork,
-    ) -> tuple[ProductRepository, OrderRepository, CartRepository, UnitOfWork]:
-        return product, order, cart, uow
+    ) -> tuple[
+        ProductRepository, OrderRepository, CartRepository, IdempotencyKeyRepository, UnitOfWork
+    ]:
+        return product, order, cart, keys, uow
 
     assert typed.__name__ == "typed"
-    assert len(adapters) == 4
+    assert len(adapters) == 5
 
 
 def test_event_publisher_contract():

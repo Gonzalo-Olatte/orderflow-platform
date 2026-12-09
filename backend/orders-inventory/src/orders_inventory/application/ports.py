@@ -18,9 +18,10 @@ Reglas que cumple toda implementación de los repositorios:
   trabajo sigue abierta con una transacción y repositorios nuevos, como tras ``rollback``.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from types import TracebackType
-from typing import Protocol, Self
+from typing import Any, Protocol, Self
 
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.events import DomainEvent
@@ -83,6 +84,38 @@ class CartRepository(Protocol):
     def add(self, cart: Cart) -> None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class IdempotencyRecord:
+    """Respuesta guardada de una petición, por su ``Idempotency-Key``.
+
+    ``request_hash`` es el SHA-256 del cuerpo de la petición: la misma clave con otro cuerpo
+    se detecta comparándolo. ``response_body`` se guarda como JSON.
+    """
+
+    key: str
+    request_hash: str
+    response_status: int
+    response_body: Mapping[str, Any]
+    order_id: str | None = None
+
+
+class IdempotencyKeyRepository(Protocol):
+    def claim(self, key: str) -> IdempotencyRecord | None:
+        """Toma la clave hasta el fin de la transacción y devuelve lo guardado con ella.
+
+        Dos peticiones con la misma clave se atienden de a una: la segunda espera aquí a que
+        la primera confirme o revierta, y después lee lo que la primera guardó.
+        """
+        ...
+
+    def add(self, record: IdempotencyRecord) -> None:
+        """Guarda la clave al confirmar, en la misma transacción que la orden que creó.
+
+        Si la clave ya estaba guardada, ``commit`` falla con ``DuplicateAggregateError``.
+        """
+        ...
+
+
 class EventPublisher(Protocol):
     def publish(self, events: Sequence[DomainEvent]) -> None: ...
 
@@ -101,6 +134,9 @@ class UnitOfWork(Protocol):
 
     @property
     def carts(self) -> CartRepository: ...
+
+    @property
+    def idempotency_keys(self) -> IdempotencyKeyRepository: ...
 
     def __enter__(self) -> Self: ...
 

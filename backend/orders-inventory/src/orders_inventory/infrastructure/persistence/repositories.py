@@ -10,8 +10,9 @@ from collections.abc import Iterable, Sequence
 from functools import partial
 from typing import Any
 
-from sqlalchemy import Connection, Select, Table, delete, insert, select, update
+from sqlalchemy import Connection, Select, Table, delete, func, insert, select, update
 
+from orders_inventory.application.ports import IdempotencyRecord
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
@@ -20,19 +21,25 @@ from orders_inventory.infrastructure.persistence.mappers import (
     Row,
     cart_from_rows,
     cart_values,
+    idempotency_record_from_row,
+    idempotency_values,
     order_from_rows,
     order_values,
     product_from_row,
     product_values,
 )
 from orders_inventory.infrastructure.persistence.models import metadata
-from orders_inventory.infrastructure.persistence.tracking import AggregateTracker
+from orders_inventory.infrastructure.persistence.tracking import (
+    AggregateTracker,
+    PersistenceUsageError,
+)
 
 PRODUCTS: Table = metadata.tables["products"]
 ORDERS: Table = metadata.tables["orders"]
 ORDER_LINES: Table = metadata.tables["order_lines"]
 CARTS: Table = metadata.tables["carts"]
 CART_ITEMS: Table = metadata.tables["cart_items"]
+IDEMPOTENCY_KEYS: Table = metadata.tables["idempotency_keys"]
 
 
 def _one(connection: Connection, statement: Select[Any]) -> Row | None:
@@ -194,3 +201,38 @@ class SqlCartRepository:
                 self._connection.execute(delete(CART_ITEMS).where(CART_ITEMS.c.cart_id == cart_id))
             if current.children:
                 self._connection.execute(insert(CART_ITEMS), list(current.children))
+
+
+class SqlIdempotencyKeyRepository:
+    """Claves de idempotencia, serializadas con un bloqueo de asesoría por clave.
+
+    ``claim`` toma ``pg_advisory_xact_lock`` sobre un hash de la clave antes de leerla: una
+    segunda petición con la misma clave espera ahí hasta que la primera termine y, como cada
+    sentencia de READ COMMITTED (el aislamiento por defecto) ve lo ya confirmado, luego lee la
+    respuesta guardada en vez de volver a bloquear productos. El bloqueo se libera solo al
+    terminar la transacción. Dos claves distintas con el mismo hash solo se esperan entre sí;
+    la clave primaria de ``idempotency_keys`` sigue siendo la garantía final.
+    """
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+        self._added: dict[str, IdempotencyRecord] = {}
+
+    def claim(self, key: str) -> IdempotencyRecord | None:
+        self._connection.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+        row = _one(self._connection, select(IDEMPOTENCY_KEYS).where(IDEMPOTENCY_KEYS.c.key == key))
+        return None if row is None else idempotency_record_from_row(row)
+
+    def add(self, record: IdempotencyRecord) -> None:
+        if record.key in self._added:
+            raise PersistenceUsageError(
+                f"La clave de idempotencia {record.key} ya existe en esta unidad de trabajo"
+            )
+        self._added[record.key] = record
+
+    def flush(self) -> None:
+        if self._added:
+            self._connection.execute(
+                insert(IDEMPOTENCY_KEYS),
+                [idempotency_values(record) for record in self._added.values()],
+            )
