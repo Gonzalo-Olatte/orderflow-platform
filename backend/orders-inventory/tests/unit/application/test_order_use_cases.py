@@ -3,8 +3,9 @@
 import copy
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -14,21 +15,26 @@ from orders_inventory.application.idempotency import (
 )
 from orders_inventory.application.ports import DuplicateAggregateError, IdempotencyRecord
 from orders_inventory.application.use_cases.orders import (
+    CancelOrder,
     CreateOrder,
     OrderItem,
     OrderLineView,
     OrderView,
+    cancel_order,
     create_order,
     utc_now,
 )
 from orders_inventory.domain.errors import (
     InsufficientStockError,
     InvalidOrderError,
+    InvalidOrderTransitionError,
     InvalidQuantityError,
+    OrderNotFoundError,
     ProductNotFoundError,
 )
 from orders_inventory.domain.order import OrderId, OrderPolicy, OrderStatus
 from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.services import dispatch_order
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure.persistence.mappers import product_values
 from tests.unit.application import fakes
@@ -38,6 +44,7 @@ from tests.unit.application.fakes import (
     InMemoryStore,
     InMemoryUnitOfWork,
 )
+from tests.unit.domain.helpers import PAYMENT_REF, SHIPMENT
 
 NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
 POLICY = OrderPolicy(payment_window=timedelta(minutes=30))
@@ -301,3 +308,120 @@ def test_another_duplicate_is_not_hidden(store, monkeypatch):
 def test_order_view_survives_a_json_round_trip(uow):
     view = order_for(uow, item("TSH-001", 1), item("MUG-002", 2))
     assert OrderView.from_json(json.loads(json.dumps(view.to_json()))) == view
+
+
+# Cancelar
+
+
+def cancel(uow: InMemoryUnitOfWork, order_id: str, reason: str = "CUSTOMER") -> OrderView:
+    return cancel_order(uow, CancelOrder(order_id=order_id, reason=reason))
+
+
+def advance(uow: InMemoryUnitOfWork, order_id: str, *steps: str) -> None:
+    with uow:
+        order = uow.orders.get_for_update(OrderId.parse(order_id))
+        assert order is not None
+        for step in steps:
+            if step == "pay":
+                order.confirm_payment(PAYMENT_REF, NOW)
+            else:
+                products = uow.products.get_many_for_update(line.sku for line in order.lines)
+                dispatch_order(order, products, SHIPMENT)
+        uow.commit()
+
+
+def events(store: InMemoryStore) -> list[str]:
+    return [row["event_type"] for row in store.outbox]
+
+
+@pytest.mark.parametrize("reason", ["CUSTOMER", "STORE"])
+def test_cancelling_a_pending_order_releases_its_stock(uow, store, reason):
+    view = order_for(uow, item("TSH-001", 2), item("MUG-002", 1))
+
+    cancelled = cancel(uow, view.order_id, reason)
+
+    assert cancelled.status == "CANCELLED"
+    assert stock(store) == {"TSH-001": (5, 1), "MUG-002": (2, 0)}
+    assert events(store) == ["OrderCreated", "OrderCancelled"]
+    assert store.outbox[-1]["payload"]["reason"] == reason
+
+
+def test_cancelling_a_paid_order_also_requests_the_refund(uow, store):
+    view = order_for(uow, item("MUG-002", 2))
+    advance(uow, view.order_id, "pay")
+
+    cancel(uow, view.order_id, "STORE")
+
+    assert stock(store)["MUG-002"] == (2, 0)
+    assert events(store)[-2:] == ["OrderCancelled", "RefundRequested"]
+    assert store.outbox[-1]["payload"]["reason"] == "CANCELLED_STORE"
+
+
+def test_cancelling_twice_releases_the_stock_once(uow, store):
+    view = order_for(uow, item("MUG-002", 2))
+    cancel(uow, view.order_id)
+    before = (stock(store), len(store.outbox))
+
+    with pytest.raises(InvalidOrderTransitionError, match="CANCELLED"):
+        cancel(uow, view.order_id)
+
+    assert (stock(store), len(store.outbox)) == before
+
+
+def test_a_dispatched_order_cannot_be_cancelled(uow, store):
+    view = order_for(uow, item("MUG-002", 1))
+    advance(uow, view.order_id, "pay", "dispatch")
+    before = (stock(store), len(store.outbox))
+
+    with pytest.raises(InvalidOrderTransitionError, match="IN_DISPATCH"):
+        cancel(uow, view.order_id)
+
+    assert (stock(store), len(store.outbox)) == before
+
+
+@pytest.mark.parametrize("reason", ["PAYMENT_EXPIRED", "PAYMENT_REJECTED", "customer", ""])
+def test_only_customer_or_store_can_cancel(uow, store, reason):
+    view = order_for(uow, item("MUG-002", 1))
+
+    with pytest.raises(InvalidOrderError, match="Motivo de cancelación no permitido"):
+        cancel(uow, view.order_id, reason)
+
+    assert stock(store)["MUG-002"] == (2, 1)
+
+
+def test_cancelling_a_missing_order_fails(uow):
+    missing = str(OrderId.new())
+    with pytest.raises(OrderNotFoundError, match=f"No existe la orden {missing}"):
+        cancel(uow, missing)
+
+
+def test_an_invalid_order_id_is_refused(uow):
+    with pytest.raises(InvalidOrderError, match="Identificador de orden inválido"):
+        cancel(uow, "no-es-un-uuid")
+
+
+def test_the_order_is_locked_before_its_products(store, monkeypatch):
+    view = order_for(InMemoryUnitOfWork(store), item("TSH-001", 1), item("MUG-002", 1))
+    calls: list[str] = []
+
+    def recording(name: str, original: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*args: Any) -> Any:
+            calls.append(name)
+            return original(*args)
+
+        return call
+
+    monkeypatch.setattr(
+        fakes.InMemoryOrderRepository,
+        "get_for_update",
+        recording("orden", fakes.InMemoryOrderRepository.get_for_update),
+    )
+    monkeypatch.setattr(
+        fakes.InMemoryProductRepository,
+        "get_many_for_update",
+        recording("productos", fakes.InMemoryProductRepository.get_many_for_update),
+    )
+
+    cancel(InMemoryUnitOfWork(store), view.order_id)
+
+    assert calls == ["orden", "productos"]

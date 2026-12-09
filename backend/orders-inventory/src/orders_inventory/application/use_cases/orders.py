@@ -11,6 +11,10 @@ La creación exige una ``Idempotency-Key`` (ver ``application.idempotency``): an
 productos se toma la clave; si ya tiene una respuesta guardada, se devuelve esa misma (o se
 rechaza si el cuerpo es otro) sin crear otra orden. La clave se guarda en la misma transacción
 que la orden.
+
+``cancel_order`` bloquea primero la orden y después sus productos (en el mismo orden por SKU):
+dos cancelaciones simultáneas de la misma orden se serializan en la fila de la orden, y la
+segunda ya la ve cancelada, así que el stock se libera una sola vez.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -29,7 +33,9 @@ from orders_inventory.application.ports import (
     UnitOfWork,
 )
 from orders_inventory.application.use_case_logging import logged_use_case
-from orders_inventory.domain.order import Order, OrderId, OrderPolicy
+from orders_inventory.domain import services
+from orders_inventory.domain.errors import InvalidOrderError, OrderNotFoundError
+from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderPolicy
 from orders_inventory.domain.services import place_order
 from orders_inventory.domain.value_objects import Quantity, Sku
 
@@ -172,3 +178,40 @@ def create_order(
                 raise
             return _replay(stored, body_hash)
     return view
+
+
+MANUAL_CANCEL_REASONS = (CancelReason.CUSTOMER, CancelReason.STORE)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CancelOrder:
+    """Cancelación pedida por el cliente (``CUSTOMER``) o por la tienda (``STORE``)."""
+
+    order_id: str
+    reason: str
+
+
+def _manual_reason(raw: str) -> CancelReason:
+    if raw not in {reason.value for reason in MANUAL_CANCEL_REASONS}:
+        allowed = ", ".join(reason.value for reason in MANUAL_CANCEL_REASONS)
+        raise InvalidOrderError(f"Motivo de cancelación no permitido: {raw!r} (use {allowed})")
+    return CancelReason(raw)
+
+
+@logged_use_case("cancel_order")
+def cancel_order(uow: UnitOfWork, command: CancelOrder) -> OrderView:
+    """Cancela la orden desde PENDING_PAYMENT o AWAITING_DISPATCH y libera su reserva.
+
+    Registra ``OrderCancelled`` y, si la orden estaba pagada, ``RefundRequested``. En otro
+    estado (también si ya estaba cancelada) lanza ``InvalidOrderTransitionError`` sin cambios.
+    """
+    order_id = OrderId.parse(command.order_id)
+    reason = _manual_reason(command.reason)
+    with uow:
+        order = uow.orders.get_for_update(order_id)
+        if order is None:
+            raise OrderNotFoundError(f"No existe la orden {order_id}")
+        products = uow.products.get_many_for_update(line.sku for line in order.lines)
+        services.cancel_order(order, products, reason)
+        uow.commit()
+    return OrderView.of(order)
