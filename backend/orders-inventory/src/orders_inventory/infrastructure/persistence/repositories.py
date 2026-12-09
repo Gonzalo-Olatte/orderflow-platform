@@ -1,0 +1,196 @@
+"""Repositorios SQLAlchemy de orders-inventory.
+
+Leen con SQL explícito sobre la conexión de la unidad de trabajo y llevan un registro de los
+agregados que entregan (mapa de identidad + foto de sus valores al cargarlos). No escriben
+nada por su cuenta: al confirmar, la unidad de trabajo les pide ``flush`` y solo se escriben
+los agregados nuevos o los que cambiaron.
+"""
+
+from collections.abc import Iterable, Sequence
+from functools import partial
+from typing import Any
+
+from sqlalchemy import Connection, Select, Table, delete, insert, select, update
+
+from orders_inventory.domain.cart import Cart, CartId
+from orders_inventory.domain.order import Order, OrderId
+from orders_inventory.domain.product import Product
+from orders_inventory.domain.value_objects import Sku
+from orders_inventory.infrastructure.persistence.mappers import (
+    Row,
+    cart_from_rows,
+    cart_values,
+    order_from_rows,
+    order_values,
+    product_from_row,
+    product_values,
+)
+from orders_inventory.infrastructure.persistence.models import metadata
+from orders_inventory.infrastructure.persistence.tracking import AggregateTracker
+
+PRODUCTS: Table = metadata.tables["products"]
+ORDERS: Table = metadata.tables["orders"]
+ORDER_LINES: Table = metadata.tables["order_lines"]
+CARTS: Table = metadata.tables["carts"]
+CART_ITEMS: Table = metadata.tables["cart_items"]
+
+
+def _one(connection: Connection, statement: Select[Any]) -> Row | None:
+    row = connection.execute(statement).mappings().first()
+    return None if row is None else dict(row)
+
+
+def _children(connection: Connection, table: Table, parent: str, key: object) -> list[Row]:
+    statement = select(table).where(table.c[parent] == key).order_by(table.c.position)
+    return [dict(row) for row in connection.execute(statement).mappings().all()]
+
+
+class SqlProductRepository:
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+        self.tracker: AggregateTracker[Sku, Product] = AggregateTracker(
+            "El producto", product_values
+        )
+
+    def _read(self, sku: Sku, *, locked: bool) -> Product | None:
+        cached = self.tracker.cached(sku, locked=locked)
+        if cached is not None:
+            return cached
+        statement = select(PRODUCTS).where(PRODUCTS.c.sku == sku.value)
+        if locked:
+            statement = statement.with_for_update()
+        row = _one(self._connection, statement)
+        if row is None:
+            return None
+        return self.tracker.loaded(sku, lambda: product_from_row(row), locked=locked)
+
+    def get(self, sku: Sku) -> Product | None:
+        return self._read(sku, locked=False)
+
+    def get_for_update(self, sku: Sku) -> Product | None:
+        return self._read(sku, locked=True)
+
+    def get_many_for_update(self, skus: Iterable[Sku]) -> dict[Sku, Product]:
+        wanted = sorted({sku.value for sku in skus})
+        if not wanted:
+            return {}
+        statement = (
+            select(PRODUCTS)
+            .where(PRODUCTS.c.sku.in_(wanted))
+            .order_by(PRODUCTS.c.sku.collate("C"))
+            .with_for_update()
+        )
+        found: dict[Sku, Product] = {}
+        for row in self._connection.execute(statement).mappings().all():
+            sku = Sku(row["sku"])
+            found[sku] = self.tracker.loaded(sku, partial(product_from_row, dict(row)), locked=True)
+        return found
+
+    def list(self) -> Sequence[Product]:
+        rows = self._connection.execute(
+            select(PRODUCTS).order_by(PRODUCTS.c.sku.collate("C"))
+        ).mappings()
+        return [
+            self.tracker.loaded(Sku(row["sku"]), partial(product_from_row, dict(row)), locked=False)
+            for row in rows.all()
+        ]
+
+    def add(self, product: Product) -> None:
+        self.tracker.added(product.sku, product)
+
+    def flush(self) -> None:
+        for change in self.tracker.changes():
+            current, snapshot = change.current, change.snapshot
+            if snapshot is None:
+                self._connection.execute(insert(PRODUCTS).values(current.root))
+            else:
+                self._connection.execute(
+                    update(PRODUCTS)
+                    .where(PRODUCTS.c.sku == current.root["sku"])
+                    .values(current.root)
+                )
+
+
+class SqlOrderRepository:
+    """Las líneas de una orden no cambian después de crearla: se insertan una sola vez."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+        self.tracker: AggregateTracker[OrderId, Order] = AggregateTracker("La orden", order_values)
+
+    def _read(self, order_id: OrderId, *, locked: bool) -> Order | None:
+        cached = self.tracker.cached(order_id, locked=locked)
+        if cached is not None:
+            return cached
+        statement = select(ORDERS).where(ORDERS.c.id == order_id.value)
+        if locked:
+            statement = statement.with_for_update()
+        row = _one(self._connection, statement)
+        if row is None:
+            return None
+        lines = _children(self._connection, ORDER_LINES, "order_id", order_id.value)
+        return self.tracker.loaded(order_id, lambda: order_from_rows(row, lines), locked=locked)
+
+    def get(self, order_id: OrderId) -> Order | None:
+        return self._read(order_id, locked=False)
+
+    def get_for_update(self, order_id: OrderId) -> Order | None:
+        return self._read(order_id, locked=True)
+
+    def add(self, order: Order) -> None:
+        self.tracker.added(order.id, order)
+
+    def flush(self) -> None:
+        for change in self.tracker.changes():
+            current, snapshot = change.current, change.snapshot
+            if snapshot is None:
+                self._connection.execute(insert(ORDERS).values(current.root))
+                self._connection.execute(insert(ORDER_LINES), list(current.children))
+            else:
+                self._connection.execute(
+                    update(ORDERS).where(ORDERS.c.id == current.root["id"]).values(current.root)
+                )
+
+
+class SqlCartRepository:
+    """Los ítems cambian de cantidad, precio y posición: se reemplazan completos."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+        self.tracker: AggregateTracker[CartId, Cart] = AggregateTracker("El carrito", cart_values)
+
+    def _read(self, cart_id: CartId, *, locked: bool) -> Cart | None:
+        cached = self.tracker.cached(cart_id, locked=locked)
+        if cached is not None:
+            return cached
+        statement = select(CARTS).where(CARTS.c.id == cart_id.value)
+        if locked:
+            statement = statement.with_for_update()
+        row = _one(self._connection, statement)
+        if row is None:
+            return None
+        items = _children(self._connection, CART_ITEMS, "cart_id", cart_id.value)
+        return self.tracker.loaded(cart_id, lambda: cart_from_rows(row, items), locked=locked)
+
+    def get(self, cart_id: CartId) -> Cart | None:
+        return self._read(cart_id, locked=False)
+
+    def get_for_update(self, cart_id: CartId) -> Cart | None:
+        return self._read(cart_id, locked=True)
+
+    def add(self, cart: Cart) -> None:
+        self.tracker.added(cart.id, cart)
+
+    def flush(self) -> None:
+        for change in self.tracker.changes():
+            current, snapshot = change.current, change.snapshot
+            cart_id = current.root["id"]
+            if snapshot is None:
+                self._connection.execute(insert(CARTS).values(current.root))
+            else:
+                self._connection.execute(
+                    update(CARTS).where(CARTS.c.id == cart_id).values(current.root)
+                )
+                self._connection.execute(delete(CART_ITEMS).where(CART_ITEMS.c.cart_id == cart_id))
+            if current.children:
+                self._connection.execute(insert(CART_ITEMS), list(current.children))

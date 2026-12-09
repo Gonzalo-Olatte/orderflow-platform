@@ -1,49 +1,127 @@
-"""Implementaciones en memoria de los puertos, para pruebas de casos de uso."""
+"""Implementaciones en memoria de los puertos, para pruebas de casos de uso.
 
-from collections.abc import Sequence
+Cumplen el mismo contrato que los adaptadores SQLAlchemy (tests/contracts): cada unidad de
+trabajo entrega copias de lo confirmado, guarda solo lo que cambió y deja los eventos en un
+outbox en memoria con el mismo formato que la tabla ``outbox``.
+"""
+
+import copy
+from collections.abc import Callable, Hashable, Iterable, Sequence
+from dataclasses import dataclass, field
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
+from orders_inventory.application.correlation import current_request_id
+from orders_inventory.domain.aggregate import AggregateRoot
+from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.value_objects import Sku
+from orders_inventory.infrastructure.persistence.mappers import (
+    AggregateValues,
+    cart_values,
+    order_values,
+    outbox_values,
+    product_values,
+)
+from orders_inventory.infrastructure.persistence.tracking import (
+    AggregateTracker,
+    PersistenceUsageError,
+)
+from orders_inventory.infrastructure.persistence.unit_of_work import collect_events
 
 
-class InMemoryProductRepository:
-    def __init__(self) -> None:
-        self._items: dict[Sku, Product] = {}
-        self.locked: list[Sku] = []
+@dataclass
+class InMemoryStore:
+    """Lo confirmado: sobrevive entre unidades de trabajo, como la base de datos."""
 
-    def get(self, sku: Sku) -> Product | None:
-        return self._items.get(sku)
+    products: dict[Sku, Product] = field(default_factory=dict)
+    orders: dict[OrderId, Order] = field(default_factory=dict)
+    carts: dict[CartId, Cart] = field(default_factory=dict)
+    outbox: list[dict[str, Any]] = field(default_factory=list)
 
-    def get_for_update(self, sku: Sku) -> Product | None:
-        self.locked.append(sku)
-        return self._items.get(sku)
+
+class _InMemoryRepository[K: Hashable, A: AggregateRoot]:
+    def __init__(
+        self, stored: dict[K, A], kind: str, values: Callable[[A], AggregateValues]
+    ) -> None:
+        self._stored = stored
+        self.tracker: AggregateTracker[K, A] = AggregateTracker(kind, values)
+        self.locked: list[K] = []
+
+    def _read(self, key: K, *, locked: bool) -> A | None:
+        if locked:
+            self.locked.append(key)
+        cached = self.tracker.cached(key, locked=locked)
+        if cached is not None:
+            return cached
+        stored = self._stored.get(key)
+        if stored is None:
+            return None
+        return self.tracker.loaded(key, lambda: copy.deepcopy(stored), locked=locked)
+
+    def get(self, key: K) -> A | None:
+        return self._read(key, locked=False)
+
+    def get_for_update(self, key: K) -> A | None:
+        return self._read(key, locked=True)
+
+    def _key(self, aggregate: A) -> K:
+        raise NotImplementedError
+
+    def add(self, aggregate: A) -> None:
+        self.tracker.added(self._key(aggregate), aggregate)
+
+    def validate(self) -> list[A]:
+        """Comprueba las reglas de escritura y devuelve lo que hay que guardar."""
+        changed = []
+        for change in self.tracker.changes():
+            key = self._key(change.aggregate)
+            if change.snapshot is None and key in self._stored:
+                raise PersistenceUsageError(f"{key} ya existe")
+            changed.append(change.aggregate)
+        return changed
+
+    def save(self, aggregates: Iterable[A]) -> None:
+        for aggregate in aggregates:
+            self._stored[self._key(aggregate)] = copy.deepcopy(aggregate)
+
+
+class InMemoryProductRepository(_InMemoryRepository[Sku, Product]):
+    def __init__(self, stored: dict[Sku, Product] | None = None) -> None:
+        super().__init__({} if stored is None else stored, "El producto", product_values)
+
+    def _key(self, aggregate: Product) -> Sku:
+        return aggregate.sku
+
+    def get_many_for_update(self, skus: Iterable[Sku]) -> dict[Sku, Product]:
+        found: dict[Sku, Product] = {}
+        for sku in sorted(set(skus), key=lambda sku: sku.value):
+            product = self.get_for_update(sku)
+            if product is not None:
+                found[sku] = product
+        return found
 
     def list(self) -> Sequence[Product]:
-        return list(self._items.values())
-
-    def add(self, product: Product) -> None:
-        self._items[product.sku] = product
+        skus = sorted(self._stored, key=lambda sku: sku.value)
+        return [product for sku in skus if (product := self.get(sku)) is not None]
 
 
-class InMemoryOrderRepository:
-    def __init__(self) -> None:
-        self._items: dict[OrderId, Order] = {}
-        self._by_key: dict[str, OrderId] = {}
+class InMemoryOrderRepository(_InMemoryRepository[OrderId, Order]):
+    def __init__(self, stored: dict[OrderId, Order] | None = None) -> None:
+        super().__init__({} if stored is None else stored, "La orden", order_values)
 
-    def get(self, order_id: OrderId) -> Order | None:
-        return self._items.get(order_id)
+    def _key(self, aggregate: Order) -> OrderId:
+        return aggregate.id
 
-    def get_by_idempotency_key(self, key: str) -> Order | None:
-        order_id = self._by_key.get(key)
-        return None if order_id is None else self._items[order_id]
 
-    def add(self, order: Order, idempotency_key: str) -> None:
-        self._items[order.id] = order
-        self._by_key[idempotency_key] = order.id
+class InMemoryCartRepository(_InMemoryRepository[CartId, Cart]):
+    def __init__(self, stored: dict[CartId, Cart] | None = None) -> None:
+        super().__init__({} if stored is None else stored, "El carrito", cart_values)
+
+    def _key(self, aggregate: Cart) -> CartId:
+        return aggregate.id
 
 
 class RecordingEventPublisher:
@@ -55,13 +133,24 @@ class RecordingEventPublisher:
 
 
 class InMemoryUnitOfWork:
-    def __init__(self) -> None:
-        self.products = InMemoryProductRepository()
-        self.orders = InMemoryOrderRepository()
-        self.committed = False
-        self.rolled_back = False
+    def __init__(
+        self,
+        store: InMemoryStore | None = None,
+        correlation_id: Callable[[], str | None] = current_request_id,
+    ) -> None:
+        self.store = InMemoryStore() if store is None else store
+        self._correlation_id = correlation_id
+        self.commits = 0
+        self.rollbacks = 0
+        self._start()
+
+    def _start(self) -> None:
+        self.products = InMemoryProductRepository(self.store.products)
+        self.orders = InMemoryOrderRepository(self.store.orders)
+        self.carts = InMemoryCartRepository(self.store.carts)
 
     def __enter__(self) -> Self:
+        self._start()
         return self
 
     def __exit__(
@@ -70,11 +159,26 @@ class InMemoryUnitOfWork:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        if exc_type is not None:
-            self.rollback()
+        self.rollback()
 
     def commit(self) -> None:
-        self.committed = True
+        products = self.products.validate()
+        orders = self.orders.validate()
+        carts = self.carts.validate()
+        aggregates: list[AggregateRoot] = [
+            *self.products.tracker.aggregates(),
+            *self.orders.tracker.aggregates(),
+            *self.carts.tracker.aggregates(),
+        ]
+        events = collect_events(aggregates)
+        correlation_id = self._correlation_id()
+        self.store.outbox.extend(outbox_values(event, correlation_id) for event in events)
+        self.products.save(products)
+        self.orders.save(orders)
+        self.carts.save(carts)
+        self.commits += 1
+        self._start()
 
     def rollback(self) -> None:
-        self.rolled_back = True
+        self.rollbacks += 1
+        self._start()

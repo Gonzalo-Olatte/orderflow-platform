@@ -9,10 +9,10 @@ Solo se admite el modo en línea: las migraciones se aplican con ``make migrate`
 """
 
 from alembic import context
-from sqlalchemy import Connection, create_engine
+from sqlalchemy import Connection
 
 from orders_inventory.infrastructure.observability.json_logging import configure_logging
-from orders_inventory.infrastructure.persistence.database import database_url
+from orders_inventory.infrastructure.persistence.database import create_database_engine
 from orders_inventory.infrastructure.persistence.models import metadata
 
 
@@ -33,7 +33,7 @@ def run_migrations() -> None:
     if connection is not None:
         _migrate(connection)
         return
-    engine = create_engine(database_url(), hide_parameters=True)
+    engine = create_database_engine()
     try:
         with engine.connect() as own_connection:
             _migrate(own_connection)

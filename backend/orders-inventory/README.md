@@ -50,6 +50,39 @@ para que el código pueda reconocer, por ejemplo, una clave de idempotencia repe
 Las pruebas de `tests/integration/test_migrations.py` crean una base temporal propia: aplican la
 migración, comprueban que el esquema coincide con el modelo, la revierten y la vuelven a aplicar.
 
+## Repositorios y unidad de trabajo
+
+Los casos de uso hablan con los puertos de `application/ports.py`; `SqlAlchemyUnitOfWork`
+(`infrastructure/persistence/unit_of_work.py`) los implementa con una transacción de PostgreSQL
+por caso de uso:
+
+```python
+with SqlAlchemyUnitOfWork(create_database_engine()) as uow:
+    products = uow.products.get_many_for_update(skus)  # SELECT ... ORDER BY sku FOR UPDATE
+    order = place_order(order_id, items, products, now, policy)
+    uow.orders.add(order)
+    uow.commit()  # guarda lo que cambió y deja los eventos en el outbox, todo junto
+```
+
+- **Bloqueo antes de modificar:** `get` no bloquea; para cambiar un agregado se lee con
+  `get_for_update` (productos, órdenes y carritos) o `get_many_for_update`, que bloquea todos los
+  productos en una sola consulta ordenada por SKU para evitar interbloqueos. Guardar un agregado
+  modificado que se leyó sin bloqueo, o bloquear uno ya leído sin bloqueo, es un error
+  (`PersistenceUsageError`): así nunca se pisa el cambio de otra transacción.
+- **Solo lo que cambió:** cada agregado se compara al confirmar con la foto tomada al cargarlo;
+  un agregado solo leído no se escribe. Dentro de una unidad de trabajo, el mismo agregado es
+  siempre la misma instancia.
+- **Outbox transaccional:** `commit` retira los eventos con `pull_events()` y los inserta en
+  `outbox` en la misma transacción que el cambio, con `correlation_id` (el `X-Request-ID` de la
+  petición). Se garantiza el orden de los eventos de un mismo agregado; entre agregados
+  distintos el orden no indica cuál ocurrió primero. La 2.8 los publica.
+- **Salir sin `commit`** (con o sin excepción) revierte la transacción y libera los bloqueos.
+  Después de un `commit` los bloqueos ya se liberaron: lo que se quiera volver a modificar se
+  lee y bloquea otra vez.
+- **Contrato compartido:** `tests/contracts/unit_of_work_contract.py` corre los mismos casos
+  contra el fake en memoria (pruebas unitarias) y contra PostgreSQL real (integración), más una
+  prueba de dos compradores simultáneos por la última unidad: solo uno la reserva.
+
 ## API y logs estructurados
 
 ```bash

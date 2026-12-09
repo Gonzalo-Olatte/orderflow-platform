@@ -2,12 +2,24 @@
 
 Los casos de uso dependen solo de estos protocolos; la infraestructura los implementa
 (SQLAlchemy para los repositorios y la unidad de trabajo, RabbitMQ para el publicador).
+
+Reglas que cumple toda implementación de los repositorios:
+
+- Dentro de una unidad de trabajo, un mismo agregado se devuelve siempre como la misma
+  instancia (mapa de identidad).
+- Las lecturas ``get`` no bloquean y sirven para consultar. Para modificar un agregado se lee
+  con ``get_for_update`` (o ``get_many_for_update``), que bloquea su fila hasta el fin de la
+  transacción; bloquear un agregado ya leído sin bloqueo en la misma unidad de trabajo es un
+  error de programación (podría estar desactualizado).
+- Al confirmar, la unidad de trabajo guarda solo los agregados que cambiaron y deja sus
+  eventos de dominio en el outbox, en la misma transacción.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from types import TracebackType
 from typing import Protocol, Self
 
+from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
@@ -26,7 +38,17 @@ class ProductRepository(Protocol):
         """
         ...
 
-    def list(self) -> Sequence[Product]: ...
+    def get_many_for_update(self, skus: Iterable[Sku]) -> dict[Sku, Product]:
+        """Bloquea todos los productos pedidos en una sola consulta ordenada por SKU.
+
+        El orden fijo evita interbloqueos entre órdenes con los mismos productos. Un SKU que no
+        existe no aparece en el resultado: el dominio decide qué hacer (``ProductNotFoundError``).
+        """
+        ...
+
+    def list(self) -> Sequence[Product]:
+        """Todos los productos, ordenados por SKU, sin bloquear."""
+        ...
 
     def add(self, product: Product) -> None: ...
 
@@ -34,11 +56,20 @@ class ProductRepository(Protocol):
 class OrderRepository(Protocol):
     def get(self, order_id: OrderId) -> Order | None: ...
 
-    def get_by_idempotency_key(self, key: str) -> Order | None:
-        """Devuelve la orden creada antes con la misma ``Idempotency-Key``, si existe."""
+    def get_for_update(self, order_id: OrderId) -> Order | None:
+        """Bloquea la orden: dos transiciones simultáneas (por ejemplo, dos cancelaciones)
+        no pueden liberar su stock dos veces."""
         ...
 
-    def add(self, order: Order, idempotency_key: str) -> None: ...
+    def add(self, order: Order) -> None: ...
+
+
+class CartRepository(Protocol):
+    def get(self, cart_id: CartId) -> Cart | None: ...
+
+    def get_for_update(self, cart_id: CartId) -> Cart | None: ...
+
+    def add(self, cart: Cart) -> None: ...
 
 
 class EventPublisher(Protocol):
@@ -46,13 +77,19 @@ class EventPublisher(Protocol):
 
 
 class UnitOfWork(Protocol):
-    """Transacción que agrupa los repositorios: todo se confirma o nada."""
+    """Una transacción por caso de uso: todo se confirma o nada.
+
+    Salir del bloque ``with`` sin llamar a ``commit`` descarta los cambios.
+    """
 
     @property
     def products(self) -> ProductRepository: ...
 
     @property
     def orders(self) -> OrderRepository: ...
+
+    @property
+    def carts(self) -> CartRepository: ...
 
     def __enter__(self) -> Self: ...
 
