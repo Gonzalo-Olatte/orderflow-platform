@@ -1,0 +1,76 @@
+"""Errores de dominio de orders-inventory."""
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from orders_inventory.domain.cart import PriceChange
+
+
+class DomainError(Exception):
+    """Base de todas las violaciones de reglas de negocio."""
+
+
+class InvalidSkuError(DomainError):
+    """El SKU no cumple el formato permitido."""
+
+
+class InvalidQuantityError(DomainError):
+    """La cantidad es negativa, no entera o no es válida para la operación."""
+
+
+class InvalidMoneyError(DomainError):
+    """El importe o la moneda no son válidos."""
+
+
+class CurrencyMismatchError(DomainError):
+    """Se intentó operar importes con monedas distintas."""
+
+
+class InvalidProductError(DomainError):
+    """Los datos del producto no son válidos."""
+
+
+class InsufficientStockError(DomainError):
+    """No hay stock disponible suficiente para la operación."""
+
+
+class InvalidStockOperationError(DomainError):
+    """La operación dejaría el stock en un estado inconsistente."""
+
+
+class InvalidOrderError(DomainError):
+    """La orden o alguna de sus líneas no es válida."""
+
+
+class InvalidOrderTransitionError(DomainError):
+    """El cambio de estado no está permitido desde el estado actual."""
+
+
+class ProductNotFoundError(DomainError):
+    """Se referencia un SKU que no existe en el catálogo."""
+
+
+class RetractPeriodExpiredError(DomainError):
+    """El plazo del derecho a retracto ya terminó."""
+
+
+class InvalidCartError(DomainError):
+    """El carrito o alguno de sus ítems no es válido."""
+
+
+class InvalidCartStateError(DomainError):
+    """La acción no está permitida en el estado actual del carrito."""
+
+
+class CartExpiredError(DomainError):
+    """El carrito venció: ya no acepta cambios ni se puede comprar."""
+
+
+class CartPriceChangedError(DomainError):
+    """Algún precio cambió desde que el cliente lo vio; debe aceptarlo antes de comprar."""
+
+    def __init__(self, cart_id: str, changes: "tuple[PriceChange, ...]") -> None:
+        self.cart_id = cart_id
+        self.changes = changes
+        detail = "; ".join(str(change) for change in changes)
+        super().__init__(f"Cambió el precio en el carrito {cart_id}: {detail}")

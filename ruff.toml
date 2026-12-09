@@ -1,0 +1,30 @@
+# Configuración base de Ruff compartida por todos los servicios Python.
+# Cada servicio la hereda con `extend = "../../ruff.toml"` en su pyproject.toml.
+
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = [
+  "E",    # pycodestyle (errores)
+  "W",    # pycodestyle (advertencias)
+  "F",    # pyflakes
+  "I",    # isort
+  "N",    # pep8-naming
+  "UP",   # pyupgrade
+  "B",    # flake8-bugbear
+  "C4",   # flake8-comprehensions
+  "SIM",  # flake8-simplify
+  "RUF",  # reglas propias de Ruff
+  "PT",   # flake8-pytest-style
+  "ANN",  # anotaciones de tipos
+  "TID",  # imports ordenados y absolutos
+]
+
+[lint.per-file-ignores]
+"**/tests/**" = ["ANN"]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

@@ -1,0 +1,748 @@
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from orders_inventory.domain.errors import (
+    InvalidOrderError,
+    InvalidOrderTransitionError,
+    RetractPeriodExpiredError,
+)
+from orders_inventory.domain.events import (
+    OrderCancelled,
+    OrderDelivered,
+    OrderDispatched,
+    OrderLineSnapshot,
+    OrderPaid,
+    OrderReturned,
+    RefundRequested,
+)
+from orders_inventory.domain.order import (
+    CancelReason,
+    Order,
+    OrderId,
+    OrderPolicy,
+    OrderStatus,
+    PaymentOutcome,
+    Shipment,
+)
+from orders_inventory.domain.value_objects import Money
+from tests.unit.domain.helpers import (
+    DELIVERED_AT,
+    NOW,
+    ORDER_ID,
+    PAYMENT_REF,
+    POLICY,
+    SHIPMENT,
+    new_order,
+    order_in,
+    order_line,
+    raises_exactly,
+)
+
+PAY_UNTIL = NOW + timedelta(minutes=20)
+# Entregada el 10-12 a las 15:00 (UTC): el día 10 de plazo es el 20-12 y vence a su medianoche.
+RETRACT_UNTIL = datetime(2026, 12, 21, tzinfo=UTC)
+SANTIAGO = ZoneInfo("America/Santiago")
+CHILE = OrderPolicy(legal_timezone=SANTIAGO)
+NAIVE = datetime(2026, 12, 8, 15, 0)
+NAIVE_MESSAGE = "El instante debe tener zona horaria: 2026-12-08T15:00:00"
+ALL_STATUSES = list(OrderStatus)
+PAID_STATUSES = [
+    OrderStatus.AWAITING_DISPATCH,
+    OrderStatus.IN_DISPATCH,
+    OrderStatus.DELIVERED,
+    OrderStatus.RETURNED,
+]
+
+
+def refund(order: Order, payment_ref: str, reason: str) -> tuple[str, str, str, str, str]:
+    return (str(order.id), payment_ref, str(order.total.amount), order.currency, reason)
+
+
+def refund_fields(event: RefundRequested) -> tuple[str, str, str, str, str]:
+    return (event.order_id, event.payment_ref, event.amount, event.currency, event.reason)
+
+
+class TestOrderId:
+    def test_new_ids_are_unique(self):
+        assert OrderId.new() != OrderId.new()
+
+    def test_parse_round_trip(self):
+        raw = str(uuid.uuid4())
+        assert str(OrderId.parse(raw)) == raw
+
+    def test_parse_rejects_invalid(self):
+        with raises_exactly(InvalidOrderError, "Identificador de orden inválido: 'no-es-un-uuid'"):
+            OrderId.parse("no-es-un-uuid")
+
+
+class TestOrderLine:
+    def test_subtotal(self):
+        assert order_line(quantity=3, price="19.99").subtotal == Money.of("59.97", "USD")
+
+    def test_requires_at_least_one_unit(self):
+        with raises_exactly(
+            InvalidOrderError, "La línea de TSH-001 debe tener al menos una unidad"
+        ):
+            order_line(quantity=0)
+
+
+class TestOrderPolicy:
+    def test_defaults_are_20_minutes_to_pay_and_10_days_to_retract_in_utc(self):
+        assert POLICY.payment_window == timedelta(minutes=20)
+        assert POLICY.retract_days == 10
+        assert POLICY.legal_timezone is UTC
+
+    def test_accepts_short_positive_periods(self):
+        policy = OrderPolicy(
+            payment_window=timedelta(seconds=1), retract_days=1, legal_timezone=SANTIAGO
+        )
+        assert (policy.payment_window, policy.retract_days, policy.legal_timezone) == (
+            timedelta(seconds=1),
+            1,
+            SANTIAGO,
+        )
+
+    @pytest.mark.parametrize(
+        ("window", "text"), [(timedelta(0), "0:00:00"), (timedelta(minutes=-1), "-1 day, 23:59:00")]
+    )
+    def test_payment_window_must_be_positive(self, window, text):
+        with raises_exactly(InvalidOrderError, f"La ventana de pago debe ser positiva: {text}"):
+            OrderPolicy(payment_window=window)
+
+    @pytest.mark.parametrize("days", [0, -1, True, 1.5, "10", timedelta(days=10)])
+    def test_retract_days_must_be_a_positive_whole_number(self, days):
+        message = f"El plazo de retracto debe ser un número positivo de días: {days!r}"
+        with raises_exactly(InvalidOrderError, message):
+            OrderPolicy(retract_days=days)
+
+    def test_legal_timezone_must_be_a_tzinfo(self):
+        message = "La zona horaria legal no es válida: 'America/Santiago'"
+        with raises_exactly(InvalidOrderError, message):
+            OrderPolicy(legal_timezone="America/Santiago")  # type: ignore[arg-type]
+
+
+class TestRetractDeadline:
+    """Días corridos desde el día siguiente a la entrega; vence a la medianoche del último."""
+
+    @pytest.mark.parametrize(
+        ("policy", "delivered_at", "deadline"),
+        [
+            pytest.param(POLICY, DELIVERED_AT, RETRACT_UNTIL, id="utc"),
+            pytest.param(
+                POLICY,
+                datetime(2026, 12, 10, 23, 59, 59, 999999, tzinfo=UTC),
+                RETRACT_UNTIL,
+                id="utc-ultimo-instante-del-dia",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2026, 12, 10, 15, tzinfo=SANTIAGO),
+                datetime(2026, 12, 21, 3, tzinfo=UTC),
+                id="chile-verano",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2026, 12, 11, 2, tzinfo=UTC),
+                datetime(2026, 12, 21, 3, tzinfo=UTC),
+                id="chile-usa-la-fecha-local-no-la-utc",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2026, 12, 10, 3, tzinfo=UTC),
+                datetime(2026, 12, 21, 3, tzinfo=UTC),
+                id="chile-entrega-a-medianoche",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2026, 12, 10, 2, 59, 59, 999999, tzinfo=UTC),
+                datetime(2026, 12, 20, 3, tzinfo=UTC),
+                id="chile-entrega-un-instante-antes-de-medianoche",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2027, 3, 24, 12, tzinfo=SANTIAGO),
+                datetime(2027, 4, 4, 4, tzinfo=UTC),
+                id="chile-vence-el-dia-que-se-atrasa-la-hora",
+            ),
+            pytest.param(
+                CHILE,
+                datetime(2027, 8, 25, 12, tzinfo=SANTIAGO),
+                datetime(2027, 9, 5, 4, tzinfo=UTC),
+                id="chile-vence-cuando-no-existe-la-medianoche",
+            ),
+            pytest.param(
+                OrderPolicy(retract_days=90),
+                DELIVERED_AT,
+                datetime(2027, 3, 11, tzinfo=UTC),
+                id="ampliado-a-90-dias",
+            ),
+        ],
+    )
+    def test_ends_at_midnight_of_the_last_day(self, policy, delivered_at, deadline):
+        result = policy.retract_deadline(delivered_at)
+        assert result == deadline
+        assert result.tzinfo is UTC
+
+    def test_rejects_a_naive_instant(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            POLICY.retract_deadline(NAIVE)
+
+
+class TestShipment:
+    def test_strips_both_fields(self):
+        shipment = Shipment(courier="  Chilexpress ", tracking_number=" CX-99  ")
+        assert (shipment.courier, shipment.tracking_number) == ("Chilexpress", "CX-99")
+
+    @pytest.mark.parametrize("courier", ["", "   ", None, 7])
+    def test_rejects_missing_courier(self, courier):
+        with raises_exactly(InvalidOrderError, "El courier del despacho no puede estar vacío"):
+            Shipment(courier=courier, tracking_number="ST-1")
+
+    @pytest.mark.parametrize("tracking_number", ["", "   ", None, 7])
+    def test_rejects_missing_tracking_number(self, tracking_number):
+        with raises_exactly(InvalidOrderError, "El número de seguimiento no puede estar vacío"):
+            Shipment(courier="Starken", tracking_number=tracking_number)
+
+
+class TestOrderCreation:
+    def test_new_order_waits_for_payment_and_holds_stock(self):
+        order = new_order()
+        assert order.status is OrderStatus.PENDING_PAYMENT
+        assert order.pay_until == PAY_UNTIL
+        assert order.holds_stock
+        assert order.payment_ref is None
+        assert order.shipment is None
+        assert order.retract_until is None
+        assert order.cancel_reason is None
+
+    def test_payment_window_comes_from_the_policy(self):
+        policy = OrderPolicy(payment_window=timedelta(minutes=5))
+        order = Order.create(OrderId.new(), [order_line()], NOW, policy)
+        assert order.pay_until == NOW + timedelta(minutes=5)
+
+    def test_accepts_any_time_zone(self):
+        santiago = timezone(timedelta(hours=-3))
+        order = Order.create(OrderId.new(), [order_line()], NOW.astimezone(santiago), POLICY)
+        assert order.pay_until == PAY_UNTIL
+
+    def test_rejects_a_naive_instant(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            Order.create(OrderId.new(), [order_line()], NAIVE, POLICY)
+
+    def test_exposes_id_lines_and_currency(self):
+        first, second = order_line("AAA-1"), order_line("BBB-2")
+        order = new_order(first, second)
+        assert order.id == ORDER_ID
+        assert order.lines == (first, second)
+        assert order.currency == "USD"
+
+    def test_total_sums_subtotals(self):
+        order = new_order(order_line("AAA-1", 2, "10.50"), order_line("BBB-2", 1, "4.00"))
+        assert order.total == Money.of("25.00", "USD")
+
+    def test_requires_lines(self):
+        with raises_exactly(InvalidOrderError, "La orden debe tener al menos una línea"):
+            Order(OrderId.new(), [], pay_until=PAY_UNTIL)
+
+    def test_rejects_repeated_sku(self):
+        with raises_exactly(
+            InvalidOrderError, "Cada SKU puede aparecer en una sola línea de la orden"
+        ):
+            new_order(order_line("AAA-1"), order_line("aaa-1"))
+
+    def test_rejects_mixed_currencies(self):
+        with raises_exactly(
+            InvalidOrderError, "Todas las líneas deben usar la misma moneda: ['EUR', 'USD']"
+        ):
+            new_order(order_line("AAA-1", currency="USD"), order_line("BBB-2", currency="EUR"))
+
+    def test_accepts_any_iterable_of_lines(self):
+        order = Order(OrderId.new(), (item for item in [order_line()]), pay_until=PAY_UNTIL)
+        assert len(order.lines) == 1
+
+
+class TestOrderRehydration:
+    def test_rebuilds_every_field_without_events(self):
+        order = Order(
+            ORDER_ID,
+            [order_line()],
+            pay_until=PAY_UNTIL,
+            status=OrderStatus.RETURNED,
+            payment_ref=PAYMENT_REF,
+            shipment=SHIPMENT,
+            retract_until=RETRACT_UNTIL,
+            cancel_reason=None,
+        )
+        assert (order.status, order.payment_ref, order.shipment, order.retract_until) == (
+            OrderStatus.RETURNED,
+            PAYMENT_REF,
+            SHIPMENT,
+            RETRACT_UNTIL,
+        )
+        assert order.pull_events() == []
+
+    def test_rebuilds_a_cancelled_order(self):
+        order = Order(
+            ORDER_ID,
+            [order_line()],
+            pay_until=PAY_UNTIL,
+            status=OrderStatus.CANCELLED,
+            cancel_reason=CancelReason.STORE,
+        )
+        assert order.cancel_reason is CancelReason.STORE
+
+    @pytest.mark.parametrize(
+        ("status", "missing"),
+        [
+            (OrderStatus.AWAITING_DISPATCH, "la referencia de pago"),
+            (OrderStatus.IN_DISPATCH, "la referencia de pago, el despacho"),
+            (
+                OrderStatus.DELIVERED,
+                "la referencia de pago, el despacho, el plazo de retracto",
+            ),
+            (
+                OrderStatus.RETURNED,
+                "la referencia de pago, el despacho, el plazo de retracto",
+            ),
+            (OrderStatus.CANCELLED, "el motivo de cancelación"),
+        ],
+    )
+    def test_requires_the_data_of_its_status(self, status, missing):
+        message = f"La orden {ORDER_ID} en estado {status} requiere {missing}"
+        with raises_exactly(InvalidOrderError, message):
+            Order(ORDER_ID, [order_line()], pay_until=PAY_UNTIL, status=status)
+
+    def test_delivered_order_needs_only_the_retract_deadline_when_the_rest_is_there(self):
+        message = f"La orden {ORDER_ID} en estado DELIVERED requiere el plazo de retracto"
+        with raises_exactly(InvalidOrderError, message):
+            Order(
+                ORDER_ID,
+                [order_line()],
+                pay_until=PAY_UNTIL,
+                status=OrderStatus.DELIVERED,
+                payment_ref=PAYMENT_REF,
+                shipment=SHIPMENT,
+            )
+
+    def test_rejects_a_naive_payment_deadline(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            Order(OrderId.new(), [order_line()], pay_until=NAIVE)
+
+    def test_rejects_a_naive_retract_deadline(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            Order(OrderId.new(), [order_line()], pay_until=PAY_UNTIL, retract_until=NAIVE)
+
+
+class TestHoldsStock:
+    @pytest.mark.parametrize(
+        ("status", "holds"),
+        [
+            (OrderStatus.PENDING_PAYMENT, True),
+            (OrderStatus.AWAITING_DISPATCH, True),
+            (OrderStatus.IN_DISPATCH, False),
+            (OrderStatus.DELIVERED, False),
+            (OrderStatus.RETURNED, False),
+            (OrderStatus.CANCELLED, False),
+        ],
+    )
+    def test_only_unpaid_or_undispatched_orders_hold_stock(self, status, holds):
+        assert order_in(status).holds_stock is holds
+
+
+class TestPaymentDeadline:
+    def test_not_expired_one_second_before(self):
+        assert not new_order().payment_expired(PAY_UNTIL - timedelta(seconds=1))
+
+    def test_expired_exactly_at_the_deadline(self):
+        assert new_order().payment_expired(PAY_UNTIL)
+
+    def test_rejects_a_naive_instant(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            new_order().payment_expired(NAIVE)
+
+
+class TestConfirmPayment:
+    def test_pays_a_pending_order(self):
+        order = new_order(order_line(quantity=2, price="19.99"))
+        outcome = order.confirm_payment(f"  {PAYMENT_REF} ", NOW)
+
+        assert outcome is PaymentOutcome.ACCEPTED
+        assert order.status is OrderStatus.AWAITING_DISPATCH
+        assert order.payment_ref == PAYMENT_REF
+        assert order.holds_stock
+        (event,) = order.pull_events()[1:]
+        assert isinstance(event, OrderPaid)
+        assert (event.order_id, event.payment_ref, event.total, event.currency) == (
+            str(ORDER_ID),
+            PAYMENT_REF,
+            "39.98",
+            "USD",
+        )
+
+    def test_accepted_one_second_before_the_deadline(self):
+        order = new_order()
+        outcome = order.confirm_payment(PAYMENT_REF, PAY_UNTIL - timedelta(seconds=1))
+        assert outcome is PaymentOutcome.ACCEPTED
+
+    def test_late_payment_is_refunded_and_the_order_keeps_waiting(self):
+        order = order_in(OrderStatus.PENDING_PAYMENT)
+        outcome = order.confirm_payment(PAYMENT_REF, PAY_UNTIL)
+
+        assert outcome is PaymentOutcome.REFUND_REQUESTED
+        assert order.status is OrderStatus.PENDING_PAYMENT
+        assert order.payment_ref is None
+        (event,) = order.pull_events()
+        assert isinstance(event, RefundRequested)
+        assert refund_fields(event) == refund(order, PAYMENT_REF, "LATE_PAYMENT")
+
+    def test_payment_for_a_cancelled_unpaid_order_is_refunded_even_in_time(self):
+        order = order_in(OrderStatus.CANCELLED)
+        outcome = order.confirm_payment(PAYMENT_REF, NOW)
+
+        assert outcome is PaymentOutcome.REFUND_REQUESTED
+        assert order.status is OrderStatus.CANCELLED
+        (event,) = order.pull_events()
+        assert isinstance(event, RefundRequested)
+        assert refund_fields(event) == refund(order, PAYMENT_REF, "LATE_PAYMENT")
+
+    @pytest.mark.parametrize("status", PAID_STATUSES)
+    def test_a_second_payment_on_a_paid_order_is_refunded(self, status):
+        order = order_in(status)
+        outcome = order.confirm_payment("WP-0002", PAY_UNTIL + timedelta(days=1))
+
+        assert outcome is PaymentOutcome.REFUND_REQUESTED
+        assert order.status is status
+        assert order.payment_ref == PAYMENT_REF
+        (event,) = order.pull_events()
+        assert isinstance(event, RefundRequested)
+        assert refund_fields(event) == refund(order, "WP-0002", "DUPLICATE_PAYMENT")
+
+    def test_a_second_payment_on_a_paid_and_cancelled_order_is_refunded(self):
+        order = order_in(OrderStatus.AWAITING_DISPATCH)
+        order.cancel(CancelReason.CUSTOMER)
+        order.pull_events()
+
+        assert order.confirm_payment("WP-0002", NOW) is PaymentOutcome.REFUND_REQUESTED
+        (event,) = order.pull_events()
+        assert isinstance(event, RefundRequested)
+        assert refund_fields(event) == refund(order, "WP-0002", "DUPLICATE_PAYMENT")
+
+    @pytest.mark.parametrize("status", PAID_STATUSES)
+    def test_a_repeated_confirmation_changes_nothing(self, status):
+        order = order_in(status)
+        outcome = order.confirm_payment(f" {PAYMENT_REF} ", PAY_UNTIL + timedelta(days=1))
+
+        assert outcome is PaymentOutcome.ALREADY_APPLIED
+        assert order.status is status
+        assert order.pull_events() == []
+
+    def test_a_repeated_confirmation_after_cancelling_is_not_refunded_twice(self):
+        order = order_in(OrderStatus.AWAITING_DISPATCH)
+        order.cancel(CancelReason.STORE)
+        order.pull_events()
+
+        assert order.confirm_payment(PAYMENT_REF, NOW) is PaymentOutcome.ALREADY_APPLIED
+        assert order.pull_events() == []
+
+    @pytest.mark.parametrize("payment_ref", ["", "   ", None, 7])
+    def test_requires_a_payment_reference(self, payment_ref):
+        order = order_in(OrderStatus.PENDING_PAYMENT)
+        with raises_exactly(InvalidOrderError, "La referencia de pago no puede estar vacía"):
+            order.confirm_payment(payment_ref, NOW)
+        assert order.status is OrderStatus.PENDING_PAYMENT
+        assert order.pull_events() == []
+
+    @pytest.mark.parametrize("status", ALL_STATUSES)
+    def test_rejects_a_naive_instant_in_any_status(self, status):
+        order = order_in(status)
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            order.confirm_payment("WP-0002", NAIVE)
+        assert order.pull_events() == []
+
+
+class TestRejectPayment:
+    def test_cancels_without_refund(self):
+        order = order_in(OrderStatus.PENDING_PAYMENT)
+        order.reject_payment()
+
+        assert order.status is OrderStatus.CANCELLED
+        assert order.cancel_reason is CancelReason.PAYMENT_REJECTED
+        (event,) = order.pull_events()
+        assert isinstance(event, OrderCancelled)
+        assert event.reason == "PAYMENT_REJECTED"
+
+
+class TestExpire:
+    def test_cancels_exactly_at_the_deadline(self):
+        order = order_in(OrderStatus.PENDING_PAYMENT)
+        order.expire(PAY_UNTIL)
+
+        assert order.status is OrderStatus.CANCELLED
+        assert order.cancel_reason is CancelReason.PAYMENT_EXPIRED
+        (event,) = order.pull_events()
+        assert isinstance(event, OrderCancelled)
+        assert event.reason == "PAYMENT_EXPIRED"
+
+    def test_cannot_expire_before_the_deadline(self):
+        order = order_in(OrderStatus.PENDING_PAYMENT)
+        message = f"La orden {ORDER_ID} tiene plazo de pago hasta 2026-12-08T15:20:00+00:00"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            order.expire(PAY_UNTIL - timedelta(seconds=1))
+        assert order.status is OrderStatus.PENDING_PAYMENT
+        assert order.pull_events() == []
+
+    def test_rejects_a_naive_instant(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            order_in(OrderStatus.PENDING_PAYMENT).expire(NAIVE)
+
+
+class TestCancel:
+    @pytest.mark.parametrize("reason", [CancelReason.CUSTOMER, CancelReason.STORE])
+    def test_unpaid_order_is_cancelled_without_refund(self, reason):
+        order = new_order(order_line("AAA-1", 2, "5"), order_line("BBB-2", 1, "3"))
+        order.pull_events()
+        order.cancel(reason)
+
+        assert order.status is OrderStatus.CANCELLED
+        assert order.cancel_reason is reason
+        assert not order.holds_stock
+        (event,) = order.pull_events()
+        assert isinstance(event, OrderCancelled)
+        assert (event.order_id, event.reason, event.currency) == (str(ORDER_ID), reason, "USD")
+        assert event.released == (
+            OrderLineSnapshot(sku="AAA-1", quantity=2, unit_price="5.00"),
+            OrderLineSnapshot(sku="BBB-2", quantity=1, unit_price="3.00"),
+        )
+
+    @pytest.mark.parametrize("reason", [CancelReason.CUSTOMER, CancelReason.STORE])
+    def test_paid_order_is_cancelled_and_refunded(self, reason):
+        order = order_in(OrderStatus.AWAITING_DISPATCH, order_line(quantity=3, price="7.50"))
+        order.cancel(reason)
+
+        cancelled, refunded = order.pull_events()
+        assert isinstance(cancelled, OrderCancelled)
+        assert isinstance(refunded, RefundRequested)
+        assert refund_fields(refunded) == (
+            str(ORDER_ID),
+            PAYMENT_REF,
+            "22.50",
+            "USD",
+            f"CANCELLED_{reason}",
+        )
+
+    @pytest.mark.parametrize(
+        "reason",
+        [CancelReason.PAYMENT_REJECTED, CancelReason.PAYMENT_EXPIRED, "CUSTOMER", None],
+    )
+    def test_only_customer_or_store_can_cancel(self, reason):
+        order = order_in(OrderStatus.PENDING_PAYMENT)
+        with raises_exactly(InvalidOrderError, f"Motivo de cancelación no permitido: {reason}"):
+            order.cancel(reason)
+        assert order.status is OrderStatus.PENDING_PAYMENT
+        assert order.pull_events() == []
+
+
+class TestDispatch:
+    def test_hands_the_order_to_the_courier(self):
+        order = order_in(OrderStatus.AWAITING_DISPATCH)
+        order.dispatch(SHIPMENT)
+
+        assert order.status is OrderStatus.IN_DISPATCH
+        assert order.shipment == SHIPMENT
+        assert not order.holds_stock
+        (event,) = order.pull_events()
+        assert isinstance(event, OrderDispatched)
+        assert (event.order_id, event.courier, event.tracking_number) == (
+            str(ORDER_ID),
+            "Starken",
+            "ST-123",
+        )
+
+    def test_requires_a_shipment(self):
+        order = order_in(OrderStatus.AWAITING_DISPATCH)
+        with raises_exactly(InvalidOrderError, "El despacho debe ser un Shipment: 'Starken'"):
+            order.dispatch("Starken")  # type: ignore[arg-type]
+        assert order.status is OrderStatus.AWAITING_DISPATCH
+
+
+class TestDeliver:
+    def test_opens_the_retract_period(self):
+        order = order_in(OrderStatus.IN_DISPATCH)
+        order.deliver(DELIVERED_AT, POLICY)
+
+        assert order.status is OrderStatus.DELIVERED
+        assert order.retract_until == RETRACT_UNTIL
+        (event,) = order.pull_events()
+        assert isinstance(event, OrderDelivered)
+        assert (event.order_id, event.delivered_at, event.retract_until) == (
+            str(ORDER_ID),
+            DELIVERED_AT,
+            RETRACT_UNTIL,
+        )
+
+    def test_retract_deadline_comes_from_the_policy(self):
+        order = order_in(OrderStatus.IN_DISPATCH)
+        order.deliver(datetime(2026, 12, 11, 2, tzinfo=UTC), CHILE)
+        assert order.retract_until == datetime(2026, 12, 21, 3, tzinfo=UTC)
+
+    def test_rejects_a_naive_instant(self):
+        order = order_in(OrderStatus.IN_DISPATCH)
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            order.deliver(NAIVE, POLICY)
+        assert order.status is OrderStatus.IN_DISPATCH
+
+
+class TestRetract:
+    def test_accepted_on_the_last_instant_of_the_period(self):
+        order = order_in(
+            OrderStatus.DELIVERED, order_line(quantity=2, price="19990", currency="CLP")
+        )
+        order.retract(RETRACT_UNTIL - timedelta(microseconds=1))
+
+        assert order.status is OrderStatus.RETURNED
+        returned, refunded = order.pull_events()
+        assert isinstance(returned, OrderReturned)
+        assert (returned.order_id, returned.currency) == (str(ORDER_ID), "CLP")
+        assert returned.returned == (
+            OrderLineSnapshot(sku="TSH-001", quantity=2, unit_price="19990"),
+        )
+        assert isinstance(refunded, RefundRequested)
+        assert refund_fields(refunded) == (str(ORDER_ID), PAYMENT_REF, "39980", "CLP", "RETRACT")
+
+    def test_rejected_from_midnight_of_the_last_day(self):
+        order = order_in(OrderStatus.DELIVERED)
+        message = (
+            f"El plazo de retracto de la orden {ORDER_ID} terminó el 2026-12-21T00:00:00+00:00"
+        )
+        with raises_exactly(RetractPeriodExpiredError, message):
+            order.retract(RETRACT_UNTIL)
+        assert order.status is OrderStatus.DELIVERED
+        assert order.pull_events() == []
+
+    def test_works_on_a_rehydrated_order(self):
+        order = Order(
+            ORDER_ID,
+            [order_line()],
+            pay_until=PAY_UNTIL,
+            status=OrderStatus.DELIVERED,
+            payment_ref="WP-0009",
+            shipment=SHIPMENT,
+            retract_until=RETRACT_UNTIL,
+        )
+        order.retract(NOW)
+        refunded = order.pull_events()[-1]
+        assert isinstance(refunded, RefundRequested)
+        assert refunded.payment_ref == "WP-0009"
+
+    def test_rejects_a_naive_instant(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            order_in(OrderStatus.DELIVERED).retract(NAIVE)
+
+
+def _transition(target: str) -> str:
+    return f"no puede pasar de {{status}} a {target}"
+
+
+ACTIONS: dict[str, tuple[Callable[[Order], object], OrderStatus, str]] = {
+    "rechazar el pago": (
+        lambda order: order.reject_payment(),
+        OrderStatus.PENDING_PAYMENT,
+        "está {status}: no se puede rechazar su pago",
+    ),
+    "vencer": (
+        lambda order: order.expire(PAY_UNTIL),
+        OrderStatus.PENDING_PAYMENT,
+        "está {status}: no se puede vencer su plazo de pago",
+    ),
+    "despachar": (
+        lambda order: order.dispatch(SHIPMENT),
+        OrderStatus.AWAITING_DISPATCH,
+        _transition("IN_DISPATCH"),
+    ),
+    "entregar": (
+        lambda order: order.deliver(DELIVERED_AT, POLICY),
+        OrderStatus.IN_DISPATCH,
+        _transition("DELIVERED"),
+    ),
+    "retracto": (
+        lambda order: order.retract(DELIVERED_AT),
+        OrderStatus.DELIVERED,
+        "está {status}: no se puede aceptar un retracto",
+    ),
+}
+REJECTED = [
+    pytest.param(action, status, id=f"{action}-{status}")
+    for action, (_, allowed, _) in ACTIONS.items()
+    for status in ALL_STATUSES
+    if status is not allowed
+]
+
+
+class TestTransitionMatrix:
+    @pytest.mark.parametrize(("action", "status"), REJECTED)
+    def test_action_outside_its_status_is_rejected_without_changes(self, action, status):
+        run, _, template = ACTIONS[action]
+        order = order_in(status)
+        message = f"La orden {ORDER_ID} {template.format(status=status)}"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            run(order)
+        assert order.status is status
+        assert order.pull_events() == []
+
+    @pytest.mark.parametrize(
+        "status", [OrderStatus.IN_DISPATCH, OrderStatus.DELIVERED, OrderStatus.RETURNED]
+    )
+    def test_cannot_cancel_once_dispatched(self, status):
+        order = order_in(status)
+        message = f"La orden {ORDER_ID} no puede pasar de {status} a CANCELLED"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            order.cancel(CancelReason.CUSTOMER)
+        assert order.status is status
+        assert order.pull_events() == []
+
+    def test_cancelled_order_cannot_be_cancelled_again(self):
+        order = order_in(OrderStatus.CANCELLED)
+        message = f"La orden {ORDER_ID} no puede pasar de CANCELLED a CANCELLED"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            order.cancel(CancelReason.STORE)
+        assert order.cancel_reason is CancelReason.CUSTOMER
+
+    def test_full_happy_path(self):
+        order = new_order()
+        assert order.confirm_payment(PAYMENT_REF, NOW) is PaymentOutcome.ACCEPTED
+        order.dispatch(SHIPMENT)
+        order.deliver(DELIVERED_AT, POLICY)
+        order.retract(DELIVERED_AT)
+        assert [type(event).__name__ for event in order.pull_events()] == [
+            "OrderCreated",
+            "OrderPaid",
+            "OrderDispatched",
+            "OrderDelivered",
+            "OrderReturned",
+            "RefundRequested",
+        ]
+
+
+class TestOrderIdentity:
+    def test_equal_by_id(self):
+        order_id = OrderId.new()
+        a = Order(order_id, [order_line("AAA-1")], pay_until=PAY_UNTIL)
+        b = Order(order_id, [order_line("BBB-2")], pay_until=PAY_UNTIL)
+        assert a == b
+        assert hash(a) == hash(b)
+        assert a != new_order()
+        assert a != "orden"
+
+    def test_hash_depends_on_the_id(self):
+        first = new_order(order_id=OrderId.parse("00000000-0000-4000-8000-000000000001"))
+        second = new_order(order_id=OrderId.parse("00000000-0000-4000-8000-000000000002"))
+        assert hash(first) != hash(second)
+
+    def test_repr(self):
+        assert repr(new_order()) == (
+            "Order(id=12345678-1234-5678-1234-567812345678, status=PENDING_PAYMENT, lines=1)"
+        )
