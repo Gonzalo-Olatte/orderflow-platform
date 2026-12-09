@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Núcleo transaccional de órdenes e inventario de OrderFlow."
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.166.0",
+    "psycopg[binary]>=3.3.10",
+    "sqlalchemy>=2.1.10",
     "uvicorn>=0.56.0",
 ]
 
@@ -18,7 +21,6 @@ dev = [
     "httpx2>=2.18.1",
     "mutmut>=3.10.0",
     "mypy>=2.4.1",
-    "psycopg[binary]>=3.3.9",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.6",
@@ -49,7 +51,7 @@ addopts = [
     "-ra",
     "--strict-markers",
     "--strict-config",
-    "--cov=orders_inventory",
+    "--cov=src/orders_inventory",
     "--cov-branch",
     "--cov-report=term-missing",
 ]
@@ -60,7 +62,9 @@ markers = [
 
 [tool.coverage.run]
 branch = true
-source = ["orders_inventory"]
+# Por ruta y no por nombre de paquete: Alembic carga env.py y las revisiones con nombres de
+# módulo propios, que la medición por paquete no reconocería.
+source = ["src/orders_inventory"]
 
 [tool.coverage.report]
 fail_under = 100

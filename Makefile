@@ -9,7 +9,7 @@ export
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down lint format test test-unit test-integration mutation
+.PHONY: help up down migrate lint format test test-unit test-integration mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -19,6 +19,9 @@ up: ## Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy
 
 down: ## Detiene la infraestructura (los volúmenes se conservan)
 	docker compose down
+
+migrate: ## Aplica las migraciones de orders-inventory a la base configurada en .env (POSTGRES_*)
+	cd backend/orders-inventory && uv run alembic upgrade head
 
 lint: ## Ruff (lint y formato) y mypy en cada servicio
 	@set -e; for svc in $(BACKEND); do \
