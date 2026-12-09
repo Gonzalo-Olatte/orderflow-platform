@@ -16,6 +16,35 @@ El código vive en `src/orders_inventory/` (src layout estándar de Python) y se
 | `application/`    | Casos de uso que dependen solo de puertos.                              |
 | `infrastructure/` | Adaptadores: API FastAPI, repositorios SQLAlchemy, publicador RabbitMQ. |
 
+## API y logs estructurados
+
+```bash
+uv run uvicorn orders_inventory.infrastructure.api.app:create_app --factory
+curl -i http://localhost:8000/health
+```
+
+Todos los logs salen a la salida estándar en JSON, un objeto por línea, con `timestamp` (UTC),
+`level`, `logger`, `message` y `request_id`. El nivel mínimo se elige con `LOG_LEVEL` (`INFO` por
+defecto; un valor desconocido detiene el arranque).
+
+- **Peticiones HTTP** (`orders_inventory.http`): `http.request.started` con `method` y `path`, y
+  `http.request.completed` con además `status_code` y `duration_ms`. La ruta va sin query string
+  y nunca se registran cabeceras ni cuerpos. Un error no controlado responde 500 y se registra
+  con nivel `ERROR` y su traza.
+- **`X-Request-ID`:** se reutiliza el del cliente si tiene de 1 a 128 caracteres
+  `A-Z a-z 0-9 . _ : -`; si no, se genera uno. Siempre vuelve en la respuesta y acompaña a todos
+  los logs de esa petición (vive en `application/correlation.py`, listo para propagarse como
+  `correlation_id` al publicar eventos).
+- **Casos de uso** (`orders_inventory.use_cases`): cada caso de uso se decora con
+  `@logged_use_case("nombre")`, que registra `use_case.invoked` y luego `use_case.succeeded`
+  o `use_case.failed` con `outcome` (`domain_error` como `WARNING`, `unexpected_error` como
+  `ERROR`), `error_type` y `duration_ms`. Los argumentos nunca se registran.
+- El dominio no registra logs; el test de arquitectura prohíbe importar `logging` en `domain/`.
+
+```json
+{"timestamp": "2026-12-09T18:40:12.345+00:00", "level": "INFO", "logger": "orders_inventory.http", "message": "http.request.completed", "request_id": "3f9c0a1e5b7d4c2a9e8f6d1b0c3a5e7f", "method": "GET", "path": "/health", "status_code": 200, "duration_ms": 1.274}
+```
+
 ## Carrito
 
 El carrito (`Cart`) es el paso previo a la orden y **no reserva stock**: la reserva ocurre al
