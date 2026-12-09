@@ -1,0 +1,387 @@
+"""Contrato de la unidad de trabajo y sus repositorios.
+
+``UnitOfWorkContract`` no se recolecta por sí sola (su nombre no empieza con ``Test``): cada
+implementación la hereda y define dos fixtures.
+
+- ``new_uow``: crea una unidad de trabajo nueva sobre el mismo almacenamiento.
+- ``outbox``: devuelve las filas del outbox confirmadas, en orden de publicación.
+
+Las comparaciones usan las funciones ``*_values`` campo a campo: los agregados se comparan por
+identidad, así que ``cargado == guardado`` no probaría nada.
+"""
+
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from orders_inventory.application.correlation import bind_request_id, unbind_request_id
+from orders_inventory.application.ports import UnitOfWork
+from orders_inventory.domain.cart import Cart, CartId, CartPolicy
+from orders_inventory.domain.errors import InsufficientStockError
+from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderLine
+from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.infrastructure.persistence.mappers import (
+    cart_values,
+    order_values,
+    product_values,
+)
+from orders_inventory.infrastructure.persistence.tracking import PersistenceUsageError
+from tests.unit.domain.helpers import (
+    DELIVERED_AT,
+    MUG,
+    NOW,
+    PAYMENT_REF,
+    POLICY,
+    SHIPMENT,
+    TSHIRT,
+)
+
+NewUow = Callable[[], UnitOfWork]
+Outbox = Callable[[], list[dict[str, Any]]]
+CART_POLICY = CartPolicy()
+MISSING = Sku("NOPE-404")
+
+
+def clp(amount: str) -> Money:
+    return Money.of(amount, "CLP")
+
+
+def tshirt(on_hand: int = 5, reserved: int = 0) -> Product:
+    return Product(TSHIRT, "Polera", clp("9990"), Stock(Quantity(on_hand), Quantity(reserved)))
+
+
+def mug() -> Product:
+    return Product(MUG, "Taza", clp("4990"), Stock(Quantity(10), Quantity(0)))
+
+
+def new_order() -> Order:
+    """Orden con la taza antes que la polera: el orden de las líneas debe conservarse."""
+    lines = [
+        OrderLine(MUG, Quantity(2), clp("4990")),
+        OrderLine(TSHIRT, Quantity(1), clp("9990")),
+    ]
+    return Order.create(OrderId.new(), lines, NOW, POLICY)
+
+
+def paid() -> Order:
+    order = new_order()
+    order.confirm_payment(PAYMENT_REF, NOW)
+    return order
+
+
+def dispatched() -> Order:
+    order = paid()
+    order.dispatch(SHIPMENT)
+    return order
+
+
+def delivered() -> Order:
+    order = dispatched()
+    order.deliver(DELIVERED_AT, POLICY)
+    return order
+
+
+def returned() -> Order:
+    order = delivered()
+    order.retract(DELIVERED_AT + timedelta(days=1))
+    return order
+
+
+def cancelled() -> Order:
+    order = paid()
+    order.cancel(CancelReason.STORE)
+    return order
+
+
+class UnitOfWorkContract:
+    @pytest.fixture
+    def seeded(self, new_uow: NewUow) -> None:
+        with new_uow() as uow:
+            uow.products.add(tshirt())
+            uow.products.add(mug())
+            uow.commit()
+
+    # Productos
+
+    def test_an_added_product_is_readable_after_commit(self, new_uow: NewUow):
+        product = tshirt(on_hand=7, reserved=2)
+        with new_uow() as uow:
+            uow.products.add(product)
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.products.get(TSHIRT)
+            assert loaded is not None
+            assert product_values(loaded) == product_values(product)
+
+    def test_leaving_without_commit_discards_changes(self, new_uow: NewUow):
+        with new_uow() as uow:
+            uow.products.add(tshirt())
+        with new_uow() as uow:
+            assert uow.products.get(TSHIRT) is None
+
+    def test_an_exception_discards_changes(self, new_uow: NewUow):
+        def failing_use_case() -> None:
+            with new_uow() as uow:
+                uow.products.add(tshirt())
+                raise RuntimeError("falla el caso de uso")
+
+        with pytest.raises(RuntimeError):
+            failing_use_case()
+        with new_uow() as uow:
+            assert uow.products.get(TSHIRT) is None
+
+    def test_rollback_discards_and_the_unit_of_work_keeps_working(self, new_uow: NewUow):
+        with new_uow() as uow:
+            uow.products.add(tshirt())
+            uow.rollback()
+            uow.products.add(mug())
+            uow.commit()
+        with new_uow() as uow:
+            assert [p.sku for p in uow.products.list()] == [MUG]
+
+    def test_missing_aggregates_are_none(self, new_uow: NewUow):
+        with new_uow() as uow:
+            assert uow.products.get(MISSING) is None
+            assert uow.products.get_for_update(MISSING) is None
+            assert uow.orders.get(OrderId.new()) is None
+            assert uow.orders.get_for_update(OrderId.new()) is None
+            assert uow.carts.get(CartId.new()) is None
+            assert uow.carts.get_for_update(CartId.new()) is None
+
+    @pytest.mark.usefixtures("seeded")
+    def test_the_same_product_is_the_same_instance_within_a_unit_of_work(self, new_uow: NewUow):
+        with new_uow() as uow:
+            locked = uow.products.get_for_update(TSHIRT)
+            assert uow.products.get(TSHIRT) is locked
+            assert uow.products.get_for_update(TSHIRT) is locked
+            assert uow.products.get_many_for_update([TSHIRT])[TSHIRT] is locked
+            assert uow.products.list()[1] is locked
+
+    @pytest.mark.usefixtures("seeded")
+    def test_each_unit_of_work_gets_its_own_copy(self, new_uow: NewUow):
+        with new_uow() as first, new_uow() as second:
+            assert first.products.get(TSHIRT) is not second.products.get(TSHIRT)
+
+    @pytest.mark.usefixtures("seeded")
+    def test_changes_to_a_locked_product_are_saved(self, new_uow: NewUow):
+        with new_uow() as uow:
+            product = uow.products.get_for_update(TSHIRT)
+            assert product is not None
+            product.reserve(Quantity(2))
+            product.change_price(clp("8990"))
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.products.get(TSHIRT)
+            assert loaded is not None
+            assert product_values(loaded) == product_values(product)
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_product_read_without_lock_cannot_be_written(self, new_uow: NewUow):
+        with new_uow() as uow:
+            product = uow.products.get(TSHIRT)
+            assert product is not None
+            product.reserve(Quantity(1))
+            with pytest.raises(PersistenceUsageError, match="se leyó sin bloqueo"):
+                uow.commit()
+        with new_uow() as uow:
+            loaded = uow.products.get(TSHIRT)
+            assert loaded is not None
+            assert loaded.stock.reserved == Quantity(0)
+
+    @pytest.mark.usefixtures("seeded")
+    def test_locking_after_an_unlocked_read_is_refused(self, new_uow: NewUow):
+        with new_uow() as uow:
+            uow.products.get(TSHIRT)
+            with pytest.raises(PersistenceUsageError, match="bloquéalo antes de leerlo"):
+                uow.products.get_for_update(TSHIRT)
+            with pytest.raises(PersistenceUsageError, match="bloquéalo antes de leerlo"):
+                uow.products.get_many_for_update([TSHIRT])
+
+    @pytest.mark.usefixtures("seeded")
+    def test_get_many_for_update_returns_existing_products_by_sku(self, new_uow: NewUow):
+        with new_uow() as uow:
+            found = uow.products.get_many_for_update([TSHIRT, MISSING, MUG, TSHIRT])
+            assert list(found) == [MUG, TSHIRT]
+            assert product_values(found[TSHIRT]) == product_values(tshirt())
+            assert uow.products.get_many_for_update([]) == {}
+
+    @pytest.mark.usefixtures("seeded")
+    def test_list_returns_every_product_by_sku(self, new_uow: NewUow):
+        with new_uow() as uow:
+            listed = uow.products.list()
+        assert [product_values(p) for p in listed] == [
+            product_values(mug()),
+            product_values(tshirt()),
+        ]
+
+    def test_adding_twice_in_one_unit_of_work_is_refused(self, new_uow: NewUow):
+        with new_uow() as uow:
+            uow.products.add(tshirt())
+            with pytest.raises(PersistenceUsageError, match="ya existe"):
+                uow.products.add(tshirt())
+
+    # Órdenes
+
+    @pytest.mark.usefixtures("seeded")
+    @pytest.mark.parametrize("build", [new_order, paid, dispatched, delivered, returned, cancelled])
+    def test_an_order_keeps_its_lines_and_lifecycle_data(self, new_uow: NewUow, build):
+        order = build()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.orders.get(order.id)
+            assert loaded is not None
+            assert order_values(loaded) == order_values(order)
+            assert [line.sku for line in loaded.lines] == [MUG, TSHIRT]
+            assert loaded.pull_events() == []
+
+    @pytest.mark.usefixtures("seeded")
+    def test_order_transitions_are_saved(self, new_uow: NewUow):
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.commit()
+        with new_uow() as uow:
+            locked = uow.orders.get_for_update(order.id)
+            assert locked is not None
+            assert uow.orders.get(order.id) is locked
+            locked.confirm_payment(PAYMENT_REF, NOW)
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.orders.get(order.id)
+            assert loaded is not None
+            assert order_values(loaded) == order_values(locked)
+
+    # Carritos
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_cart_keeps_its_items_in_order(self, new_uow: NewUow):
+        cart = Cart.create(CartId.new(), NOW, CART_POLICY)
+        cart.add_item(MUG, Quantity(1), clp("4990"), NOW, CART_POLICY)
+        cart.add_item(TSHIRT, Quantity(2), clp("9990"), NOW, CART_POLICY)
+        with new_uow() as uow:
+            uow.carts.add(cart)
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.carts.get(cart.id)
+            assert loaded is not None
+            assert cart_values(loaded) == cart_values(cart)
+
+    @pytest.mark.usefixtures("seeded")
+    def test_cart_changes_and_checkout_are_saved(self, new_uow: NewUow):
+        cart = Cart.create(CartId.new(), NOW, CART_POLICY)
+        cart.add_item(TSHIRT, Quantity(1), clp("9990"), NOW, CART_POLICY)
+        cart.add_item(MUG, Quantity(1), clp("4990"), NOW, CART_POLICY)
+        with new_uow() as uow:
+            uow.carts.add(cart)
+            uow.commit()
+
+        later = NOW + timedelta(minutes=5)
+        with new_uow() as uow:
+            locked = uow.carts.get_for_update(cart.id)
+            assert locked is not None
+            assert uow.carts.get(cart.id) is locked
+            locked.remove_item(TSHIRT, later, CART_POLICY)
+            locked.add_item(TSHIRT, Quantity(3), clp("9990"), later, CART_POLICY)
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.carts.get_for_update(cart.id)
+            assert loaded is not None
+            assert cart_values(loaded) == cart_values(locked)
+            assert [item.sku for item in loaded.items] == [MUG, TSHIRT]
+
+            order = Order.create(
+                OrderId.new(),
+                [OrderLine(i.sku, i.quantity, i.unit_price) for i in loaded.items],
+                later,
+                POLICY,
+            )
+            loaded.check_out(order, later)
+            uow.orders.add(order)
+            uow.commit()
+        with new_uow() as uow:
+            bought = uow.carts.get(cart.id)
+            assert bought is not None
+            assert cart_values(bought) == cart_values(loaded)
+            assert bought.order_id == order.id
+
+    def test_an_empty_cart_is_saved(self, new_uow: NewUow):
+        cart = Cart.create(CartId.new(), NOW, CART_POLICY)
+        with new_uow() as uow:
+            uow.carts.add(cart)
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.carts.get(cart.id)
+            assert loaded is not None
+            assert loaded.items == ()
+
+    # Outbox
+
+    @pytest.mark.usefixtures("seeded")
+    def test_commit_writes_the_events_to_the_outbox(self, new_uow: NewUow, outbox: Outbox):
+        token = bind_request_id("req-2.2")
+        try:
+            with new_uow() as uow:
+                products = uow.products.get_many_for_update([TSHIRT, MUG])
+                order = new_order()
+                for line in order.lines:
+                    products[line.sku].reserve(line.quantity)
+                order.confirm_payment(PAYMENT_REF, NOW)
+                products[TSHIRT].increase_stock(Quantity(4))
+                uow.orders.add(order)
+                uow.commit()
+                assert order.pull_events() == []
+        finally:
+            unbind_request_id(token)
+
+        rows = outbox()
+        assert len({row["event_id"] for row in rows}) == 3
+        by_aggregate = [(row["aggregate_id"], row["event_type"]) for row in rows]
+        order_events = [event for aggregate, event in by_aggregate if aggregate == str(order.id)]
+        assert order_events == ["OrderCreated", "OrderPaid"]
+        assert ("TSH-001", "StockAdjusted") in by_aggregate
+        assert [row["occurred_at"] for row in rows] == sorted(row["occurred_at"] for row in rows)
+        assert {row["correlation_id"] for row in rows} == {"req-2.2"}
+        paid_row = next(row for row in rows if row["event_type"] == "OrderPaid")
+        assert paid_row["payload"] == {
+            "order_id": str(order.id),
+            "payment_ref": PAYMENT_REF,
+            "total": "19970",
+            "currency": "CLP",
+        }
+        assert all(row["event_version"] == 1 for row in rows)
+
+    @pytest.mark.usefixtures("seeded")
+    def test_discarded_changes_leave_no_events(self, new_uow: NewUow, outbox: Outbox):
+        with new_uow() as uow:
+            product = uow.products.get_for_update(TSHIRT)
+            assert product is not None
+            product.increase_stock(Quantity(1))
+        assert outbox() == []
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_second_commit_writes_nothing_new(self, new_uow: NewUow, outbox: Outbox):
+        with new_uow() as uow:
+            product = uow.products.get_for_update(TSHIRT)
+            assert product is not None
+            product.increase_stock(Quantity(1))
+            uow.commit()
+            uow.commit()
+        assert len(outbox()) == 1
+
+    @pytest.mark.usefixtures("seeded")
+    def test_reserving_more_than_available_changes_nothing(self, new_uow: NewUow):
+        with new_uow() as uow:
+            product = uow.products.get_for_update(TSHIRT)
+            assert product is not None
+            with pytest.raises(InsufficientStockError):
+                product.reserve(Quantity(6))
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.products.get(TSHIRT)
+            assert loaded is not None
+            assert product_values(loaded) == product_values(tshirt())

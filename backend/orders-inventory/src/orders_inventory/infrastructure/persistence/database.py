@@ -8,7 +8,7 @@ nube: basta con apuntar ``POSTGRES_HOST`` y, si el proveedor exige TLS, ``POSTGR
 import os
 from collections.abc import Mapping
 
-from sqlalchemy import URL
+from sqlalchemy import URL, Engine, create_engine
 
 DRIVER = "postgresql+psycopg"
 DEFAULT_HOST = "127.0.0.1"
@@ -55,3 +55,13 @@ def database_url(environ: Mapping[str, str] | None = None) -> URL:
         database=env["POSTGRES_DB"].strip(),
         query={"sslmode": sslmode} if sslmode else {},
     )
+
+
+def create_database_engine(environ: Mapping[str, str] | None = None) -> Engine:
+    """Engine de SQLAlchemy para el servicio.
+
+    ``hide_parameters`` evita que los valores de una consulta (datos de clientes) aparezcan
+    en los mensajes de error y, por lo tanto, en los logs. ``pool_pre_ping`` descarta
+    conexiones cortadas por la red o por la base administrada antes de usarlas.
+    """
+    return create_engine(database_url(environ), hide_parameters=True, pool_pre_ping=True)
