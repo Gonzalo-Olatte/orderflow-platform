@@ -47,7 +47,7 @@ class InvalidOrderTransitionError(DomainError):
 
 
 class ProductNotFoundError(DomainError):
-    """La orden referencia un SKU que no existe en el catálogo."""
+    """Se referencia un SKU que no existe en el catálogo."""
 
 
 class RetractPeriodExpiredError(DomainError):
@@ -70,6 +70,7 @@ class CartPriceChangedError(DomainError):
     """Algún precio cambió desde que el cliente lo vio; debe aceptarlo antes de comprar."""
 
     def __init__(self, cart_id: str, changes: "tuple[PriceChange, ...]") -> None:
+        self.cart_id = cart_id
         self.changes = changes
         detail = "; ".join(str(change) for change in changes)
         super().__init__(f"Cambió el precio en el carrito {cart_id}: {detail}")

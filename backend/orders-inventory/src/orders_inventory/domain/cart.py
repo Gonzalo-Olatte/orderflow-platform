@@ -7,7 +7,7 @@ cliente, para detectar al comprar si cambió. El carrito dura ``CartPolicy.ttl``
 """
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -18,7 +18,7 @@ from orders_inventory.domain.errors import (
     InvalidCartError,
     InvalidCartStateError,
 )
-from orders_inventory.domain.order import OrderId
+from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 
@@ -50,7 +50,7 @@ def _require_aware(moment: datetime) -> None:
 
 @dataclass(frozen=True, slots=True)
 class CartPolicy:
-    """Duración del carrito, configurable por cliente (2 horas por defecto).
+    """Duración del carrito (2 horas por defecto); la capa de aplicación elige la política.
 
     El plazo se renueva con cada cambio del cliente: vence ``ttl`` después del último.
     """
@@ -122,7 +122,7 @@ class Cart(AggregateRoot):
         super().__init__()
         _require_aware(expires_at)
         self._id = cart_id
-        self._items = self._validate_items(tuple(items))
+        self._items = self._validate_items(cart_id, tuple(items))
         self._expires_at = expires_at
         self._status = status
         self._order_id = order_id
@@ -138,14 +138,15 @@ class Cart(AggregateRoot):
         return cls(cart_id, expires_at=now + policy.ttl)
 
     @staticmethod
-    def _validate_items(items: tuple[CartItem, ...]) -> dict[Sku, CartItem]:
+    def _validate_items(cart_id: CartId, items: tuple[CartItem, ...]) -> dict[Sku, CartItem]:
+        """Único lugar donde se comprueban un SKU por ítem y una sola moneda."""
         by_sku = {item.sku: item for item in items}
         if len(by_sku) != len(items):
             raise InvalidCartError("Cada SKU puede aparecer en un solo ítem del carrito")
         currencies = {item.unit_price.currency for item in items}
         if len(currencies) > 1:
             raise InvalidCartError(
-                f"Todos los ítems deben usar la misma moneda: {sorted(currencies)}"
+                f"El carrito {cart_id} debe usar una sola moneda: {sorted(currencies)}"
             )
         return by_sku
 
@@ -195,16 +196,11 @@ class Cart(AggregateRoot):
     ) -> None:
         """Agrega un producto; si ya estaba, suma la cantidad y toma el precio nuevo."""
         self._require_open(now, "agregar productos")
-        current = self.currency
-        if current is not None and unit_price.currency != current:
-            raise InvalidCartError(
-                f"El carrito {self._id} usa {current}: no se puede agregar {sku} "
-                f"en {unit_price.currency}"
-            )
+        if quantity.is_zero:
+            raise InvalidCartError(f"Se debe agregar al menos una unidad de {sku}")
         existing = self._items.get(sku)
         total = quantity if existing is None else existing.quantity + quantity
-        self._items[sku] = CartItem(sku, total, unit_price)
-        self._renew(now, policy)
+        self._put(CartItem(sku, total, unit_price), now, policy)
 
     def change_quantity(
         self, sku: Sku, quantity: Quantity, now: datetime, policy: CartPolicy
@@ -212,26 +208,30 @@ class Cart(AggregateRoot):
         """Fija la cantidad de un ítem; para sacarlo del carrito se usa ``remove_item``."""
         self._require_open(now, "cambiar cantidades")
         item = self._item(sku)
-        self._items[sku] = CartItem(sku, quantity, item.unit_price)
-        self._renew(now, policy)
+        self._put(CartItem(sku, quantity, item.unit_price), now, policy)
 
     def remove_item(self, sku: Sku, now: datetime, policy: CartPolicy) -> None:
         self._require_open(now, "quitar productos")
         self._item(sku)
         del self._items[sku]
-        self._renew(now, policy)
+        self._expires_at = now + policy.ttl
 
     def accept_price(self, sku: Sku, unit_price: Money, now: datetime, policy: CartPolicy) -> None:
-        """El cliente acepta el precio actual de un producto cuyo precio cambió."""
+        """El cliente acepta el precio actual de un producto cuyo precio cambió.
+
+        El precio nuevo puede venir en otra moneda solo si el carrito sigue teniendo una sola.
+        """
         self._require_open(now, "aceptar precios")
         item = self._item(sku)
-        if unit_price.currency != item.unit_price.currency:
-            raise InvalidCartError(
-                f"El precio de {sku} debe seguir en {item.unit_price.currency}: "
-                f"se recibió {unit_price.currency}"
-            )
-        self._items[sku] = CartItem(sku, item.quantity, unit_price)
-        self._renew(now, policy)
+        self._put(CartItem(sku, item.quantity, unit_price), now, policy)
+
+    def price_changes(self, current_prices: Mapping[Sku, Money]) -> tuple[PriceChange, ...]:
+        """Ítems cuyo precio actual difiere del que vio el cliente, en el orden del carrito."""
+        return tuple(
+            PriceChange(item.sku, seen=item.unit_price, current=current)
+            for item in self._items.values()
+            if (current := current_prices[item.sku]) != item.unit_price
+        )
 
     def require_checkout_ready(self, now: datetime) -> None:
         """Comprueba que el carrito se pueda comprar: activo, vigente y con ítems."""
@@ -239,11 +239,21 @@ class Cart(AggregateRoot):
         if not self._items:
             raise InvalidCartError(f"El carrito {self._id} está vacío: no se puede comprar")
 
-    def check_out(self, order_id: OrderId, now: datetime) -> None:
-        """Marca el carrito como comprado por la orden ``order_id``."""
+    def check_out(self, order: Order, now: datetime) -> None:
+        """Marca el carrito como comprado por ``order``.
+
+        La orden debe tener exactamente los ítems del carrito, con las cantidades y los
+        precios que vio el cliente: así ningún precio desactualizado llega a la compra.
+        """
         self.require_checkout_ready(now)
+        expected = [(item.sku, item.quantity, item.unit_price) for item in self._items.values()]
+        actual = [(line.sku, line.quantity, line.unit_price) for line in order.lines]
+        if actual != expected:
+            raise InvalidCartError(
+                f"La orden {order.id} no coincide con los ítems y precios del carrito {self._id}"
+            )
         self._status = CartStatus.CHECKED_OUT
-        self._order_id = order_id
+        self._order_id = order.id
 
     def expire(self, now: datetime) -> None:
         """Cierra un carrito activo cuyo plazo ya venció."""
@@ -262,12 +272,19 @@ class Cart(AggregateRoot):
             )
 
     def _require_open(self, now: datetime, action: str) -> None:
+        """Exige un carrito activo y vigente.
+
+        Un carrito vencido responde siempre ``CartExpiredError``, ya sea que siga ACTIVE con
+        el plazo cumplido o que ya se haya cerrado como EXPIRED.
+        """
         _require_aware(now)
-        self._require_active(action)
-        if self.is_expired(now):
+        if self._status is CartStatus.EXPIRED or (
+            self._status is CartStatus.ACTIVE and now >= self._expires_at
+        ):
             raise CartExpiredError(
                 f"El carrito {self._id} venció el {self._expires_at.isoformat()}"
             )
+        self._require_active(action)
 
     def _item(self, sku: Sku) -> CartItem:
         item = self._items.get(sku)
@@ -275,7 +292,10 @@ class Cart(AggregateRoot):
             raise InvalidCartError(f"El carrito {self._id} no tiene el producto {sku}")
         return item
 
-    def _renew(self, now: datetime, policy: CartPolicy) -> None:
+    def _put(self, item: CartItem, now: datetime, policy: CartPolicy) -> None:
+        """Reemplaza o agrega ``item`` si el carrito resultante sigue siendo válido."""
+        candidate = {**self._items, item.sku: item}
+        self._items = self._validate_items(self._id, tuple(candidate.values()))
         self._expires_at = now + policy.ttl
 
     def __eq__(self, other: object) -> bool:
