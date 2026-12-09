@@ -102,6 +102,34 @@ moneda y existencias), así la API no conoce los agregados:
 Las pruebas (`tests/unit/application/test_product_use_cases.py`) usan la unidad de trabajo en
 memoria, que cumple el mismo contrato que la de PostgreSQL.
 
+## Crear una orden (reserva bloqueante)
+
+`application/use_cases/orders.py` · `create_order(uow, CreateOrder(items=[OrderItem(sku, quantity), ...]), policy)`:
+
+1. Bloquea **todos** los productos de la orden en una sola consulta
+   `SELECT ... WHERE sku IN (...) ORDER BY sku FOR UPDATE`. Dos órdenes con los mismos SKU los
+   bloquean siempre en el mismo orden, aunque el cliente los liste distinto: no hay interbloqueos.
+2. Con las filas bloqueadas vuelve a validar: el precio de cada línea es el **actual** del
+   producto (aunque el cliente haya visto otro, por ejemplo en el carrito) y el stock disponible
+   descuenta lo ya reservado.
+3. Si alguna línea no tiene stock, lanza `InsufficientStockError` (409 en la API de la 2.7) y no
+   reserva nada. Si todas alcanzan, la orden nace en `PENDING_PAYMENT` con
+   `pay_until = ahora + payment_window`, reserva el stock y deja `OrderCreated` en el outbox, todo
+   en el mismo commit.
+
+La `OrderPolicy` sale de la configuración con `infrastructure.config.order_policy()`:
+
+| Variable                       | Por defecto | Uso                                           |
+|--------------------------------|-------------|-----------------------------------------------|
+| `ORDER_PAYMENT_WINDOW_MINUTES` | `20`        | Minutos que la orden mantiene el stock reservado esperando el pago. |
+| `ORDER_RETRACT_DAYS`           | `10`        | Días de derecho a retracto tras la entrega.   |
+| `ORDER_LEGAL_TIMEZONE`         | `UTC`       | Zona horaria de los plazos legales (`America/Santiago` en Chile). |
+
+Un valor inválido detiene el arranque con `OrderPolicyConfigError`. Las pruebas de integración
+(`tests/integration/test_create_order.py`) lanzan compradores simultáneos contra PostgreSQL real:
+de seis por la última unidad solo uno la reserva, y ocho órdenes con los mismos SKU en orden
+inverso terminan todas sin interbloquearse.
+
 ## API y logs estructurados
 
 ```bash
