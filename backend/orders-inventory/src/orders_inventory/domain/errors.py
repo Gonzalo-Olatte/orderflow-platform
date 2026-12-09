@@ -78,3 +78,7 @@ class CartPriceChangedError(DomainError):
 
 class ProductAlreadyExistsError(DomainError):
     """Ya hay un producto con ese SKU en el catálogo."""
+
+
+class OrderNotFoundError(DomainError):
+    """Se referencia una orden que no existe."""

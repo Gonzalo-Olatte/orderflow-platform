@@ -150,6 +150,23 @@ confirmado), en vez de competir por el stock. La clave primaria de la tabla es e
 si aun así llegara un duplicado, el commit falla con `DuplicateAggregateError` y el caso de uso
 devuelve la respuesta guardada.
 
+## Cancelar una orden
+
+`application/use_cases/orders.py` · `cancel_order(uow, CancelOrder(order_id, reason))`, con motivo
+`CUSTOMER` o `STORE`:
+
+1. Bloquea **primero la orden** (`SELECT ... FOR UPDATE`) y después sus productos, en orden de SKU.
+   Dos cancelaciones simultáneas de la misma orden se serializan en la fila de la orden: la
+   segunda ya la ve cancelada y no libera nada.
+2. Desde `PENDING_PAYMENT` o `AWAITING_DISPATCH` la orden pasa a `CANCELLED`, libera su reserva y
+   deja `OrderCancelled` en el outbox; si estaba pagada, también `RefundRequested`.
+3. En cualquier otro estado, también si ya estaba cancelada, lanza `InvalidOrderTransitionError`
+   (409 en la 2.7) sin cambios. Una orden inexistente lanza `OrderNotFoundError` y un motivo
+   distinto de `CUSTOMER`/`STORE`, `InvalidOrderError`.
+
+`tests/integration/test_cancel_order.py` lanza seis cancelaciones a la vez contra PostgreSQL real
+mientras otra orden reserva el mismo SKU: solo una cancela y la reserva de la otra orden queda intacta.
+
 ## API y logs estructurados
 
 ```bash
