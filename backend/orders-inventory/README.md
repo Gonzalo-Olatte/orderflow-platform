@@ -16,6 +16,40 @@ El código vive en `src/orders_inventory/` (src layout estándar de Python) y se
 | `application/`    | Casos de uso que dependen solo de puertos.                              |
 | `infrastructure/` | Adaptadores: API FastAPI, repositorios SQLAlchemy, publicador RabbitMQ. |
 
+## Base de datos y migraciones
+
+El modelo relacional vive en `infrastructure/persistence/models.py` (SQLAlchemy 2, estilo
+declarativo tipado) y las migraciones en `infrastructure/persistence/migrations/` (Alembic). El
+dominio no conoce estas clases: los repositorios traducen entre filas y agregados.
+
+```bash
+make up        # PostgreSQL local con docker compose (desde la raíz)
+make migrate   # alembic upgrade head contra la base de .env
+```
+
+La conexión se arma con `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`,
+`POSTGRES_DB` y, opcional, `POSTGRES_SSLMODE`: las mismas variables sirven para la base local o
+para una base administrada en la nube. Volver a aplicar `make migrate` no cambia nada si la base
+ya está al día. Para revertir: `uv run alembic downgrade base` desde esta carpeta.
+
+| Tabla              | Contenido                                                                     |
+|--------------------|-------------------------------------------------------------------------------|
+| `products`         | SKU, nombre, precio, existencias y reservas (CHECK `reserved <= on_hand`).    |
+| `orders`           | Estado, `pay_until`, referencia de pago, courier y seguimiento, `retract_until` y motivo de cancelación. |
+| `order_lines`      | Líneas en orden (`position`), un SKU por orden, precio unitario congelado.    |
+| `carts`            | Estado, vencimiento y la orden que generó al comprarse.                       |
+| `cart_items`       | Ítems en orden, con el precio y la moneda que vio el cliente.                 |
+| `payments`         | Cada confirmación de pago recibida; `payment_ref` única evita aplicarla dos veces. |
+| `idempotency_keys` | `Idempotency-Key` única, SHA-256 del cuerpo y respuesta guardada.             |
+| `outbox`           | Eventos de dominio por publicar, en orden (`position`), con `correlation_id`. |
+
+Importes en `NUMERIC(19, 4)` con su moneda, instantes en `TIMESTAMPTZ` y estados como texto con
+CHECK. Las restricciones siguen una convención de nombres (`pk_`, `fk_`, `uq_`, `ck_`, `ix_`)
+para que el código pueda reconocer, por ejemplo, una clave de idempotencia repetida.
+
+Las pruebas de `tests/integration/test_migrations.py` crean una base temporal propia: aplican la
+migración, comprueban que el esquema coincide con el modelo, la revierten y la vuelven a aplicar.
+
 ## API y logs estructurados
 
 ```bash
