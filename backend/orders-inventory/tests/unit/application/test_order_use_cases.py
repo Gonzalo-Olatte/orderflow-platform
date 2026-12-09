@@ -1,0 +1,169 @@
+"""Caso de uso create_order sobre la unidad de trabajo en memoria."""
+
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from orders_inventory.application.use_cases.orders import (
+    CreateOrder,
+    OrderItem,
+    OrderLineView,
+    OrderView,
+    create_order,
+    utc_now,
+)
+from orders_inventory.domain.errors import (
+    InsufficientStockError,
+    InvalidOrderError,
+    InvalidQuantityError,
+    ProductNotFoundError,
+)
+from orders_inventory.domain.order import OrderId, OrderPolicy, OrderStatus
+from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.infrastructure.persistence.mappers import product_values
+from tests.unit.application.fakes import (
+    InMemoryProductRepository,
+    InMemoryStore,
+    InMemoryUnitOfWork,
+)
+
+NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
+POLICY = OrderPolicy(payment_window=timedelta(minutes=30))
+TSHIRT, MUG = Sku("TSH-001"), Sku("MUG-002")
+
+
+def clock() -> datetime:
+    return NOW
+
+
+def item(sku: str, quantity: int) -> OrderItem:
+    return OrderItem(sku=sku, quantity=quantity)
+
+
+@pytest.fixture
+def store() -> InMemoryStore:
+    return InMemoryStore(
+        products={
+            TSHIRT: Product(
+                TSHIRT, "Polera", Money.of("9990", "CLP"), Stock(Quantity(5), Quantity(1))
+            ),
+            MUG: Product(MUG, "Taza", Money.of("4990", "CLP"), Stock(Quantity(2), Quantity(0))),
+        }
+    )
+
+
+@pytest.fixture
+def uow(store: InMemoryStore) -> InMemoryUnitOfWork:
+    return InMemoryUnitOfWork(store)
+
+
+def stock(store: InMemoryStore) -> dict[str, tuple[int, int]]:
+    return {
+        sku.value: (product.stock.on_hand.value, product.stock.reserved.value)
+        for sku, product in store.products.items()
+    }
+
+
+def order_for(uow: InMemoryUnitOfWork, *items: OrderItem) -> OrderView:
+    return create_order(uow, CreateOrder(items=items), POLICY, clock)
+
+
+def test_creates_a_pending_order_that_reserves_its_stock(uow, store):
+    view = create_order(
+        uow, CreateOrder(items=[item("TSH-001", 2), item("MUG-002", 2)]), POLICY, clock
+    )
+
+    assert view.status == "PENDING_PAYMENT"
+    assert view.pay_until == NOW + timedelta(minutes=30)
+    assert view.lines == (
+        OrderLineView(sku="TSH-001", quantity=2, unit_price="9990", subtotal="19980"),
+        OrderLineView(sku="MUG-002", quantity=2, unit_price="4990", subtotal="9980"),
+    )
+    assert (view.total, view.currency) == ("29960", "CLP")
+    assert stock(store) == {"TSH-001": (5, 3), "MUG-002": (2, 2)}
+    saved = store.orders[OrderId.parse(view.order_id)]
+    assert saved.status is OrderStatus.PENDING_PAYMENT
+    assert saved.pay_until == view.pay_until
+    assert [row["event_type"] for row in store.outbox] == ["OrderCreated"]
+    assert store.outbox[0]["aggregate_id"] == view.order_id
+
+
+def test_the_price_is_the_current_one_not_the_one_the_client_saw(uow, store):
+    store.products[TSHIRT].change_price(Money.of("8990", "CLP"))
+    store.products[TSHIRT].pull_events()
+
+    view = order_for(uow, item("TSH-001", 1))
+
+    assert view.lines[0].unit_price == "8990"
+
+
+def test_locks_every_product_in_one_call(uow, monkeypatch):
+    calls: list[list[Sku]] = []
+    original = InMemoryProductRepository.get_many_for_update
+
+    def spy(self: InMemoryProductRepository, skus: Iterable[Sku]) -> dict[Sku, Product]:
+        wanted = list(skus)
+        calls.append(wanted)
+        return original(self, wanted)
+
+    monkeypatch.setattr(InMemoryProductRepository, "get_many_for_update", spy)
+    order_for(uow, item("TSH-001", 1), item("MUG-002", 1))
+    assert calls == [[TSHIRT, MUG]]
+
+
+def test_without_stock_for_one_line_nothing_is_reserved(uow, store):
+    before = {sku: product_values(product) for sku, product in store.products.items()}
+
+    with pytest.raises(InsufficientStockError, match="MUG-002: pedido 3, disponible 2"):
+        order_for(uow, item("TSH-001", 1), item("MUG-002", 3))
+
+    assert {sku: product_values(product) for sku, product in store.products.items()} == before
+    assert store.orders == {}
+    assert store.outbox == []
+    assert uow.commits == 0
+
+
+def test_reserved_units_are_not_available(uow, store):
+    with pytest.raises(InsufficientStockError, match="disponible 4"):
+        order_for(uow, item("TSH-001", 5))
+    assert stock(store) == {"TSH-001": (5, 1), "MUG-002": (2, 0)}
+
+
+@pytest.mark.parametrize(
+    ("items", "error", "message"),
+    [
+        ((item("NOPE-404", 1),), ProductNotFoundError, "No existe el producto NOPE-404"),
+        ((), InvalidOrderError, "al menos una línea"),
+        ((item("TSH-001", 1), item("TSH-001", 2)), InvalidOrderError, "una sola línea"),
+        ((item("TSH-001", 0),), InvalidOrderError, "al menos una unidad"),
+        ((item("TSH-001", -1),), InvalidQuantityError, "no puede ser negativa"),
+    ],
+    ids=["unknown_sku", "no_lines", "repeated_sku", "zero_units", "negative_units"],
+)
+def test_invalid_orders_change_nothing(uow, store, items, error, message):
+    with pytest.raises(error, match=message):
+        order_for(uow, *items)
+    assert stock(store) == {"TSH-001": (5, 1), "MUG-002": (2, 0)}
+    assert (store.orders, store.outbox) == ({}, [])
+
+
+def test_the_default_clock_is_utc_now(uow):
+    before = utc_now()
+    view = create_order(uow, CreateOrder(items=[item("MUG-002", 1)]), OrderPolicy())
+    after = utc_now()
+    assert before.tzinfo is UTC
+    assert before + timedelta(minutes=20) <= view.pay_until <= after + timedelta(minutes=20)
+
+
+def test_is_logged_as_create_order(uow, json_logs):
+    order_for(uow, item("MUG-002", 1))
+    with pytest.raises(InsufficientStockError):
+        order_for(uow, item("MUG-002", 9))
+    finished = [
+        (line["use_case"], line["outcome"])
+        for line in json_logs()
+        if line["message"] in {"use_case.succeeded", "use_case.failed"}
+    ]
+    assert finished == [("create_order", "success"), ("create_order", "domain_error")]
