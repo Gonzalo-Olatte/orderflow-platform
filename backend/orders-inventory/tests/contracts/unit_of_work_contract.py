@@ -10,6 +10,7 @@ Las comparaciones usan las funciones ``*_values`` campo a campo: los agregados s
 identidad, así que ``cargado == guardado`` no probaría nada.
 """
 
+import copy
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -17,7 +18,7 @@ from typing import Any
 import pytest
 
 from orders_inventory.application.correlation import bind_request_id, unbind_request_id
-from orders_inventory.application.ports import UnitOfWork
+from orders_inventory.application.ports import DuplicateAggregateError, UnitOfWork
 from orders_inventory.domain.cart import Cart, CartId, CartPolicy
 from orders_inventory.domain.errors import InsufficientStockError
 from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderLine
@@ -222,6 +223,49 @@ class UnitOfWorkContract:
             uow.products.add(tshirt())
             with pytest.raises(PersistenceUsageError, match="ya existe"):
                 uow.products.add(tshirt())
+
+    @pytest.mark.usefixtures("seeded")
+    def test_adding_a_stored_key_fails_on_commit_and_saves_nothing(
+        self, new_uow: NewUow, outbox: Outbox
+    ):
+        new_product = Product(Sku("CUP-003"), "Tazón", clp("3990"))
+        duplicate = Product(TSHIRT, "Otra polera", clp("1"))
+        duplicate.increase_stock(Quantity(7))
+        with new_uow() as uow:
+            uow.products.add(new_product)
+            uow.products.add(duplicate)
+            with pytest.raises(DuplicateAggregateError, match="El producto ya existe"):
+                uow.commit()
+            after = uow.products.get_for_update(TSHIRT)
+            assert after is not None
+            assert product_values(after) == product_values(tshirt())
+        with new_uow() as uow:
+            stored = uow.products.get(TSHIRT)
+            assert stored is not None
+            assert product_values(stored) == product_values(tshirt())
+            assert uow.products.get(new_product.sku) is None
+        assert outbox() == []
+
+    @pytest.mark.usefixtures("seeded")
+    @pytest.mark.parametrize(
+        "build", [new_order, lambda: Cart.create(CartId.new(), NOW, CART_POLICY)]
+    )
+    def test_adding_a_stored_order_or_cart_fails_on_commit(self, new_uow: NewUow, build):
+        aggregate = build()
+
+        def add(uow: UnitOfWork, attempt: Order | Cart) -> None:
+            if isinstance(attempt, Order):
+                uow.orders.add(attempt)
+            else:
+                uow.carts.add(attempt)
+
+        with new_uow() as uow:
+            add(uow, aggregate)
+            uow.commit()
+        with new_uow() as uow:
+            add(uow, copy.deepcopy(aggregate))
+            with pytest.raises(DuplicateAggregateError, match="ya existe"):
+                uow.commit()
 
     # Órdenes
 

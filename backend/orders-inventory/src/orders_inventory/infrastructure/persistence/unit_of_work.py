@@ -11,8 +11,10 @@ from types import TracebackType
 from typing import Self
 
 from sqlalchemy import Connection, Engine, RootTransaction, insert
+from sqlalchemy.exc import IntegrityError
 
 from orders_inventory.application.correlation import current_request_id
+from orders_inventory.application.ports import DuplicateAggregateError
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.events import DomainEvent
 from orders_inventory.infrastructure.persistence.mappers import outbox_values
@@ -25,6 +27,16 @@ from orders_inventory.infrastructure.persistence.repositories import (
 from orders_inventory.infrastructure.persistence.tracking import PersistenceUsageError
 
 OUTBOX = metadata.tables["outbox"]
+PRIMARY_KEYS = {"pk_products": "El producto", "pk_orders": "La orden", "pk_carts": "El carrito"}
+
+
+def duplicate_of(error: IntegrityError) -> DuplicateAggregateError | None:
+    """Traduce la violación de la clave primaria de un agregado; otra violación no se traduce."""
+    diagnostic = getattr(error.orig, "diag", None)
+    kind = PRIMARY_KEYS.get(getattr(diagnostic, "constraint_name", None) or "")
+    if kind is None:
+        return None
+    return DuplicateAggregateError(f"{kind} ya existe")
 
 
 def collect_events(aggregates: Iterable[AggregateRoot]) -> list[DomainEvent]:
@@ -109,9 +121,17 @@ class SqlAlchemyUnitOfWork:
 
     def commit(self) -> None:
         products, orders, carts = self.products, self.orders, self.carts
-        products.flush()
-        orders.flush()
-        carts.flush()
+        try:
+            products.flush()
+            orders.flush()
+            carts.flush()
+        except IntegrityError as error:
+            duplicate = duplicate_of(error)
+            if duplicate is None:
+                raise
+            # La transacción quedó abortada: se descarta para que la unidad siga usable.
+            self.rollback()
+            raise duplicate from error
         aggregates: list[AggregateRoot] = [
             *products.tracker.aggregates(),
             *orders.tracker.aggregates(),

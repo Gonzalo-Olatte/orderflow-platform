@@ -9,7 +9,7 @@ from orders_inventory.domain.errors import (
     InvalidQuantityError,
     InvalidStockOperationError,
 )
-from orders_inventory.domain.events import StockAdjusted
+from orders_inventory.domain.events import ProductPriceChanged, StockAdjusted
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 _MAX_NAME_LENGTH = 120
@@ -90,7 +90,8 @@ class Product(AggregateRoot):
     (nunca negativo, no reservar más de lo disponible) se apliquen en un solo lugar.
     Todo cambio de existencias (``on_hand``) registra un evento ``StockAdjusted``: ingreso,
     retiro y despacho de una reserva. Las reservas y liberaciones no cambian ``on_hand`` y
-    quedan reflejadas en los eventos de la orden.
+    quedan reflejadas en los eventos de la orden. Un cambio de precio registra
+    ``ProductPriceChanged``.
     """
 
     __slots__ = ("_name", "_price", "_sku", "_stock")
@@ -139,7 +140,23 @@ class Product(AggregateRoot):
         self._name = self._validate_name(name)
 
     def change_price(self, price: Money) -> None:
-        self._price = price
+        """Fija un precio nuevo; repetir el precio actual no hace nada.
+
+        El dominio admite otra moneda (el carrito sabe avisarlo); la regla de una sola moneda
+        por tenant llegará con el tenant. El caso de uso ``change_price`` conserva la moneda.
+        """
+        if price == self._price:
+            return
+        previous, self._price = self._price, price
+        self._record(
+            ProductPriceChanged(
+                sku=self._sku.value,
+                old_price=str(previous.amount),
+                old_currency=previous.currency,
+                new_price=str(price.amount),
+                new_currency=price.currency,
+            )
+        )
 
     def increase_stock(self, quantity: Quantity) -> None:
         self._stock = self._stock.increase(quantity)
