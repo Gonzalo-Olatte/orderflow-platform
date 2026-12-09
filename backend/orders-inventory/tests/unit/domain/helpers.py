@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from orders_inventory.domain.cart import CartId
 from orders_inventory.domain.order import (
     CancelReason,
     Order,
@@ -20,8 +21,16 @@ NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
 POLICY = OrderPolicy()
 ORDER_ID = OrderId.parse("12345678-1234-5678-1234-567812345678")
 PAYMENT_REF = "WP-0001"
+CART_ID = CartId.parse("87654321-4321-8765-4321-876543218765")
+TSHIRT = Sku("TSH-001")
+MUG = Sku("MUG-002")
+TICK = timedelta(microseconds=1)
 SHIPMENT = Shipment(courier="Starken", tracking_number="ST-123")
 DELIVERED_AT = NOW + timedelta(days=2)
+
+
+def usd(amount: str) -> Money:
+    return Money.of(amount, "USD")
 
 
 def raises_exactly(error: type[Exception], message: str):

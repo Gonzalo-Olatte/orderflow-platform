@@ -20,16 +20,22 @@ El código vive en `src/orders_inventory/` (src layout estándar de Python) y se
 
 El carrito (`Cart`) es el paso previo a la orden y **no reserva stock**: la reserva ocurre al
 crear la orden. Está `ACTIVE` hasta que se compra (`CHECKED_OUT`, guarda la orden que generó) o
-vence (`EXPIRED`). Dura 2 horas desde el último cambio del cliente; `CartPolicy` lo configura
-por cliente.
+vence (`EXPIRED`). Dura 2 horas desde el último cambio del cliente; la capa de aplicación
+elige la `CartPolicy` que aplica.
 
 Cada ítem guarda el precio que vio el cliente. `checkout_cart` es todo o nada y sigue este orden:
 
 1. Exige un carrito activo, vigente y con ítems.
 2. Si algún precio cambió, lanza `CartPriceChangedError` con los cambios y no toca nada; el
-   cliente acepta el precio nuevo (`accept_price`) y vuelve a intentar.
+   cliente acepta el precio nuevo (`accept_price`) y vuelve a intentar. Si el producto cambió
+   de moneda, el precio nuevo se acepta solo cuando el carrito sigue teniendo una sola moneda;
+   si no, el cliente quita ese producto.
 3. Crea la orden y reserva el stock de todas las líneas (`place_order`).
-4. Marca el carrito como comprado, así que no se puede comprar dos veces.
+4. Marca el carrito como comprado, previa comprobación de que la orden tiene exactamente sus
+   ítems, cantidades y precios; así no se puede comprar dos veces ni con precios desactualizados.
+
+Un carrito vencido responde siempre `CartExpiredError`, tanto si sigue `ACTIVE` con el plazo
+cumplido como si ya se cerró como `EXPIRED`.
 
 ## Ciclo de vida de la orden
 

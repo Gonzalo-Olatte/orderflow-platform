@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -16,21 +16,24 @@ from orders_inventory.domain.errors import (
     InvalidCartError,
     InvalidCartStateError,
 )
-from orders_inventory.domain.order import OrderId
+from orders_inventory.domain.order import Order, OrderId, OrderLine
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
-from tests.unit.domain.helpers import NOW, ORDER_ID, raises_exactly
+from tests.unit.domain.helpers import (
+    CART_ID,
+    MUG,
+    NOW,
+    ORDER_ID,
+    TICK,
+    TSHIRT,
+    new_order,
+    raises_exactly,
+    usd,
+)
 
-CART_ID = CartId.parse("87654321-4321-8765-4321-876543218765")
 POLICY = CartPolicy()
 EXPIRES_AT = NOW + timedelta(hours=2)
 LATER = NOW + timedelta(minutes=30)
-TSHIRT = Sku("TSH-001")
-MUG = Sku("MUG-002")
-TICK = timedelta(microseconds=1)
-
-
-def usd(amount: str) -> Money:
-    return Money.of(amount, "USD")
+SANTIAGO = timezone(timedelta(hours=-3))
 
 
 def item(sku: Sku = TSHIRT, quantity: int = 1, price: str = "19.99") -> CartItem:
@@ -45,9 +48,15 @@ def cart_with(*items: CartItem) -> Cart:
     return Cart(CART_ID, items or (item(),), expires_at=EXPIRES_AT)
 
 
+def order_for(cart: Cart, order_id: OrderId = ORDER_ID) -> Order:
+    """Orden con exactamente los ítems, cantidades y precios del carrito."""
+    lines = [OrderLine(i.sku, i.quantity, i.unit_price) for i in cart.items]
+    return new_order(*lines, order_id=order_id)
+
+
 def checked_out_cart() -> Cart:
     cart = cart_with()
-    cart.check_out(ORDER_ID, NOW)
+    cart.check_out(order_for(cart), NOW)
     return cart
 
 
@@ -117,6 +126,10 @@ class TestCreate:
     def test_records_no_events(self) -> None:
         assert new_cart().pull_events() == []
 
+    def test_an_instant_in_another_time_zone_is_the_same_moment(self) -> None:
+        cart = Cart.create(CART_ID, NOW.astimezone(SANTIAGO), POLICY)
+        assert cart.expires_at == EXPIRES_AT
+
     def test_requires_an_aware_instant(self) -> None:
         naive = datetime(2026, 12, 8, 15, 0)
         with raises_exactly(
@@ -139,7 +152,7 @@ class TestRehydrate:
     def test_rejects_mixed_currencies(self) -> None:
         clp = CartItem(MUG, Quantity(1), Money.of("5000", "CLP"))
         with raises_exactly(
-            InvalidCartError, "Todos los ítems deben usar la misma moneda: ['CLP', 'USD']"
+            InvalidCartError, f"El carrito {CART_ID} debe usar una sola moneda: ['CLP', 'USD']"
         ):
             cart_with(item(TSHIRT), clp)
 
@@ -195,6 +208,11 @@ class TestExpiry:
     def test_is_expired_at_expires_at(self) -> None:
         assert cart_with().is_expired(EXPIRES_AT)
 
+    def test_compares_instants_across_time_zones(self) -> None:
+        cart = cart_with()
+        assert cart.is_expired(EXPIRES_AT.astimezone(SANTIAGO))
+        assert not cart.is_expired((EXPIRES_AT - TICK).astimezone(SANTIAGO))
+
     def test_is_expired_requires_an_aware_instant(self) -> None:
         with raises_exactly(
             InvalidCartError, "El instante debe tener zona horaria: 2026-12-08T15:00:00"
@@ -222,15 +240,22 @@ class TestAddItem:
 
     def test_rejects_zero_units(self) -> None:
         cart = new_cart()
-        with raises_exactly(InvalidCartError, "El ítem TSH-001 debe tener al menos una unidad"):
+        with raises_exactly(InvalidCartError, "Se debe agregar al menos una unidad de TSH-001"):
             cart.add_item(TSHIRT, Quantity(0), usd("19.99"), LATER, POLICY)
         assert cart.items == ()
+        assert cart.expires_at == EXPIRES_AT
+
+    def test_zero_units_of_a_product_in_the_cart_do_not_change_its_price(self) -> None:
+        cart = cart_with(item(quantity=2, price="19.99"))
+        with raises_exactly(InvalidCartError, "Se debe agregar al menos una unidad de TSH-001"):
+            cart.add_item(TSHIRT, Quantity(0), usd("10"), LATER, POLICY)
+        assert cart.items == (item(quantity=2, price="19.99"),)
         assert cart.expires_at == EXPIRES_AT
 
     def test_rejects_a_second_currency(self) -> None:
         cart = cart_with(item(TSHIRT))
         with raises_exactly(
-            InvalidCartError, f"El carrito {CART_ID} usa USD: no se puede agregar MUG-002 en CLP"
+            InvalidCartError, f"El carrito {CART_ID} debe usar una sola moneda: ['CLP', 'USD']"
         ):
             cart.add_item(MUG, Quantity(1), Money.of("5000", "CLP"), LATER, POLICY)
         assert cart.items == (item(TSHIRT),)
@@ -239,7 +264,8 @@ class TestAddItem:
     def test_accepts_one_microsecond_before_expiry(self) -> None:
         cart = cart_with()
         cart.add_item(MUG, Quantity(1), usd("7.50"), EXPIRES_AT - TICK, POLICY)
-        assert len(cart.items) == 2
+        assert cart.items == (item(), item(MUG, price="7.50"))
+        assert cart.expires_at == EXPIRES_AT - TICK + POLICY.ttl
 
     def test_rejects_an_expired_cart(self) -> None:
         cart = cart_with()
@@ -278,10 +304,13 @@ class TestChangeQuantity:
         assert cart.expires_at == EXPIRES_AT
 
     def test_rejects_an_expired_cart(self) -> None:
+        cart = cart_with()
         with raises_exactly(
             CartExpiredError, f"El carrito {CART_ID} venció el {EXPIRES_AT.isoformat()}"
         ):
-            cart_with().change_quantity(TSHIRT, Quantity(2), EXPIRES_AT, POLICY)
+            cart.change_quantity(TSHIRT, Quantity(2), EXPIRES_AT, POLICY)
+        assert cart.items == (item(),)
+        assert cart.expires_at == EXPIRES_AT
 
 
 class TestRemoveItem:
@@ -305,10 +334,13 @@ class TestRemoveItem:
         assert cart.expires_at == EXPIRES_AT
 
     def test_rejects_an_expired_cart(self) -> None:
+        cart = cart_with()
         with raises_exactly(
             CartExpiredError, f"El carrito {CART_ID} venció el {EXPIRES_AT.isoformat()}"
         ):
-            cart_with().remove_item(TSHIRT, EXPIRES_AT, POLICY)
+            cart.remove_item(TSHIRT, EXPIRES_AT, POLICY)
+        assert cart.items == (item(),)
+        assert cart.expires_at == EXPIRES_AT
 
 
 class TestAcceptPrice:
@@ -318,13 +350,19 @@ class TestAcceptPrice:
         assert cart.items == (item(quantity=3, price="21"),)
         assert cart.expires_at == LATER + POLICY.ttl
 
-    def test_rejects_a_price_in_another_currency(self) -> None:
-        cart = cart_with()
+    def test_accepts_another_currency_when_the_cart_keeps_a_single_one(self) -> None:
+        cart = cart_with(item(quantity=2))
+        cart.accept_price(TSHIRT, Money.of("20000", "CLP"), LATER, POLICY)
+        assert cart.items == (CartItem(TSHIRT, Quantity(2), Money.of("20000", "CLP")),)
+        assert cart.currency == "CLP"
+
+    def test_rejects_another_currency_when_other_items_keep_the_old_one(self) -> None:
+        cart = cart_with(item(TSHIRT), item(MUG, price="7.50"))
         with raises_exactly(
-            InvalidCartError, "El precio de TSH-001 debe seguir en USD: se recibió CLP"
+            InvalidCartError, f"El carrito {CART_ID} debe usar una sola moneda: ['CLP', 'USD']"
         ):
             cart.accept_price(TSHIRT, Money.of("20000", "CLP"), LATER, POLICY)
-        assert cart.items == (item(),)
+        assert cart.items == (item(TSHIRT), item(MUG, price="7.50"))
         assert cart.expires_at == EXPIRES_AT
 
     def test_rejects_a_product_not_in_the_cart(self) -> None:
@@ -332,27 +370,49 @@ class TestAcceptPrice:
             cart_with().accept_price(MUG, usd("1"), LATER, POLICY)
 
     def test_rejects_an_expired_cart(self) -> None:
+        cart = cart_with()
         with raises_exactly(
             CartExpiredError, f"El carrito {CART_ID} venció el {EXPIRES_AT.isoformat()}"
         ):
-            cart_with().accept_price(TSHIRT, usd("1"), EXPIRES_AT, POLICY)
+            cart.accept_price(TSHIRT, usd("1"), EXPIRES_AT, POLICY)
+        assert cart.items == (item(),)
+        assert cart.expires_at == EXPIRES_AT
+
+
+class TestPriceChanges:
+    def test_lists_only_the_items_whose_price_changed_in_cart_order(self) -> None:
+        cart = cart_with(item(TSHIRT, price="19.99"), item(MUG, price="7.50"))
+        changes = cart.price_changes({MUG: usd("6"), TSHIRT: usd("21")})
+        assert changes == (
+            PriceChange(TSHIRT, seen=usd("19.99"), current=usd("21")),
+            PriceChange(MUG, seen=usd("7.50"), current=usd("6")),
+        )
+
+    def test_a_change_of_currency_is_a_price_change(self) -> None:
+        clp = Money.of("20000", "CLP")
+        assert cart_with().price_changes({TSHIRT: clp}) == (
+            PriceChange(TSHIRT, seen=usd("19.99"), current=clp),
+        )
+
+    def test_no_changes_when_every_price_matches(self) -> None:
+        assert cart_with().price_changes({TSHIRT: usd("19.99")}) == ()
 
 
 class TestCheckOut:
     def test_marks_the_cart_as_bought_by_the_order(self) -> None:
         cart = cart_with()
-        cart.check_out(ORDER_ID, LATER)
+        cart.check_out(order_for(cart), LATER)
         assert cart.status is CartStatus.CHECKED_OUT
         assert cart.order_id == ORDER_ID
 
     def test_does_not_renew_the_expiry(self) -> None:
         cart = cart_with()
-        cart.check_out(ORDER_ID, LATER)
+        cart.check_out(order_for(cart), LATER)
         assert cart.expires_at == EXPIRES_AT
 
     def test_accepts_one_microsecond_before_expiry(self) -> None:
         cart = cart_with()
-        cart.check_out(ORDER_ID, EXPIRES_AT - TICK)
+        cart.check_out(order_for(cart), EXPIRES_AT - TICK)
         assert cart.status is CartStatus.CHECKED_OUT
 
     def test_rejects_an_expired_cart(self) -> None:
@@ -360,7 +420,7 @@ class TestCheckOut:
         with raises_exactly(
             CartExpiredError, f"El carrito {CART_ID} venció el {EXPIRES_AT.isoformat()}"
         ):
-            cart.check_out(ORDER_ID, EXPIRES_AT)
+            cart.check_out(order_for(cart), EXPIRES_AT)
         assert cart.status is CartStatus.ACTIVE
         assert cart.order_id is None
 
@@ -369,15 +429,40 @@ class TestCheckOut:
         with raises_exactly(
             InvalidCartError, f"El carrito {CART_ID} está vacío: no se puede comprar"
         ):
-            cart.check_out(ORDER_ID, LATER)
+            cart.check_out(new_order(), LATER)
         assert cart.status is CartStatus.ACTIVE
+
+    @pytest.mark.parametrize(
+        "lines",
+        [
+            pytest.param([OrderLine(TSHIRT, Quantity(1), usd("21"))], id="otro precio"),
+            pytest.param([OrderLine(TSHIRT, Quantity(2), usd("19.99"))], id="otra cantidad"),
+            pytest.param([OrderLine(MUG, Quantity(1), usd("19.99"))], id="otro producto"),
+            pytest.param(
+                [
+                    OrderLine(TSHIRT, Quantity(1), usd("19.99")),
+                    OrderLine(MUG, Quantity(1), usd("1")),
+                ],
+                id="un producto de más",
+            ),
+        ],
+    )
+    def test_rejects_an_order_that_does_not_match_the_cart(self, lines: list[OrderLine]) -> None:
+        cart = cart_with()
+        with raises_exactly(
+            InvalidCartError,
+            f"La orden {ORDER_ID} no coincide con los ítems y precios del carrito {CART_ID}",
+        ):
+            cart.check_out(new_order(*lines), LATER)
+        assert cart.status is CartStatus.ACTIVE
+        assert cart.order_id is None
 
     def test_a_cart_cannot_be_bought_twice(self) -> None:
         cart = checked_out_cart()
         with raises_exactly(
             InvalidCartStateError, f"El carrito {CART_ID} está CHECKED_OUT: no se puede comprar"
         ):
-            cart.check_out(OrderId.new(), LATER)
+            cart.check_out(order_for(cart, OrderId.new()), LATER)
         assert cart.order_id == ORDER_ID
 
     def test_require_checkout_ready_does_not_change_the_cart(self) -> None:
@@ -423,31 +508,46 @@ class TestExpire:
             checked_out_cart().expire(datetime(2026, 12, 8, 17, 0))
 
 
+ACTIONS = [
+    (lambda c, t: c.add_item(MUG, Quantity(1), usd("1"), t, POLICY), "agregar productos"),
+    (lambda c, t: c.change_quantity(TSHIRT, Quantity(2), t, POLICY), "cambiar cantidades"),
+    (lambda c, t: c.remove_item(TSHIRT, t, POLICY), "quitar productos"),
+    (lambda c, t: c.accept_price(TSHIRT, usd("1"), t, POLICY), "aceptar precios"),
+    (lambda c, t: c.check_out(order_for(c, OrderId.new()), t), "comprar"),
+]
+
+
 class TestClosedCarts:
     """Un carrito comprado o vencido no acepta cambios, aunque su plazo siga vigente."""
 
-    @pytest.mark.parametrize(
-        ("make", "status"),
-        [(checked_out_cart, "CHECKED_OUT"), (expired_cart, "EXPIRED")],
-    )
-    @pytest.mark.parametrize(
-        ("action", "label"),
-        [
-            (lambda c: c.add_item(MUG, Quantity(1), usd("1"), LATER, POLICY), "agregar productos"),
-            (lambda c: c.change_quantity(TSHIRT, Quantity(2), LATER, POLICY), "cambiar cantidades"),
-            (lambda c: c.remove_item(TSHIRT, LATER, POLICY), "quitar productos"),
-            (lambda c: c.accept_price(TSHIRT, usd("1"), LATER, POLICY), "aceptar precios"),
-            (lambda c: c.check_out(OrderId.new(), LATER), "comprar"),
-        ],
-    )
-    def test_rejects_every_change(self, make, status, action, label):
-        cart = make()
+    @pytest.mark.parametrize(("action", "label"), ACTIONS)
+    def test_a_bought_cart_rejects_every_change(self, action, label):
+        cart = checked_out_cart()
         with raises_exactly(
-            InvalidCartStateError, f"El carrito {CART_ID} está {status}: no se puede {label}"
+            InvalidCartStateError, f"El carrito {CART_ID} está CHECKED_OUT: no se puede {label}"
         ):
-            action(cart)
+            action(cart, LATER)
         assert cart.items == (item(),)
         assert cart.expires_at == EXPIRES_AT
+        assert cart.order_id == ORDER_ID
+
+    @pytest.mark.parametrize(("action", "label"), ACTIONS)
+    def test_an_expired_cart_answers_expired_even_before_its_deadline(self, action, label):
+        cart = expired_cart()
+        with raises_exactly(
+            CartExpiredError, f"El carrito {CART_ID} venció el {EXPIRES_AT.isoformat()}"
+        ):
+            action(cart, LATER)
+        assert cart.status is CartStatus.EXPIRED
+        assert cart.items == (item(),)
+
+    @pytest.mark.parametrize("make", [checked_out_cart, expired_cart])
+    @pytest.mark.parametrize(("action", "label"), ACTIONS)
+    def test_requires_an_aware_instant_before_checking_the_state(self, make, action, label):
+        with raises_exactly(
+            InvalidCartError, "El instante debe tener zona horaria: 2026-12-08T15:30:00"
+        ):
+            action(make(), datetime(2026, 12, 8, 15, 30))
 
 
 class TestPriceChangedError:
@@ -457,6 +557,7 @@ class TestPriceChangedError:
             PriceChange(MUG, seen=usd("7.50"), current=usd("6")),
         )
         error = CartPriceChangedError(str(CART_ID), changes)
+        assert error.cart_id == str(CART_ID)
         assert error.changes == changes
         assert str(error) == (
             f"Cambió el precio en el carrito {CART_ID}: "
@@ -465,12 +566,9 @@ class TestPriceChangedError:
 
 
 class TestIdentity:
-    def test_carts_with_the_same_id_are_equal(self) -> None:
+    def test_carts_with_the_same_id_are_equal_and_hash_by_the_id(self) -> None:
         assert cart_with() == new_cart()
-        assert hash(cart_with()) == hash(new_cart())
-
-    def test_hash_comes_from_the_id(self) -> None:
-        assert hash(cart_with()) == hash(CART_ID)
+        assert hash(cart_with()) == hash(new_cart()) == hash(CART_ID)
 
     def test_carts_with_different_ids_are_not_equal(self) -> None:
         assert cart_with() != Cart.create(CartId.new(), NOW, POLICY)

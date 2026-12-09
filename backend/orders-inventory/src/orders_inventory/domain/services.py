@@ -19,7 +19,7 @@ las reglas.
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
-from orders_inventory.domain.cart import Cart, PriceChange
+from orders_inventory.domain.cart import Cart
 from orders_inventory.domain.errors import (
     CartPriceChangedError,
     InsufficientStockError,
@@ -104,16 +104,13 @@ def checkout_cart(
     al final el carrito queda comprado con la orden, que no puede fallar a esa altura.
     """
     cart.require_checkout_ready(now)
-    changes = tuple(
-        PriceChange(item.sku, seen=item.unit_price, current=current)
-        for item in cart.items
-        if (current := _product_for(item.sku, products).price) != item.unit_price
-    )
+    current_prices = {item.sku: _product_for(item.sku, products).price for item in cart.items}
+    changes = cart.price_changes(current_prices)
     if changes:
         raise CartPriceChangedError(str(cart.id), changes)
     items = [(item.sku, item.quantity) for item in cart.items]
     order = place_order(order_id, items, products, now, policy)
-    cart.check_out(order.id, now)
+    cart.check_out(order, now)
     return order
 
 
