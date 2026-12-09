@@ -188,7 +188,8 @@ def test_simultaneous_requests_with_the_same_key_create_one_order(shop):
     outcomes = run_together([order(("MUG-002", 1), key="k-1") for _ in range(6)], shop, views)
 
     assert outcomes == ["ok"] * 6
-    assert len({view.order_id for view in views}) == 1
+    assert len(views) == 6
+    assert all(view == views[0] for view in views)  # la misma respuesta completa
     assert stock(shop)["MUG-002"] == (1, 1)
     assert (count(shop, ORDERS), count(shop, IDEMPOTENCY_KEYS)) == (1, 1)
     assert [row["event_type"] for row in read_outbox(shop)] == ["OrderCreated"]
