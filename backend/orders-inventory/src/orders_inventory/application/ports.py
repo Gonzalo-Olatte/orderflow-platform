@@ -73,6 +73,16 @@ class OrderRepository(Protocol):
         no pueden liberar su stock dos veces."""
         ...
 
+    def lock_expired_unpaid(self, now: datetime, limit: int) -> Sequence[Order]:
+        """Hasta ``limit`` órdenes en PENDING_PAYMENT con ``pay_until <= now``, bloqueadas.
+
+        Las más antiguas primero (por ``pay_until`` y luego por id). Una orden que otra
+        transacción tiene bloqueada se salta (``SELECT ... FOR UPDATE SKIP LOCKED``): dos
+        procesos que vencen órdenes a la vez se reparten el trabajo sin esperarse ni tomar la
+        misma orden.
+        """
+        ...
+
     def add(self, order: Order) -> None: ...
 
 

@@ -10,6 +10,7 @@ import json
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from types import TracebackType
 from typing import Any, Self
 
@@ -22,7 +23,7 @@ from orders_inventory.application.ports import (
 )
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.cart import Cart, CartId
-from orders_inventory.domain.order import Order, OrderId
+from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.value_objects import Sku
 from orders_inventory.infrastructure.persistence.mappers import (
@@ -123,6 +124,24 @@ class InMemoryOrderRepository(_InMemoryRepository[OrderId, Order]):
 
     def _key(self, aggregate: Order) -> OrderId:
         return aggregate.id
+
+    def lock_expired_unpaid(self, now: datetime, limit: int) -> Sequence[Order]:
+        """Sin concurrencia en memoria, ``SKIP LOCKED`` no aplica: toma las vencidas en orden."""
+        due = sorted(
+            (
+                order
+                for order in self._stored.values()
+                if order.status is OrderStatus.PENDING_PAYMENT and order.payment_expired(now)
+            ),
+            key=lambda order: (order.pay_until, str(order.id)),
+        )
+        locked = []
+        for stored in due[:limit]:
+            self.locked.append(stored.id)
+            locked.append(
+                self.tracker.loaded(stored.id, partial(copy.deepcopy, stored), locked=True)
+            )
+        return locked
 
 
 class InMemoryCartRepository(_InMemoryRepository[CartId, Cart]):

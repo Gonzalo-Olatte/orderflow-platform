@@ -6,7 +6,9 @@ nada por su cuenta: al confirmar, la unidad de trabajo les pide ``flush`` y solo
 los agregados nuevos o los que cambiaron.
 """
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 from functools import partial
 from typing import Any
 
@@ -14,7 +16,7 @@ from sqlalchemy import Connection, Select, Table, delete, func, insert, select, 
 
 from orders_inventory.application.ports import IdempotencyRecord
 from orders_inventory.domain.cart import Cart, CartId
-from orders_inventory.domain.order import Order, OrderId
+from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.value_objects import Sku
 from orders_inventory.infrastructure.persistence.mappers import (
@@ -143,6 +145,35 @@ class SqlOrderRepository:
 
     def get_for_update(self, order_id: OrderId) -> Order | None:
         return self._read(order_id, locked=True)
+
+    def lock_expired_unpaid(self, now: datetime, limit: int) -> Sequence[Order]:
+        """Usa el índice parcial ``ix_orders_pending_payment_pay_until`` y lee las líneas de
+        todas las órdenes del lote en una sola consulta."""
+        statement = (
+            select(ORDERS)
+            .where(ORDERS.c.status == OrderStatus.PENDING_PAYMENT.value)
+            .where(ORDERS.c.pay_until <= now)
+            .order_by(ORDERS.c.pay_until, ORDERS.c.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+        rows = [dict(row) for row in self._connection.execute(statement).mappings().all()]
+        if not rows:
+            return []
+        lines: dict[Any, list[Row]] = defaultdict(list)
+        line_rows = self._connection.execute(
+            select(ORDER_LINES)
+            .where(ORDER_LINES.c.order_id.in_([row["id"] for row in rows]))
+            .order_by(ORDER_LINES.c.order_id, ORDER_LINES.c.position)
+        ).mappings()
+        for line in line_rows.all():
+            lines[line["order_id"]].append(dict(line))
+        return [
+            self.tracker.loaded(
+                OrderId(row["id"]), partial(order_from_rows, row, lines[row["id"]]), locked=True
+            )
+            for row in rows
+        ]
 
     def add(self, order: Order) -> None:
         self.tracker.added(order.id, order)

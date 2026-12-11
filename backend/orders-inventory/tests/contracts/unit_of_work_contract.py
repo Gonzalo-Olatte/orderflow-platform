@@ -12,7 +12,7 @@ identidad, así que ``cargado == guardado`` no probaría nada.
 
 import copy
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -69,6 +69,12 @@ def new_order() -> Order:
         OrderLine(TSHIRT, Quantity(1), clp("9990")),
     ]
     return Order.create(OrderId.new(), lines, NOW, POLICY)
+
+
+def order_created_at(moment: datetime) -> Order:
+    """Orden pendiente creada en ``moment``: vence en ``moment + payment_window``."""
+    lines = [OrderLine(MUG, Quantity(1), clp("4990"))]
+    return Order.create(OrderId.new(), lines, moment, POLICY)
 
 
 def paid() -> Order:
@@ -355,6 +361,64 @@ class UnitOfWorkContract:
             loaded = uow.orders.get(order.id)
             assert loaded is not None
             assert order_values(loaded) == order_values(locked)
+
+    @pytest.mark.usefixtures("seeded")
+    def test_lock_expired_unpaid_returns_only_overdue_pending_orders_oldest_first(
+        self, new_uow: NewUow
+    ):
+        # new_order vence en NOW + payment_window; los otros estados no están pendientes.
+        overdue = [order_created_at(NOW - timedelta(minutes=m)) for m in (1, 3, 2)]
+        in_time = order_created_at(NOW + timedelta(minutes=1))
+        others = [paid(), cancelled()]
+        with new_uow() as uow:
+            for order in [*overdue, in_time, *others]:
+                uow.orders.add(order)
+            uow.commit()
+        deadline = NOW + POLICY.payment_window
+        with new_uow() as uow:
+            locked = uow.orders.lock_expired_unpaid(deadline, 10)
+            assert [order.id for order in locked] == [overdue[1].id, overdue[2].id, overdue[0].id]
+            assert [order_values(order) for order in locked] == [
+                order_values(overdue[1]),
+                order_values(overdue[2]),
+                order_values(overdue[0]),
+            ]
+            assert uow.orders.get(overdue[1].id) is locked[0]
+        with new_uow() as uow:
+            assert [o.id for o in uow.orders.lock_expired_unpaid(deadline, 2)] == [
+                overdue[1].id,
+                overdue[2].id,
+            ]
+        with new_uow() as uow:
+            assert uow.orders.lock_expired_unpaid(NOW, 10) == []
+
+    @pytest.mark.usefixtures("seeded")
+    def test_orders_from_lock_expired_unpaid_can_be_changed(self, new_uow: NewUow):
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.commit()
+        after = NOW + POLICY.payment_window
+        with new_uow() as uow:
+            (locked,) = uow.orders.lock_expired_unpaid(after, 10)
+            locked.expire(after)
+            uow.commit()
+        with new_uow() as uow:
+            loaded = uow.orders.get(order.id)
+            assert loaded is not None
+            assert loaded.cancel_reason is CancelReason.PAYMENT_EXPIRED
+            assert uow.orders.lock_expired_unpaid(after, 10) == []
+
+    @pytest.mark.usefixtures("seeded")
+    def test_lock_expired_unpaid_after_an_unlocked_read_is_refused(self, new_uow: NewUow):
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.commit()
+        with new_uow() as uow:
+            uow.orders.get(order.id)
+            with pytest.raises(PersistenceUsageError, match="bloquéalo antes de leerlo"):
+                uow.orders.lock_expired_unpaid(NOW + POLICY.payment_window, 10)
 
     # Carritos
 
