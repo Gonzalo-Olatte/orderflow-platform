@@ -39,8 +39,24 @@ def test_the_rechazo_prefix_is_a_rejected_payment_of_the_same_order(prefix):
     assert payment.payment_ref != GATEWAY.commit(f"{ORDER}-1").payment_ref
 
 
-def test_the_order_id_is_returned_in_lowercase():
-    assert GATEWAY.commit(ORDER.upper()).order_id == ORDER
+def test_the_reference_does_not_depend_on_how_the_token_is_written():
+    lower, upper = GATEWAY.commit(f"{ORDER}-a1"), GATEWAY.commit(f"{ORDER.upper()}-a1")
+    rejected = {GATEWAY.commit(f"{prefix}{ORDER}-a1") for prefix in ("RECHAZO-", "rechazo-")}
+
+    assert lower == upper
+    assert upper.order_id == ORDER
+    assert len(rejected) == 1
+
+
+def test_the_suffix_is_part_of_the_reference():
+    assert GATEWAY.commit(f"{ORDER}-A1").payment_ref != GATEWAY.commit(f"{ORDER}-a1").payment_ref
+
+
+def test_the_error_does_not_echo_the_token():
+    with pytest.raises(InvalidPaymentTokenError) as error:
+        GATEWAY.commit("secreto-123")
+
+    assert str(error.value) == "La pasarela no reconoce el token"
 
 
 @pytest.mark.parametrize(
@@ -54,6 +70,7 @@ def test_the_order_id_is_returned_in_lowercase():
         f"{ORDER}x",
         f"{ORDER}-",
         f"{ORDER}-{'x' * 65}",
+        f"RECHAZO-{ORDER}-{'x' * 65}",
         f"{ORDER}-con espacio",
         f"{ORDER}-ñandú",
         f"x{ORDER}",
@@ -69,5 +86,5 @@ def test_a_token_that_is_not_text_is_refused():
         GATEWAY.commit(42)  # type: ignore[arg-type]
 
 
-def test_the_longest_suffix_is_accepted():
-    assert GATEWAY.commit(f"{ORDER}-{'x' * 64}").approved is True
+def test_the_longest_token_is_accepted():
+    assert GATEWAY.commit(f"RECHAZO-{ORDER}-{'x' * 64}").order_id == ORDER

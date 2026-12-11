@@ -232,7 +232,10 @@ class PaymentResult(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class PaymentRecord:
-    """Una confirmación de pago recibida, aplicada o no, con el monto de la orden."""
+    """Una confirmación de pago recibida, aplicada o no.
+
+    ``amount`` es lo que cobró la pasarela: el total de la orden, o cero si se rechazó.
+    """
 
     payment_ref: str
     order_id: str

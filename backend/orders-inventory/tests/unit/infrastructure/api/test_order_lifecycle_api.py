@@ -207,3 +207,10 @@ def test_courier_and_tracking_number_fit_their_columns(client, gateway, order_id
 
     assert too_long.status_code == tracking_too_long.status_code == 422
     assert widest.status_code == 200
+
+
+def test_a_token_longer_than_128_characters_is_422(client, order_id):
+    response = pay(client, order_id, "x" * 129)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "string_too_long"

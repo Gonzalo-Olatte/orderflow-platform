@@ -193,6 +193,16 @@ def test_a_rejected_payment_cancels_the_order_and_releases_stock(uow, store, gat
     assert stock(store, TSHIRT) == (5, 0)
     assert stock(store, MUG) == (3, 0)
     assert store.payments["ref-tbk-no"].result is PaymentResult.REJECTED
+    assert store.payments["ref-tbk-no"].amount == Decimal(0)
+
+
+def test_a_rejection_after_the_deadline_cancels_as_expired(uow, store, gateway, order_id):
+    late = NOW + POLICY.payment_window
+
+    view = pay(uow, gateway, order_id, gateway.reject("tbk-no", order_id), late)
+
+    assert (view.result, view.order.cancel_reason) == ("REJECTED", "PAYMENT_EXPIRED")
+    assert stock(store, TSHIRT) == (5, 0)
 
 
 def test_a_rejection_of_a_paid_order_is_only_recorded(uow, store, gateway, order_id):

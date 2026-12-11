@@ -31,6 +31,7 @@ registrado la primera vez, sin aplicar el pago dos veces ni pedir dos reembolsos
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from orders_inventory.application.idempotency import (
@@ -351,7 +352,13 @@ def _apply_payment(
         # registrara (por ejemplo, datos cargados a mano): se registra como aceptado.
         return _RESULT_OF_OUTCOME[order.confirm_payment(payment_ref, now)]
     if order.status is OrderStatus.PENDING_PAYMENT:
-        services.reject_payment(order, _locked_products(uow, order))
+        # Un rechazo cancela la orden (regla del dominio): otro intento requiere otra orden.
+        # Si el plazo de pago ya pasó, la cancelación es por vencimiento, como haría el job.
+        products = _locked_products(uow, order)
+        if order.payment_expired(now):
+            services.expire_order(order, products, now)
+        else:
+            services.reject_payment(order, products)
     # Un rechazo sobre una orden que ya no espera pago no mueve dinero: solo se registra.
     return PaymentResult.REJECTED
 
@@ -391,7 +398,8 @@ def confirm_payment(
             PaymentRecord(
                 payment_ref=payment.payment_ref,
                 order_id=str(order_id),
-                amount=order.total.amount,
+                # Un pago rechazado no cobró nada.
+                amount=Decimal(0) if result is PaymentResult.REJECTED else order.total.amount,
                 currency=order.currency,
                 result=result,
                 received_at=now,

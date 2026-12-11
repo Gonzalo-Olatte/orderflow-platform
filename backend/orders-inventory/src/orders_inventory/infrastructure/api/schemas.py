@@ -95,6 +95,7 @@ class OrderOut(BaseModel):
 
 class PaymentIn(BaseModel):
     token: str = Field(
+        max_length=128,
         description=(
             "Token de la transacción con que el cliente vuelve de la pasarela. En la pasarela "
             "simulada es el id de la orden, opcionalmente seguido de -sufijo; con el prefijo "

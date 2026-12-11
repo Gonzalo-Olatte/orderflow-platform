@@ -30,8 +30,9 @@ Los errores de dominio responden `{"error": tipo, "detail": mensaje}` con 400, 4
 o 422; los de validación del esquema, 422 con el formato estándar de FastAPI. Comprar un
 carrito con precios desactualizados responde 409 con la lista de cambios en `changes`.
 
-El pago usa una pasarela simulada con la forma del *commit* de Webpay. Un pago tardío o
-duplicado responde 202: la orden no cambia y se pide devolver ese pago (`RefundRequested`).
+El pago usa una pasarela simulada con la forma del *commit* de Webpay, solo para desarrollo
+y demostración. Un pago tardío o duplicado responde 202: la orden no cambia y se pide devolver
+ese pago (`RefundRequested`).
 """
 
 

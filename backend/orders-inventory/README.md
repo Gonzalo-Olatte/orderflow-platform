@@ -255,24 +255,35 @@ cliente) y el instante actual llega como parámetro, siempre con zona horaria.
 
 El pago pasa por el puerto `PaymentGateway` (`application/ports.py`). En desarrollo lo implementa
 `SimulatedWebpay` (`infrastructure/payments.py`), con la forma del *commit* de Webpay: el cliente
-vuelve de la pasarela con un token y la tienda pregunta si se aprobó. La simulación no guarda
-estado: un token que empieza con `RECHAZO` es un pago rechazado y la referencia del pago se
-deriva del token, así el mismo token da siempre la misma referencia.
+vuelve de la pasarela con un token y la tienda pregunta si se aprobó y para qué orden era. La
+simulación no guarda estado. El token es el id de la orden, opcionalmente con `-sufijo` para
+distinguir transacciones; con el prefijo `RECHAZO-` es un pago rechazado. La referencia del pago
+se deriva del token, así el mismo token da siempre la misma referencia. Es solo para desarrollo y
+demostración: quien conozca el id de una orden puede marcarla pagada o rechazada.
 
-`confirm_payment` consulta la pasarela antes de abrir la transacción y después toma la referencia
-(bloqueo de asesoría, como la `Idempotency-Key`), bloquea la orden y registra la confirmación en
-`payments`:
+`confirm_payment` comprueba que la orden exista antes de pedirle a la pasarela que cobre. Después
+toma la referencia (bloqueo de asesoría, como la `Idempotency-Key`), bloquea la orden y registra
+la confirmación en `payments`:
 
 - aprobado a tiempo: 200 `ACCEPTED`, la orden queda `AWAITING_DISPATCH` (`OrderPaid`);
 - aprobado tarde, o sobre una orden ya pagada con otra referencia: 202 `REFUND_REQUESTED`, la
   orden no cambia y se registra `RefundRequested`;
-- rechazado: 200 `REJECTED`; si la orden esperaba el pago, se cancela y libera su reserva;
+- rechazado: 200 `REJECTED`, registrado con monto 0. Si la orden esperaba el pago, se cancela y
+  libera su reserva (`PAYMENT_REJECTED`, o `PAYMENT_EXPIRED` si el plazo ya había pasado); otro
+  intento de pago requiere una orden nueva;
 - la misma referencia otra vez devuelve lo registrado (mismo estado HTTP) sin aplicar nada ni
-  pedir otro reembolso; registrada para otra orden, 409 `PaymentConflictError`.
+  pedir otro reembolso;
+- un pago creado para otra orden, o una referencia ya registrada para otra: 409
+  `PaymentConflictError`, sin registrar nada.
+
+Límite conocido: si la pasarela cobra y después falla la escritura en la base (o el pago era de
+otra orden), el pago no queda registrado en `payments`; conciliarlo con la pasarela queda fuera
+de esta tarea.
 
 `tests/integration/test_order_lifecycle_api.py` lanza seis pagos distintos a la vez sobre una
-orden (uno se aplica, cinco piden reembolso), seis veces la misma confirmación (un solo pago) y
-un pago contra el job de vencimiento, que termina en orden pagada o cancelada, nunca en una mezcla.
+orden (uno se aplica, cinco piden reembolso), seis veces la misma confirmación (un solo pago), un
+pago que espera una cancelación en curso y un pago contra el job de vencimiento, que termina en
+orden pagada o cancelada, nunca en una mezcla.
 
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,
 `OrderDelivered`, `OrderReturned`, `RefundRequested` y `StockAdjusted` (cada cambio de existencias:
