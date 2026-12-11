@@ -15,6 +15,11 @@ que la orden.
 ``cancel_order`` bloquea primero la orden y después sus productos (en el mismo orden por SKU):
 dos cancelaciones simultáneas de la misma orden se serializan en la fila de la orden, y la
 segunda ya la ve cancelada, así que el stock se libera una sola vez.
+
+``expire_unpaid_orders`` vence en lote las órdenes cuyo plazo de pago pasó. Toma las órdenes
+con ``SELECT ... FOR UPDATE SKIP LOCKED`` (varios procesos se reparten las vencidas sin tomar
+la misma) y después bloquea sus productos en una sola consulta ordenada por SKU, el mismo
+orden que usan la creación y la cancelación.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -40,6 +45,8 @@ from orders_inventory.domain.services import place_order
 from orders_inventory.domain.value_objects import Quantity, Sku
 
 Clock = Callable[[], datetime]
+
+DEFAULT_EXPIRATION_BATCH_SIZE = 100
 
 ORDER_CREATED = 201
 """Estado HTTP con que la API (2.7) responde una creación; se guarda con la clave para
@@ -215,6 +222,29 @@ def cancel_order(uow: UnitOfWork, command: CancelOrder) -> OrderView:
         services.cancel_order(order, products, reason)
         uow.commit()
     return OrderView.of(order)
+
+
+@logged_use_case("expire_unpaid_orders")
+def expire_unpaid_orders(
+    uow: UnitOfWork, batch_size: int = DEFAULT_EXPIRATION_BATCH_SIZE, clock: Clock = utc_now
+) -> tuple[str, ...]:
+    """Vence hasta ``batch_size`` órdenes impagas y devuelve sus ids, en una transacción.
+
+    Cada una pasa a CANCELLED con motivo PAYMENT_EXPIRED, libera su reserva y registra
+    ``OrderCancelled``. Un pago que llegue después ya no la revive: el dominio lo deja como
+    ``RefundRequested(LATE_PAYMENT)``.
+    """
+    now = clock()
+    with uow:
+        orders = uow.orders.lock_expired_unpaid(now, batch_size)
+        if not orders:
+            return ()
+        skus = (line.sku for order in orders for line in order.lines)
+        products = uow.products.get_many_for_update(skus)
+        for order in orders:
+            services.expire_order(order, products, now)
+        uow.commit()
+    return tuple(str(order.id) for order in orders)
 
 
 @logged_use_case("get_order")

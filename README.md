@@ -71,6 +71,9 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make up`               | Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy.     |
 | `make down`             | Detiene la infraestructura (los volúmenes se conservan).                 |
 | `make migrate`          | Aplica las migraciones de PostgreSQL a la base configurada en `.env`.    |
+| `make seed`             | Carga productos y stock de ejemplo (repetible; requiere `make migrate`). |
+| `make relay`            | Publica en RabbitMQ los eventos pendientes del outbox.                   |
+| `make expire`           | Vence las órdenes impagas y libera su stock (admite varias instancias).  |
 | `make lint`             | Ruff (lint y formato) y mypy en cada servicio.                           |
 | `make format`           | Aplica las correcciones automáticas de Ruff y formatea el código.        |
 | `make test`             | Gate completo: unit + integración con cobertura 100% (requiere `make up`). |
