@@ -244,6 +244,36 @@ cliente) y el instante actual llega como parámetro, siempre con zona horaria.
   para empresas chilenas es `America/Santiago`, incluidos sus cambios de horario. El retracto se
   acepta mientras `now < retract_until`, que se guarda en UTC.
 
+### Rutas del ciclo de vida y pasarela simulada
+
+| Ruta                               | Qué hace                                                       |
+|------------------------------------|----------------------------------------------------------------|
+| `POST /orders/{id}/payment`        | `{"token"}`: confirma el pago con la pasarela y lo aplica      |
+| `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`         |
+| `POST /orders/{id}/deliver`        | Pasa a `DELIVERED` y fija `retract_until` según `OrderPolicy`  |
+| `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURNED`); fuera de plazo, 409    |
+
+El pago pasa por el puerto `PaymentGateway` (`application/ports.py`). En desarrollo lo implementa
+`SimulatedWebpay` (`infrastructure/payments.py`), con la forma del *commit* de Webpay: el cliente
+vuelve de la pasarela con un token y la tienda pregunta si se aprobó. La simulación no guarda
+estado: un token que empieza con `RECHAZO` es un pago rechazado y la referencia del pago se
+deriva del token, así el mismo token da siempre la misma referencia.
+
+`confirm_payment` consulta la pasarela antes de abrir la transacción y después toma la referencia
+(bloqueo de asesoría, como la `Idempotency-Key`), bloquea la orden y registra la confirmación en
+`payments`:
+
+- aprobado a tiempo: 200 `ACCEPTED`, la orden queda `AWAITING_DISPATCH` (`OrderPaid`);
+- aprobado tarde, o sobre una orden ya pagada con otra referencia: 202 `REFUND_REQUESTED`, la
+  orden no cambia y se registra `RefundRequested`;
+- rechazado: 200 `REJECTED`; si la orden esperaba el pago, se cancela y libera su reserva;
+- la misma referencia otra vez devuelve lo registrado (mismo estado HTTP) sin aplicar nada ni
+  pedir otro reembolso; registrada para otra orden, 409 `PaymentConflictError`.
+
+`tests/integration/test_order_lifecycle_api.py` lanza seis pagos distintos a la vez sobre una
+orden (uno se aplica, cinco piden reembolso), seis veces la misma confirmación (un solo pago) y
+un pago contra el job de vencimiento, que termina en orden pagada o cancelada, nunca en una mezcla.
+
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,
 `OrderDelivered`, `OrderReturned`, `RefundRequested` y `StockAdjusted` (cada cambio de existencias:
 ingreso, retiro, despacho y reingreso por retracto).

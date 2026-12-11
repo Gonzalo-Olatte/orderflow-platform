@@ -17,8 +17,11 @@ from typing import Any, Self
 from orders_inventory.application.correlation import current_request_id
 from orders_inventory.application.ports import (
     DuplicateAggregateError,
+    GatewayPayment,
     IdempotencyRecord,
+    InvalidPaymentTokenError,
     OutboxMessage,
+    PaymentRecord,
     PublishError,
 )
 from orders_inventory.domain.aggregate import AggregateRoot
@@ -48,6 +51,7 @@ class InMemoryStore:
     orders: dict[OrderId, Order] = field(default_factory=dict)
     carts: dict[CartId, Cart] = field(default_factory=dict)
     idempotency_keys: dict[str, IdempotencyRecord] = field(default_factory=dict)
+    payments: dict[str, PaymentRecord] = field(default_factory=dict)
     outbox: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -183,6 +187,54 @@ class InMemoryIdempotencyKeyRepository:
             )
 
 
+class InMemoryPaymentRepository:
+    def __init__(self, stored: dict[str, PaymentRecord] | None = None) -> None:
+        self._stored = {} if stored is None else stored
+        self.added: dict[str, PaymentRecord] = {}
+        self.claimed: list[str] = []
+
+    def claim(self, payment_ref: str) -> PaymentRecord | None:
+        self.claimed.append(payment_ref)
+        return self._stored.get(payment_ref)
+
+    def add(self, record: PaymentRecord) -> None:
+        if record.payment_ref in self.added:
+            raise PersistenceUsageError(
+                f"El pago {record.payment_ref} ya existe en esta unidad de trabajo"
+            )
+        self.added[record.payment_ref] = record
+
+    def validate(self) -> None:
+        if any(ref in self._stored for ref in self.added):
+            raise DuplicateAggregateError("El pago ya existe")
+
+    def save(self) -> None:
+        self._stored.update(self.added)
+
+
+class FakePaymentGateway:
+    """Pasarela de prueba: cada token conocido tiene su resultado; registra las consultas."""
+
+    def __init__(self, payments: dict[str, GatewayPayment] | None = None) -> None:
+        self.payments = {} if payments is None else payments
+        self.committed: list[str] = []
+
+    def approve(self, token: str, payment_ref: str | None = None) -> str:
+        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", approved=True)
+        return token
+
+    def reject(self, token: str, payment_ref: str | None = None) -> str:
+        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", approved=False)
+        return token
+
+    def commit(self, token: str) -> GatewayPayment:
+        self.committed.append(token)
+        payment = self.payments.get(token)
+        if payment is None:
+            raise InvalidPaymentTokenError(f"La pasarela no reconoce el token {token!r}")
+        return payment
+
+
 class RecordingEventPublisher:
     """Confirma todo lo que recibe, salvo los ``event_id`` en ``failing``."""
 
@@ -252,6 +304,7 @@ class InMemoryUnitOfWork:
         self.orders = InMemoryOrderRepository(self.store.orders)
         self.carts = InMemoryCartRepository(self.store.carts)
         self.idempotency_keys = InMemoryIdempotencyKeyRepository(self.store.idempotency_keys)
+        self.payments = InMemoryPaymentRepository(self.store.payments)
 
     def __enter__(self) -> Self:
         self._start()
@@ -271,6 +324,7 @@ class InMemoryUnitOfWork:
             orders = self.orders.validate()
             carts = self.carts.validate()
             self.idempotency_keys.validate()
+            self.payments.validate()
         except DuplicateAggregateError:
             self.rollback()
             raise
@@ -286,6 +340,7 @@ class InMemoryUnitOfWork:
         self.orders.save(orders)
         self.carts.save(carts)
         self.idempotency_keys.save()
+        self.payments.save()
         self.commits += 1
         self._start()
 

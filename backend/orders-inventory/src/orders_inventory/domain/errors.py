@@ -86,3 +86,7 @@ class OrderNotFoundError(DomainError):
 
 class CartNotFoundError(DomainError):
     """Se referencia un carrito que no existe."""
+
+
+class PaymentConflictError(DomainError):
+    """La referencia de pago ya está registrada para otra orden."""

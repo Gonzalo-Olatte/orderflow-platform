@@ -12,7 +12,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy import Engine
 
-from orders_inventory.application.ports import UnitOfWork
+from orders_inventory.application.ports import PaymentGateway, UnitOfWork
 from orders_inventory.infrastructure.persistence.database import create_database_engine
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 
@@ -42,3 +42,11 @@ def unit_of_work(request: Request) -> UnitOfWork:
 
 
 Uow = Annotated[UnitOfWork, Depends(unit_of_work)]
+
+
+def payment_gateway(request: Request) -> PaymentGateway:
+    gateway: PaymentGateway = request.app.state.payment_gateway
+    return gateway
+
+
+Gateway = Annotated[PaymentGateway, Depends(payment_gateway)]

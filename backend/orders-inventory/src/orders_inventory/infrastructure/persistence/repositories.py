@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Select, Table, delete, func, insert, select, update
 
-from orders_inventory.application.ports import IdempotencyRecord
+from orders_inventory.application.ports import IdempotencyRecord, PaymentRecord
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
@@ -27,6 +27,8 @@ from orders_inventory.infrastructure.persistence.mappers import (
     idempotency_values,
     order_from_rows,
     order_values,
+    payment_record_from_row,
+    payment_values,
     product_from_row,
     product_values,
 )
@@ -42,6 +44,7 @@ ORDER_LINES: Table = metadata.tables["order_lines"]
 CARTS: Table = metadata.tables["carts"]
 CART_ITEMS: Table = metadata.tables["cart_items"]
 IDEMPOTENCY_KEYS: Table = metadata.tables["idempotency_keys"]
+PAYMENTS: Table = metadata.tables["payments"]
 
 
 def _one(connection: Connection, statement: Select[Any]) -> Row | None:
@@ -266,4 +269,37 @@ class SqlIdempotencyKeyRepository:
             self._connection.execute(
                 insert(IDEMPOTENCY_KEYS),
                 [idempotency_values(record) for record in self._added.values()],
+            )
+
+
+class SqlPaymentRepository:
+    """Confirmaciones de pago, serializadas por referencia como las claves de idempotencia.
+
+    ``claim`` toma ``pg_advisory_xact_lock`` sobre un hash de ``payment:<referencia>`` (el
+    prefijo separa este espacio del de las claves de idempotencia) antes de leerla: una
+    confirmación repetida espera a la primera y luego lee lo que registró. La restricción
+    única de ``payments.payment_ref`` sigue siendo la garantía final.
+    """
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+        self._added: dict[str, PaymentRecord] = {}
+
+    def claim(self, payment_ref: str) -> PaymentRecord | None:
+        lock_key = func.hashtextextended(f"payment:{payment_ref}", 0)
+        self._connection.execute(select(func.pg_advisory_xact_lock(lock_key)))
+        row = _one(self._connection, select(PAYMENTS).where(PAYMENTS.c.payment_ref == payment_ref))
+        return None if row is None else payment_record_from_row(row)
+
+    def add(self, record: PaymentRecord) -> None:
+        if record.payment_ref in self._added:
+            raise PersistenceUsageError(
+                f"El pago {record.payment_ref} ya existe en esta unidad de trabajo"
+            )
+        self._added[record.payment_ref] = record
+
+    def flush(self) -> None:
+        if self._added:
+            self._connection.execute(
+                insert(PAYMENTS), [payment_values(record) for record in self._added.values()]
             )

@@ -7,6 +7,7 @@ La documentación OpenAPI queda en ``/docs`` (Swagger UI) y ``/openapi.json``.
 from fastapi import FastAPI
 
 from orders_inventory import __version__
+from orders_inventory.application.ports import PaymentGateway
 from orders_inventory.domain.cart import CartPolicy
 from orders_inventory.domain.order import OrderPolicy
 from orders_inventory.infrastructure.api import carts, orders, products
@@ -20,6 +21,7 @@ from orders_inventory.infrastructure.observability.json_logging import configure
 from orders_inventory.infrastructure.observability.request_logging import (
     RequestLoggingMiddleware,
 )
+from orders_inventory.infrastructure.payments import SimulatedWebpay
 
 DESCRIPTION = """
 Núcleo transaccional de OrderFlow: catálogo, stock, carrito y órdenes sin sobreventa.
@@ -27,6 +29,9 @@ Núcleo transaccional de OrderFlow: catálogo, stock, carrito y órdenes sin sob
 Los errores de dominio responden `{"error": tipo, "detail": mensaje}` con 400, 404, 409, 410
 o 422; los de validación del esquema, 422 con el formato estándar de FastAPI. Comprar un
 carrito con precios desactualizados responde 409 con la lista de cambios en `changes`.
+
+El pago usa una pasarela simulada con la forma del *commit* de Webpay. Un pago tardío o
+duplicado responde 202: la orden no cambia y se pide devolver ese pago (`RefundRequested`).
 """
 
 
@@ -34,12 +39,13 @@ def create_app(
     unit_of_work: UnitOfWorkFactory | None = None,
     policy: OrderPolicy | None = None,
     cart: CartPolicy | None = None,
+    gateway: PaymentGateway | None = None,
 ) -> FastAPI:
     """Arma la aplicación.
 
-    Por defecto usa PostgreSQL (``POSTGRES_*``), la ``OrderPolicy`` de ``ORDER_*`` y la
-    ``CartPolicy`` de ``CART_TTL_MINUTES``; las políticas se leen al arrancar, así un valor
-    inválido detiene el servicio de inmediato.
+    Por defecto usa PostgreSQL (``POSTGRES_*``), la ``OrderPolicy`` de ``ORDER_*``, la
+    ``CartPolicy`` de ``CART_TTL_MINUTES`` y la pasarela simulada (``SimulatedWebpay``); las
+    políticas se leen al arrancar, así un valor inválido detiene el servicio de inmediato.
     """
     configure_logging()
     app = FastAPI(
@@ -48,6 +54,7 @@ def create_app(
     app.state.unit_of_work = unit_of_work or postgres_unit_of_work()
     app.state.order_policy = policy or order_policy()
     app.state.cart_policy = cart or cart_policy()
+    app.state.payment_gateway = gateway or SimulatedWebpay()
     app.add_middleware(RequestLoggingMiddleware)
     register_error_handlers(app)
     app.include_router(products.router)
