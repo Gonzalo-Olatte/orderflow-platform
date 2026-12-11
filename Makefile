@@ -9,7 +9,7 @@ export
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate relay lint format test test-unit test-integration mutation
+.PHONY: help up down migrate seed relay lint format test test-unit test-integration mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -22,6 +22,9 @@ down: ## Detiene la infraestructura (los volúmenes se conservan)
 
 migrate: ## Aplica las migraciones de orders-inventory a la base configurada en .env (POSTGRES_*)
 	cd backend/orders-inventory && uv run alembic upgrade head
+
+seed: ## Carga productos y stock de ejemplo en orders-inventory (repetible; requiere make migrate)
+	cd backend/orders-inventory && uv run orders-inventory-seed
 
 relay: ## Publica en RabbitMQ los eventos del outbox de orders-inventory (Ctrl+C para detener)
 	cd backend/orders-inventory && uv run orders-inventory-relay
