@@ -13,6 +13,7 @@ identidad, así que ``cargado == guardado`` no probaría nada.
 import copy
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -21,6 +22,8 @@ from orders_inventory.application.correlation import bind_request_id, unbind_req
 from orders_inventory.application.ports import (
     DuplicateAggregateError,
     IdempotencyRecord,
+    PaymentRecord,
+    PaymentResult,
     UnitOfWork,
 )
 from orders_inventory.domain.cart import Cart, CartId, CartPolicy
@@ -60,6 +63,13 @@ def tshirt(on_hand: int = 5, reserved: int = 0) -> Product:
 
 def mug() -> Product:
     return Product(MUG, "Taza", clp("4990"), Stock(Quantity(10), Quantity(0)))
+
+
+CAP = Sku("CAP-009")
+
+
+def cap() -> Product:
+    return Product(CAP, "Gorro", clp("7990"), Stock(Quantity(3), Quantity(0)))
 
 
 def new_order() -> Order:
@@ -112,6 +122,12 @@ def key_record(
 ) -> IdempotencyRecord:
     response = body if body is not None else {"order_id": order_id, "lines": [{"sku": "MUG-002"}]}
     return IdempotencyRecord(key, "a" * 64, 201, response, order_id)
+
+
+def payment_record(
+    order: Order, ref: str = "WP-1", result: PaymentResult = PaymentResult.ACCEPTED
+) -> PaymentRecord:
+    return PaymentRecord(ref, str(order.id.value), Decimal("19970"), "CLP", result, NOW)
 
 
 class UnitOfWorkContract:
@@ -328,6 +344,59 @@ class UnitOfWorkContract:
             assert uow.idempotency_keys.claim("pedido-1") == key_record("pedido-1")
         with new_uow() as uow:
             assert uow.products.get(MUG) is None
+
+    # Pagos
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_payment_is_saved_with_its_order(self, new_uow: NewUow):
+        order = new_order()
+        accepted = payment_record(order)
+        refunded = payment_record(order, "WP-2", PaymentResult.REFUND_REQUESTED)
+        with new_uow() as uow:
+            assert uow.payments.claim("WP-1") is None
+            uow.orders.add(order)
+            uow.payments.add(accepted)
+            uow.payments.add(refunded)
+            uow.commit()
+        with new_uow() as uow:
+            assert uow.payments.claim("WP-1") == accepted
+            assert uow.payments.claim("WP-2") == refunded
+            assert uow.payments.claim("WP-3") is None
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_discarded_payment_is_not_saved(self, new_uow: NewUow):
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.commit()
+        with new_uow() as uow:
+            uow.payments.add(payment_record(order))
+        with new_uow() as uow:
+            assert uow.payments.claim("WP-1") is None
+
+    def test_adding_a_payment_twice_in_one_unit_of_work_is_refused(self, new_uow: NewUow):
+        order = new_order()
+        with new_uow() as uow:
+            uow.payments.add(payment_record(order))
+            with pytest.raises(PersistenceUsageError, match="ya existe"):
+                uow.payments.add(payment_record(order))
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_stored_payment_cannot_be_saved_again(self, new_uow: NewUow):
+        """La restricción UNIQUE de la referencia: la segunda escritura falla sin guardar nada."""
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.payments.add(payment_record(order))
+            uow.commit()
+        with new_uow() as uow:
+            uow.products.add(cap())
+            uow.payments.add(payment_record(order, result=PaymentResult.REJECTED))
+            with pytest.raises(DuplicateAggregateError, match="El pago ya existe"):
+                uow.commit()
+            assert uow.payments.claim("WP-1") == payment_record(order)
+        with new_uow() as uow:
+            assert uow.products.get(CAP) is None
 
     # Órdenes
 

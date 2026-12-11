@@ -6,6 +6,7 @@ from orders_inventory.application.idempotency import (
     IdempotencyKeyReusedError,
     InvalidIdempotencyKeyError,
 )
+from orders_inventory.application.ports import InvalidPaymentTokenError
 from orders_inventory.domain import errors
 from orders_inventory.infrastructure.api.errors import STATUS_BY_ERROR, status_for
 
@@ -23,6 +24,9 @@ from orders_inventory.infrastructure.api.errors import STATUS_BY_ERROR, status_f
         (errors.CartNotFoundError, 404),
         (errors.InvalidCartStateError, 409),
         (errors.CartExpiredError, 410),
+        (errors.RetractPeriodExpiredError, 409),
+        (errors.PaymentConflictError, 409),
+        (InvalidPaymentTokenError, 422),
         (errors.InvalidCartError, 422),
         (IdempotencyKeyReusedError, 422),
         (errors.InvalidOrderError, 422),

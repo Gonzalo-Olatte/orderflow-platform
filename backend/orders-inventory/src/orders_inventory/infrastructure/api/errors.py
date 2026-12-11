@@ -22,8 +22,10 @@ from orders_inventory.domain.errors import (
     InvalidOrderTransitionError,
     InvalidStockOperationError,
     OrderNotFoundError,
+    PaymentConflictError,
     ProductAlreadyExistsError,
     ProductNotFoundError,
+    RetractPeriodExpiredError,
 )
 
 STATUS_BY_ERROR: dict[type[DomainError], int] = {
@@ -37,6 +39,8 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     ProductAlreadyExistsError: 409,
     InvalidCartStateError: 409,
     CartPriceChangedError: 409,
+    RetractPeriodExpiredError: 409,
+    PaymentConflictError: 409,
     CartExpiredError: 410,
     DomainError: 422,
 }

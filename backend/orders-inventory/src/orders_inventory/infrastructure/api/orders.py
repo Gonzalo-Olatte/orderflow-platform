@@ -1,13 +1,22 @@
-"""Rutas de las órdenes: crear (con ``Idempotency-Key``), consultar y cancelar."""
+"""Rutas de las órdenes: crear (con ``Idempotency-Key``), consultar, cancelar y su ciclo de
+vida (pago, despacho, entrega y retracto)."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Request, status
+from fastapi import APIRouter, Header, Request, Response, status
 
+from orders_inventory.application.ports import PaymentResult
 from orders_inventory.application.use_cases import orders
-from orders_inventory.infrastructure.api.dependencies import Uow
-from orders_inventory.infrastructure.api.errors import error_responses
-from orders_inventory.infrastructure.api.schemas import CancellationIn, OrderIn, OrderOut
+from orders_inventory.infrastructure.api.dependencies import Gateway, Uow
+from orders_inventory.infrastructure.api.errors import ErrorResponse, error_responses
+from orders_inventory.infrastructure.api.schemas import (
+    CancellationIn,
+    DispatchIn,
+    OrderIn,
+    OrderOut,
+    PaymentIn,
+    PaymentOut,
+)
 
 router = APIRouter(prefix="/orders", tags=["órdenes"])
 
@@ -60,3 +69,68 @@ def get_order(order_id: str, uow: Uow) -> orders.OrderView:
 def cancel_order(order_id: str, body: CancellationIn, uow: Uow) -> orders.OrderView:
     """Cancela y libera la reserva; 409 si ya estaba cancelada o en un estado que no lo permite."""
     return orders.cancel_order(uow, orders.CancelOrder(order_id=order_id, reason=body.reason))
+
+
+@router.post(
+    "/{order_id}/payment",
+    response_model=PaymentOut,
+    responses={
+        202: {
+            "model": PaymentOut,
+            "description": (
+                "Pago tardío o duplicado: la orden no cambia y se pide devolverlo (RefundRequested)"
+            ),
+        },
+        **error_responses(404, 409, 422),
+        409: {
+            "model": ErrorResponse,
+            "description": "El pago es de otra orden, o su referencia ya se registró para otra",
+        },
+    },
+)
+def confirm_payment(
+    order_id: str, body: PaymentIn, response: Response, uow: Uow, gateway: Gateway
+) -> orders.PaymentView:
+    """Confirma con la pasarela el token del cliente y aplica el resultado a la orden.
+
+    200 si el pago se aplicó (AWAITING_DISPATCH) o se rechazó (la orden se cancela y libera su
+    reserva); 202 si llegó tarde o la orden ya estaba pagada con otro pago (se pide el
+    reembolso). Repetir la misma confirmación devuelve el resultado ya registrado. 422 si la
+    pasarela no reconoce el token.
+    """
+    view = orders.confirm_payment(
+        uow, gateway, orders.ConfirmPayment(order_id=order_id, token=body.token)
+    )
+    if view.result == PaymentResult.REFUND_REQUESTED:
+        response.status_code = status.HTTP_202_ACCEPTED
+    return view
+
+
+@router.post(
+    "/{order_id}/dispatch", response_model=OrderOut, responses=error_responses(404, 409, 422)
+)
+def dispatch_order(order_id: str, body: DispatchIn, uow: Uow) -> orders.OrderView:
+    """Entrega la orden pagada al courier (IN_DISPATCH): sus unidades salen de la bodega."""
+    command = orders.DispatchOrder(
+        order_id=order_id, courier=body.courier, tracking_number=body.tracking_number
+    )
+    return orders.dispatch_order(uow, command)
+
+
+@router.post(
+    "/{order_id}/deliver", response_model=OrderOut, responses=error_responses(404, 409, 422)
+)
+def deliver_order(order_id: str, request: Request, uow: Uow) -> orders.OrderView:
+    """Marca la orden entregada (DELIVERED) y fija ``retract_until`` según la política."""
+    return orders.deliver_order(uow, order_id, request.app.state.order_policy)
+
+
+@router.post(
+    "/{order_id}/retract", response_model=OrderOut, responses=error_responses(404, 409, 422)
+)
+def retract_order(order_id: str, uow: Uow) -> orders.OrderView:
+    """Acepta el retracto (RETURNED): reingresa las unidades y pide el reembolso.
+
+    409 si el plazo de retracto terminó o la orden no está entregada.
+    """
+    return orders.retract_order(uow, order_id)

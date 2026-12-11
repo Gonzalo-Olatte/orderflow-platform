@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from orders_inventory.application.ports import IdempotencyRecord
+from orders_inventory.application.ports import IdempotencyRecord, PaymentRecord, PaymentResult
 from orders_inventory.domain.cart import Cart, CartId, CartItem, CartStatus
 from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import (
@@ -232,4 +232,29 @@ def idempotency_record_from_row(row: Row) -> IdempotencyRecord:
         response_status=row["response_status"],
         response_body=row["response_body"],
         order_id=None if order_id is None else str(order_id),
+    )
+
+
+# Pagos
+
+
+def payment_values(record: PaymentRecord) -> Values:
+    return {
+        "payment_ref": record.payment_ref,
+        "order_id": uuid.UUID(record.order_id),
+        "amount": record.amount,
+        "currency": record.currency,
+        "outcome": record.result.value,
+        "received_at": record.received_at,
+    }
+
+
+def payment_record_from_row(row: Row) -> PaymentRecord:
+    return PaymentRecord(
+        payment_ref=row["payment_ref"],
+        order_id=str(row["order_id"]),
+        amount=row["amount"],
+        currency=row["currency"],
+        result=PaymentResult(row["outcome"]),
+        received_at=row["received_at"],
     )

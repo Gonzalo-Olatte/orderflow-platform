@@ -77,6 +77,51 @@ class OrderOut(BaseModel):
     total: str
     currency: str
     pay_until: datetime = Field(description="Hasta cuándo se mantiene la reserva sin pago (UTC)")
+    payment_ref: str | None = Field(
+        default=None, description="Referencia del pago aplicado, si la orden está pagada"
+    )
+    courier: str | None = Field(default=None, description="Courier, desde el despacho")
+    tracking_number: str | None = Field(default=None, description="Seguimiento del courier")
+    retract_until: datetime | None = Field(
+        default=None,
+        description="Fin del plazo de retracto (UTC), desde la entrega; el último día se cuenta "
+        "en la zona horaria legal de la tienda",
+    )
+    cancel_reason: str | None = Field(
+        default=None,
+        description="PAYMENT_REJECTED, PAYMENT_EXPIRED, CUSTOMER o STORE, si se canceló",
+    )
+
+
+class PaymentIn(BaseModel):
+    token: str = Field(
+        max_length=128,
+        description=(
+            "Token de la transacción con que el cliente vuelve de la pasarela. En la pasarela "
+            "simulada es el id de la orden, opcionalmente seguido de -sufijo; con el prefijo "
+            "RECHAZO- es un pago rechazado"
+        ),
+        examples=["5f0c8e9a-3b1d-4c2e-9f7a-1d2e3f4a5b6c-intento-1"],
+    )
+
+
+class PaymentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    result: str = Field(
+        description=(
+            "ACCEPTED (orden pagada), REJECTED (pago rechazado: la orden se cancela si esperaba "
+            "pago) o REFUND_REQUESTED (pago tardío o duplicado: se pide devolverlo)"
+        ),
+        examples=["ACCEPTED"],
+    )
+    payment_ref: str = Field(description="Referencia del pago en la pasarela")
+    order: OrderOut
+
+
+class DispatchIn(BaseModel):
+    courier: str = Field(max_length=80, examples=["Chilexpress"])
+    tracking_number: str = Field(max_length=80, examples=["CX123456789"])
 
 
 class CartItemIn(BaseModel):

@@ -20,11 +20,18 @@ segunda ya la ve cancelada, así que el stock se libera una sola vez.
 con ``SELECT ... FOR UPDATE SKIP LOCKED`` (varios procesos se reparten las vencidas sin tomar
 la misma) y después bloquea sus productos en una sola consulta ordenada por SKU, el mismo
 orden que usan la creación y la cancelación.
+
+El ciclo de vida sigue con ``confirm_payment``, ``dispatch_order``, ``deliver_order`` y
+``retract_order``; todos bloquean primero la orden y, si mueven stock, después sus productos.
+``confirm_payment`` consulta la pasarela antes de abrir la transacción y registra cada
+confirmación en ``payments`` por su referencia: repetir la misma confirmación devuelve lo
+registrado la primera vez, sin aplicar el pago dos veces ni pedir dos reembolsos.
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from orders_inventory.application.idempotency import (
@@ -35,12 +42,28 @@ from orders_inventory.application.idempotency import (
 from orders_inventory.application.ports import (
     DuplicateAggregateError,
     IdempotencyRecord,
+    PaymentGateway,
+    PaymentRecord,
+    PaymentResult,
     UnitOfWork,
 )
 from orders_inventory.application.use_case_logging import logged_use_case
 from orders_inventory.domain import services
-from orders_inventory.domain.errors import InvalidOrderError, OrderNotFoundError
-from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderPolicy
+from orders_inventory.domain.errors import (
+    InvalidOrderError,
+    OrderNotFoundError,
+    PaymentConflictError,
+)
+from orders_inventory.domain.order import (
+    CancelReason,
+    Order,
+    OrderId,
+    OrderPolicy,
+    OrderStatus,
+    PaymentOutcome,
+    Shipment,
+)
+from orders_inventory.domain.product import Product
 from orders_inventory.domain.services import place_order
 from orders_inventory.domain.value_objects import Quantity, Sku
 
@@ -87,7 +110,12 @@ class OrderLineView:
 
 @dataclass(frozen=True, slots=True)
 class OrderView:
-    """Una orden lista para responder: estado, líneas con su precio congelado y plazo de pago."""
+    """Una orden lista para responder: estado, líneas con su precio congelado y plazos.
+
+    Los datos del ciclo de vida (pago, despacho, plazo de retracto y motivo de cancelación)
+    son opcionales: las respuestas guardadas con una ``Idempotency-Key`` antes de que
+    existieran se siguen leyendo sin ellos.
+    """
 
     order_id: str
     status: str
@@ -95,6 +123,11 @@ class OrderView:
     total: str
     currency: str
     pay_until: datetime
+    payment_ref: str | None = None
+    courier: str | None = None
+    tracking_number: str | None = None
+    retract_until: datetime | None = None
+    cancel_reason: str | None = None
 
     @classmethod
     def of(cls, order: Order) -> "OrderView":
@@ -113,6 +146,11 @@ class OrderView:
             total=str(order.total.amount),
             currency=order.currency,
             pay_until=order.pay_until,
+            payment_ref=order.payment_ref,
+            courier=None if order.shipment is None else order.shipment.courier,
+            tracking_number=None if order.shipment is None else order.shipment.tracking_number,
+            retract_until=order.retract_until,
+            cancel_reason=None if order.cancel_reason is None else order.cancel_reason.value,
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -131,6 +169,11 @@ class OrderView:
             "total": self.total,
             "currency": self.currency,
             "pay_until": self.pay_until.isoformat(),
+            "payment_ref": self.payment_ref,
+            "courier": self.courier,
+            "tracking_number": self.tracking_number,
+            "retract_until": None if self.retract_until is None else self.retract_until.isoformat(),
+            "cancel_reason": self.cancel_reason,
         }
 
     @classmethod
@@ -142,7 +185,16 @@ class OrderView:
             total=body["total"],
             currency=body["currency"],
             pay_until=datetime.fromisoformat(body["pay_until"]),
+            payment_ref=body.get("payment_ref"),
+            courier=body.get("courier"),
+            tracking_number=body.get("tracking_number"),
+            retract_until=_optional_moment(body.get("retract_until")),
+            cancel_reason=body.get("cancel_reason"),
         )
+
+
+def _optional_moment(raw: str | None) -> datetime | None:
+    return None if raw is None else datetime.fromisoformat(raw)
 
 
 def replay(stored: IdempotencyRecord, body_hash: str) -> OrderView:
@@ -188,6 +240,17 @@ def create_order(
     return view
 
 
+def _locked_order(uow: UnitOfWork, order_id: OrderId) -> Order:
+    order = uow.orders.get_for_update(order_id)
+    if order is None:
+        raise OrderNotFoundError(f"No existe la orden {order_id}")
+    return order
+
+
+def _locked_products(uow: UnitOfWork, order: Order) -> dict[Sku, Product]:
+    return uow.products.get_many_for_update(line.sku for line in order.lines)
+
+
 MANUAL_CANCEL_REASONS = (CancelReason.CUSTOMER, CancelReason.STORE)
 
 
@@ -216,10 +279,8 @@ def cancel_order(uow: UnitOfWork, command: CancelOrder) -> OrderView:
     order_id = OrderId.parse(command.order_id)
     reason = _manual_reason(command.reason)
     with uow:
-        order = uow.orders.get_for_update(order_id)
-        if order is None:
-            raise OrderNotFoundError(f"No existe la orden {order_id}")
-        products = uow.products.get_many_for_update(line.sku for line in order.lines)
+        order = _locked_order(uow, order_id)
+        products = _locked_products(uow, order)
         services.cancel_order(order, products, reason)
         uow.commit()
     return OrderView.of(order)
@@ -256,4 +317,154 @@ def get_order(uow: UnitOfWork, order_id: str) -> OrderView:
         order = uow.orders.get(parsed)
     if order is None:
         raise OrderNotFoundError(f"No existe la orden {parsed}")
+    return OrderView.of(order)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConfirmPayment:
+    """El cliente volvió de la pasarela con el token de su transacción."""
+
+    order_id: str
+    token: str
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentView:
+    """Qué se hizo con la confirmación y cómo quedó la orden."""
+
+    result: str
+    payment_ref: str
+    order: OrderView
+
+
+_RESULT_OF_OUTCOME = {
+    PaymentOutcome.ACCEPTED: PaymentResult.ACCEPTED,
+    PaymentOutcome.ALREADY_APPLIED: PaymentResult.ACCEPTED,
+    PaymentOutcome.REFUND_REQUESTED: PaymentResult.REFUND_REQUESTED,
+}
+
+
+def _apply_payment(
+    uow: UnitOfWork, order: Order, payment_ref: str, approved: bool, now: datetime
+) -> PaymentResult:
+    if approved:
+        # ALREADY_APPLIED solo ocurre si la orden quedó pagada con esta referencia sin que se
+        # registrara (por ejemplo, datos cargados a mano): se registra como aceptado.
+        return _RESULT_OF_OUTCOME[order.confirm_payment(payment_ref, now)]
+    if order.status is OrderStatus.PENDING_PAYMENT:
+        # Un rechazo cancela la orden (regla del dominio): otro intento requiere otra orden.
+        # Si el plazo de pago ya pasó, la cancelación es por vencimiento, como haría el job.
+        products = _locked_products(uow, order)
+        if order.payment_expired(now):
+            services.expire_order(order, products, now)
+        else:
+            services.reject_payment(order, products)
+    # Un rechazo sobre una orden que ya no espera pago no mueve dinero: solo se registra.
+    return PaymentResult.REJECTED
+
+
+@logged_use_case("confirm_payment")
+def confirm_payment(
+    uow: UnitOfWork, gateway: PaymentGateway, command: ConfirmPayment, clock: Clock = utc_now
+) -> PaymentView:
+    """Aplica el resultado de la pasarela a la orden, una sola vez por referencia de pago.
+
+    Aprobado y a tiempo: la orden pasa a AWAITING_DISPATCH (``OrderPaid``). Aprobado pero
+    tarde, o sobre una orden ya pagada con otra referencia: la orden no cambia y se registra
+    ``RefundRequested``. Rechazado: la orden se cancela y libera su reserva. La misma
+    referencia otra vez devuelve el resultado registrado sin cambiar nada. Un pago creado
+    para otra orden, o una referencia ya registrada para otra, lanza ``PaymentConflictError``
+    sin registrar nada. El instante del pago se toma con la orden ya bloqueada.
+    """
+    order_id = OrderId.parse(command.order_id)
+    with uow:
+        # Una orden inexistente se rechaza antes de pedirle a la pasarela que cobre.
+        if uow.orders.get(order_id) is None:
+            raise OrderNotFoundError(f"No existe la orden {order_id}")
+    payment = gateway.commit(command.token)
+    with uow:
+        stored = uow.payments.claim(payment.payment_ref)
+        order = _locked_order(uow, order_id)
+        if stored is not None:
+            return _replay_payment(stored, order)
+        if payment.order_id != str(order_id):
+            raise PaymentConflictError(
+                f"El pago {payment.payment_ref} corresponde a la orden {payment.order_id}, "
+                f"no a {order_id}"
+            )
+        now = clock()
+        result = _apply_payment(uow, order, payment.payment_ref, payment.approved, now)
+        uow.payments.add(
+            PaymentRecord(
+                payment_ref=payment.payment_ref,
+                order_id=str(order_id),
+                # Un pago rechazado no cobró nada.
+                amount=Decimal(0) if result is PaymentResult.REJECTED else order.total.amount,
+                currency=order.currency,
+                result=result,
+                received_at=now,
+            )
+        )
+        try:
+            uow.commit()
+        except DuplicateAggregateError:
+            # Respaldo de la restricción única: otra confirmación registró la referencia primero.
+            stored = uow.payments.claim(payment.payment_ref)
+            if stored is None:
+                raise
+            return _replay_payment(stored, _locked_order(uow, order_id))
+    return PaymentView(result.value, payment.payment_ref, OrderView.of(order))
+
+
+def _replay_payment(stored: PaymentRecord, order: Order) -> PaymentView:
+    if stored.order_id != str(order.id):
+        raise PaymentConflictError(
+            f"El pago {stored.payment_ref} ya está registrado para otra orden"
+        )
+    return PaymentView(stored.result.value, stored.payment_ref, OrderView.of(order))
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DispatchOrder:
+    order_id: str
+    courier: str
+    tracking_number: str
+
+
+@logged_use_case("dispatch_order")
+def dispatch_order(uow: UnitOfWork, command: DispatchOrder) -> OrderView:
+    """Entrega la orden pagada al courier: pasa a IN_DISPATCH y consume su reserva."""
+    order_id = OrderId.parse(command.order_id)
+    shipment = Shipment(courier=command.courier, tracking_number=command.tracking_number)
+    with uow:
+        order = _locked_order(uow, order_id)
+        services.dispatch_order(order, _locked_products(uow, order), shipment)
+        uow.commit()
+    return OrderView.of(order)
+
+
+@logged_use_case("deliver_order")
+def deliver_order(
+    uow: UnitOfWork, order_id: str, policy: OrderPolicy, clock: Clock = utc_now
+) -> OrderView:
+    """Marca la orden entregada y fija su plazo de retracto según ``policy``."""
+    parsed = OrderId.parse(order_id)
+    with uow:
+        order = _locked_order(uow, parsed)
+        order.deliver(clock(), policy)
+        uow.commit()
+    return OrderView.of(order)
+
+
+@logged_use_case("retract_order")
+def retract_order(uow: UnitOfWork, order_id: str, clock: Clock = utc_now) -> OrderView:
+    """Acepta el retracto dentro del plazo: reingresa las unidades y pide el reembolso.
+
+    Fuera de plazo, ``RetractPeriodExpiredError`` sin cambios.
+    """
+    parsed = OrderId.parse(order_id)
+    with uow:
+        order = _locked_order(uow, parsed)
+        services.retract_order(order, _locked_products(uow, order), clock())
+        uow.commit()
     return OrderView.of(order)

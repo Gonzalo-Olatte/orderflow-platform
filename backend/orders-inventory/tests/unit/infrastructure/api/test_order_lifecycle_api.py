@@ -1,0 +1,216 @@
+"""Rutas del ciclo de vida de la orden sobre la unidad de trabajo en memoria."""
+
+from datetime import datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+
+from orders_inventory.domain.order import OrderId, OrderPolicy
+from orders_inventory.infrastructure.api.app import create_app
+from orders_inventory.infrastructure.payments import SimulatedWebpay
+from tests.unit.application.fakes import FakePaymentGateway, InMemoryStore, InMemoryUnitOfWork
+
+SANTIAGO = ZoneInfo("America/Santiago")
+
+
+@pytest.fixture
+def gateway() -> FakePaymentGateway:
+    return FakePaymentGateway()
+
+
+@pytest.fixture
+def client(store: InMemoryStore, gateway: FakePaymentGateway) -> TestClient:
+    policy = OrderPolicy(legal_timezone=SANTIAGO)
+    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store), policy=policy, gateway=gateway)
+    return TestClient(app)
+
+
+@pytest.fixture
+def order_id(client: TestClient) -> str:
+    product = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
+    assert client.post("/products", json={**product, "initial_stock": 5}).status_code == 201
+    response = client.post(
+        "/orders",
+        json={"items": [{"sku": "TSH-001", "quantity": 2}]},
+        headers={"Idempotency-Key": "pedido-1"},
+    )
+    assert response.status_code == 201
+    order: str = response.json()["order_id"]
+    return order
+
+
+def pay(client: TestClient, order_id: str, token: str) -> Any:
+    return client.post(f"/orders/{order_id}/payment", json={"token": token})
+
+
+def dispatch(client: TestClient, order_id: str) -> Any:
+    body = {"courier": "Starken", "tracking_number": "ST-1"}
+    return client.post(f"/orders/{order_id}/dispatch", json=body)
+
+
+def stock(client: TestClient) -> tuple[int, int]:
+    product = client.get("/products/TSH-001").json()
+    return product["on_hand"], product["reserved"]
+
+
+def test_the_whole_lifecycle(client, gateway, order_id):
+    paid = pay(client, order_id, gateway.approve("tbk-ok", order_id, "WP-1"))
+    dispatched = dispatch(client, order_id)
+    stock_after_dispatch = stock(client)
+    delivered = client.post(f"/orders/{order_id}/deliver")
+    returned = client.post(f"/orders/{order_id}/retract")
+
+    assert paid.status_code == 200
+    assert paid.json()["result"] == "ACCEPTED"
+    assert paid.json()["payment_ref"] == "WP-1"
+    assert paid.json()["order"]["status"] == "AWAITING_DISPATCH"
+    assert dispatched.json()["status"] == "IN_DISPATCH"
+    assert (dispatched.json()["courier"], dispatched.json()["tracking_number"]) == (
+        "Starken",
+        "ST-1",
+    )
+    assert stock_after_dispatch == (3, 0)
+    assert delivered.status_code == 200
+    assert delivered.json()["status"] == "DELIVERED"
+    assert returned.json()["status"] == "RETURNED"
+    assert stock(client) == (5, 0)
+    assert client.get(f"/orders/{order_id}").json() == returned.json()
+
+
+def test_the_retract_deadline_ends_at_midnight_in_santiago(client, gateway, order_id):
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
+    dispatch(client, order_id)
+
+    order = client.post(f"/orders/{order_id}/deliver").json()
+
+    deadline = datetime.fromisoformat(order["retract_until"]).astimezone(SANTIAGO)
+    assert (deadline.hour, deadline.minute, deadline.second) == (0, 0, 0)
+    assert timedelta(days=10) < deadline - datetime.now(SANTIAGO) <= timedelta(days=11)
+
+
+def test_a_late_or_duplicate_payment_is_202(client, gateway, order_id):
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
+
+    duplicate = pay(client, order_id, gateway.approve("tbk-otro", order_id))
+
+    assert duplicate.status_code == 202
+    assert duplicate.json()["result"] == "REFUND_REQUESTED"
+    assert duplicate.json()["order"]["payment_ref"] == "ref-tbk-ok"
+
+
+def test_repeating_a_confirmation_repeats_its_answer(client, gateway, order_id):
+    token = gateway.approve("tbk-ok", order_id)
+    pay(client, order_id, token)
+    late = pay(client, order_id, gateway.approve("tbk-otro", order_id))
+
+    again_ok, again_late = pay(client, order_id, token), pay(client, order_id, "tbk-otro")
+
+    assert (again_ok.status_code, again_ok.json()["result"]) == (200, "ACCEPTED")
+    assert (again_late.status_code, again_late.json()) == (202, late.json())
+
+
+def test_a_rejected_payment_cancels_the_order(client, gateway, order_id):
+    response = pay(client, order_id, gateway.reject("tbk-no", order_id))
+
+    assert response.status_code == 200
+    assert response.json()["result"] == "REJECTED"
+    assert response.json()["order"]["cancel_reason"] == "PAYMENT_REJECTED"
+    assert stock(client) == (5, 0)
+
+
+def test_a_late_retract_is_409(client, store, gateway, order_id):
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
+    dispatch(client, order_id)
+    client.post(f"/orders/{order_id}/deliver")
+    order = store.orders[OrderId.parse(order_id)]
+    order._retract_until -= timedelta(days=30)  # el plazo ya terminó
+
+    response = client.post(f"/orders/{order_id}/retract")
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "RetractPeriodExpiredError"
+
+
+@pytest.mark.parametrize(
+    ("call", "status", "error"),
+    [
+        (lambda c, o: pay(c, o, "desconocido"), 422, "InvalidPaymentTokenError"),
+        (dispatch, 409, "InvalidOrderTransitionError"),
+        (lambda c, o: c.post(f"/orders/{o}/deliver"), 409, "InvalidOrderTransitionError"),
+        (lambda c, o: c.post(f"/orders/{o}/retract"), 409, "InvalidOrderTransitionError"),
+        (
+            lambda c, o: c.post(
+                f"/orders/{o}/dispatch", json={"courier": "", "tracking_number": "1"}
+            ),
+            422,
+            "InvalidOrderError",
+        ),
+        (lambda c, o: c.post(f"/orders/{OrderId.new()}/deliver"), 404, "OrderNotFoundError"),
+        (lambda c, o: c.post("/orders/no-es-uuid/retract"), 422, "InvalidOrderError"),
+    ],
+    ids=["token", "dispatch", "deliver", "retract", "empty-courier", "missing", "malformed"],
+)
+def test_errors(client, order_id, call, status, error):
+    response = call(client, order_id)
+
+    assert response.status_code == status
+    assert response.json()["error"] == error
+
+
+def test_a_reference_of_another_order_is_409(client, gateway, order_id):
+    other = client.post(
+        "/orders",
+        json={"items": [{"sku": "TSH-001", "quantity": 1}]},
+        headers={"Idempotency-Key": "pedido-2"},
+    ).json()["order_id"]
+    pay(client, other, gateway.approve("tbk-ok", other))
+
+    response = pay(client, order_id, "tbk-ok")
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "PaymentConflictError"
+
+
+def test_openapi_documents_the_lifecycle(client):
+    paths = client.get("/openapi.json").json()["paths"]
+
+    payment = paths["/orders/{order_id}/payment"]["post"]["responses"]
+    assert {"200", "202", "404", "409", "422"} <= set(payment)
+    for action in ("dispatch", "deliver", "retract"):
+        assert {"200", "404", "409", "422"} <= set(
+            paths[f"/orders/{{order_id}}/{action}"]["post"]["responses"]
+        )
+
+
+def test_the_default_gateway_is_the_simulated_webpay(store):
+    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store), policy=OrderPolicy())
+
+    assert isinstance(app.state.payment_gateway, SimulatedWebpay)
+
+
+def test_a_payment_of_another_order_is_409(client, gateway, order_id):
+    response = pay(client, order_id, gateway.approve("tbk-ajeno", str(OrderId.new())))
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "PaymentConflictError"
+
+
+def test_courier_and_tracking_number_fit_their_columns(client, gateway, order_id):
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
+    url = f"/orders/{order_id}/dispatch"
+
+    too_long = client.post(url, json={"courier": "C" * 81, "tracking_number": "1"})
+    tracking_too_long = client.post(url, json={"courier": "C", "tracking_number": "9" * 81})
+    widest = client.post(url, json={"courier": "C" * 80, "tracking_number": "9" * 80})
+
+    assert too_long.status_code == tracking_too_long.status_code == 422
+    assert widest.status_code == 200
+
+
+def test_a_token_longer_than_128_characters_is_422(client, order_id):
+    response = pay(client, order_id, "x" * 129)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "string_too_long"

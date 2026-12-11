@@ -16,15 +16,21 @@ Reglas que cumple toda implementación de los repositorios:
 - ``add`` de un agregado cuya clave ya está guardada (por ejemplo, otro proceso creó el mismo
   SKU) falla al confirmar con ``DuplicateAggregateError``: no se guarda nada y la unidad de
   trabajo sigue abierta con una transacción y repositorios nuevos, como tras ``rollback``.
+
+La pasarela de pago (``PaymentGateway``) es un puerto aparte: se consulta antes de abrir la
+unidad de trabajo, así una llamada de red lenta no mantiene bloqueos en la base.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
 from types import TracebackType
 from typing import Any, Protocol, Self
 
 from orders_inventory.domain.cart import Cart, CartId
+from orders_inventory.domain.errors import DomainError
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.value_objects import Sku
@@ -183,6 +189,79 @@ class Outbox(Protocol):
     def commit(self) -> None: ...
 
 
+class InvalidPaymentTokenError(DomainError):
+    """La pasarela no reconoce el token de la transacción."""
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayPayment:
+    """Resultado de una transacción según la pasarela.
+
+    ``payment_ref`` identifica el pago en la pasarela y es estable: confirmar dos veces la
+    misma transacción devuelve la misma referencia. ``order_id`` es la orden para la que se
+    creó la transacción (el ``buy_order`` de Webpay): un pago solo se aplica a esa orden. El
+    monto cobrado es el total de esa orden, que no cambia después de creada.
+    """
+
+    payment_ref: str
+    approved: bool
+    order_id: str
+
+
+class PaymentGateway(Protocol):
+    def commit(self, token: str) -> GatewayPayment:
+        """Confirma ante la pasarela la transacción del token y devuelve su resultado.
+
+        Equivale al *commit* de Webpay: la tienda recibe el token al volver el cliente y le
+        pregunta a la pasarela si el pago se aprobó. ``InvalidPaymentTokenError`` si la
+        pasarela no reconoce el token.
+
+        Límite conocido: si la pasarela cobra y luego falla la escritura en la base, el pago no
+        queda registrado; conciliarlo con la pasarela queda fuera de este puerto.
+        """
+        ...
+
+
+class PaymentResult(StrEnum):
+    """Qué se hizo con una confirmación de pago (columna ``payments.outcome``)."""
+
+    ACCEPTED = "ACCEPTED"
+    REJECTED = "REJECTED"
+    REFUND_REQUESTED = "REFUND_REQUESTED"
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentRecord:
+    """Una confirmación de pago recibida, aplicada o no.
+
+    ``amount`` es lo que cobró la pasarela: el total de la orden, o cero si se rechazó.
+    """
+
+    payment_ref: str
+    order_id: str
+    amount: Decimal
+    currency: str
+    result: PaymentResult
+    received_at: datetime
+
+
+class PaymentRepository(Protocol):
+    def claim(self, payment_ref: str) -> PaymentRecord | None:
+        """Toma la referencia hasta el fin de la transacción y devuelve lo registrado con ella.
+
+        Dos confirmaciones con la misma referencia se atienden de a una: la segunda espera a
+        que la primera confirme o revierta y después lee lo que la primera registró.
+        """
+        ...
+
+    def add(self, record: PaymentRecord) -> None:
+        """Registra la confirmación al confirmar la unidad de trabajo.
+
+        Si la referencia ya estaba registrada, ``commit`` falla con ``DuplicateAggregateError``.
+        """
+        ...
+
+
 class UnitOfWork(Protocol):
     """Una transacción por caso de uso: todo se confirma o nada.
 
@@ -200,6 +279,9 @@ class UnitOfWork(Protocol):
 
     @property
     def idempotency_keys(self) -> IdempotencyKeyRepository: ...
+
+    @property
+    def payments(self) -> PaymentRepository: ...
 
     def __enter__(self) -> Self: ...
 
