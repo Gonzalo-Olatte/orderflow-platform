@@ -77,3 +77,44 @@ class OrderOut(BaseModel):
     total: str
     currency: str
     pay_until: datetime = Field(description="Hasta cuándo se mantiene la reserva sin pago (UTC)")
+
+
+class CartItemIn(BaseModel):
+    sku: str = Field(examples=["TSH-001"])
+    quantity: int = Field(description="Unidades a agregar; debe ser positiva", examples=[1])
+
+
+class QuantityIn(BaseModel):
+    quantity: int = Field(description="Nueva cantidad del ítem; al menos 1", examples=[3])
+
+
+class CartItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    sku: str
+    name: str
+    quantity: int
+    unit_price: str = Field(description="Precio que vio el cliente al agregarlo o aceptarlo")
+    currency: str
+    current_price: str = Field(description="Precio actual del catálogo")
+    current_currency: str
+    price_change: str | None = Field(
+        description=(
+            "UP si el precio subió, DOWN si bajó, CURRENCY si cambió de moneda; null si sigue igual"
+        ),
+        examples=["UP"],
+    )
+    subtotal: str = Field(description="Cantidad por el precio que vio el cliente")
+
+
+class CartOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    cart_id: str
+    status: str = Field(examples=["ACTIVE"], description="ACTIVE o CHECKED_OUT")
+    items: list[CartItemOut]
+    total: str | None = Field(description="Suma con los precios que vio el cliente; null si vacío")
+    currency: str | None
+    expires_at: datetime = Field(description="Vence si no cambia antes de este instante (UTC)")
+    order_id: str | None = Field(description="Orden que generó la compra, si ya se compró")
+    price_changes: bool = Field(description="Hay precios que aceptar antes de comprar")

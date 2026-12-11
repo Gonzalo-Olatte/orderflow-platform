@@ -20,6 +20,10 @@ from orders_inventory.infrastructure.api.errors import STATUS_BY_ERROR, status_f
         (errors.InvalidStockOperationError, 409),
         (errors.InvalidOrderTransitionError, 409),
         (errors.ProductAlreadyExistsError, 409),
+        (errors.CartNotFoundError, 404),
+        (errors.InvalidCartStateError, 409),
+        (errors.CartExpiredError, 410),
+        (errors.InvalidCartError, 422),
         (IdempotencyKeyReusedError, 422),
         (errors.InvalidOrderError, 422),
         (errors.InvalidSkuError, 422),
@@ -33,6 +37,10 @@ def test_each_domain_error_has_its_status(error, status):
     assert status_for(error("x")) == status
 
 
+def test_a_price_change_is_a_conflict():
+    assert status_for(errors.CartPriceChangedError("c-1", ())) == 409
+
+
 def test_an_unlisted_subclass_inherits_the_status_of_its_base():
     class OutOfStockAgain(errors.InsufficientStockError):
         pass
@@ -44,4 +52,4 @@ def test_an_unlisted_subclass_inherits_the_status_of_its_base():
 
 
 def test_the_table_only_uses_the_documented_statuses():
-    assert set(STATUS_BY_ERROR.values()) == {400, 404, 409, 422}
+    assert set(STATUS_BY_ERROR.values()) == {400, 404, 409, 410, 422}

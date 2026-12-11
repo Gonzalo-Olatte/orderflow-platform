@@ -145,7 +145,8 @@ class OrderView:
         )
 
 
-def _replay(stored: IdempotencyRecord, body_hash: str) -> OrderView:
+def replay(stored: IdempotencyRecord, body_hash: str) -> OrderView:
+    """La orden guardada con la clave; con otro cuerpo, ``IdempotencyKeyReusedError``."""
     if stored.request_hash != body_hash:
         raise IdempotencyKeyReusedError(
             f"La clave de idempotencia {stored.key} ya se usó con otro cuerpo"
@@ -168,7 +169,7 @@ def create_order(
     with uow:
         stored = uow.idempotency_keys.claim(key)
         if stored is not None:
-            return _replay(stored, body_hash)
+            return replay(stored, body_hash)
         products = uow.products.get_many_for_update(sku for sku, _ in items)
         order = place_order(OrderId.new(), items, products, clock(), policy)
         view = OrderView.of(order)
@@ -183,7 +184,7 @@ def create_order(
             stored = uow.idempotency_keys.claim(key)
             if stored is None:
                 raise
-            return _replay(stored, body_hash)
+            return replay(stored, body_hash)
     return view
 
 
