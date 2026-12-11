@@ -219,12 +219,12 @@ class FakePaymentGateway:
         self.payments = {} if payments is None else payments
         self.committed: list[str] = []
 
-    def approve(self, token: str, payment_ref: str | None = None) -> str:
-        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", approved=True)
+    def approve(self, token: str, order_id: str, payment_ref: str | None = None) -> str:
+        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", True, order_id)
         return token
 
-    def reject(self, token: str, payment_ref: str | None = None) -> str:
-        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", approved=False)
+    def reject(self, token: str, order_id: str, payment_ref: str | None = None) -> str:
+        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", False, order_id)
         return token
 
     def commit(self, token: str) -> GatewayPayment:

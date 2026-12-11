@@ -198,11 +198,14 @@ class GatewayPayment:
     """Resultado de una transacción según la pasarela.
 
     ``payment_ref`` identifica el pago en la pasarela y es estable: confirmar dos veces la
-    misma transacción devuelve la misma referencia.
+    misma transacción devuelve la misma referencia. ``order_id`` es la orden para la que se
+    creó la transacción (el ``buy_order`` de Webpay): un pago solo se aplica a esa orden. El
+    monto cobrado es el total de esa orden, que no cambia después de creada.
     """
 
     payment_ref: str
     approved: bool
+    order_id: str
 
 
 class PaymentGateway(Protocol):
@@ -212,6 +215,9 @@ class PaymentGateway(Protocol):
         Equivale al *commit* de Webpay: la tienda recibe el token al volver el cliente y le
         pregunta a la pasarela si el pago se aprobó. ``InvalidPaymentTokenError`` si la
         pasarela no reconoce el token.
+
+        Límite conocido: si la pasarela cobra y luego falla la escritura en la base, el pago no
+        queda registrado; conciliarlo con la pasarela queda fuera de este puerto.
         """
         ...
 

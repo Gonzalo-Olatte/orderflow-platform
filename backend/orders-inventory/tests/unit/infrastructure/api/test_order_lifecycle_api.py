@@ -56,7 +56,7 @@ def stock(client: TestClient) -> tuple[int, int]:
 
 
 def test_the_whole_lifecycle(client, gateway, order_id):
-    paid = pay(client, order_id, gateway.approve("tbk-ok", "WP-1"))
+    paid = pay(client, order_id, gateway.approve("tbk-ok", order_id, "WP-1"))
     dispatched = dispatch(client, order_id)
     stock_after_dispatch = stock(client)
     delivered = client.post(f"/orders/{order_id}/deliver")
@@ -80,7 +80,7 @@ def test_the_whole_lifecycle(client, gateway, order_id):
 
 
 def test_the_retract_deadline_ends_at_midnight_in_santiago(client, gateway, order_id):
-    pay(client, order_id, gateway.approve("tbk-ok"))
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
     dispatch(client, order_id)
 
     order = client.post(f"/orders/{order_id}/deliver").json()
@@ -91,9 +91,9 @@ def test_the_retract_deadline_ends_at_midnight_in_santiago(client, gateway, orde
 
 
 def test_a_late_or_duplicate_payment_is_202(client, gateway, order_id):
-    pay(client, order_id, gateway.approve("tbk-ok"))
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
 
-    duplicate = pay(client, order_id, gateway.approve("tbk-otro"))
+    duplicate = pay(client, order_id, gateway.approve("tbk-otro", order_id))
 
     assert duplicate.status_code == 202
     assert duplicate.json()["result"] == "REFUND_REQUESTED"
@@ -101,9 +101,9 @@ def test_a_late_or_duplicate_payment_is_202(client, gateway, order_id):
 
 
 def test_repeating_a_confirmation_repeats_its_answer(client, gateway, order_id):
-    token = gateway.approve("tbk-ok")
+    token = gateway.approve("tbk-ok", order_id)
     pay(client, order_id, token)
-    late = pay(client, order_id, gateway.approve("tbk-otro"))
+    late = pay(client, order_id, gateway.approve("tbk-otro", order_id))
 
     again_ok, again_late = pay(client, order_id, token), pay(client, order_id, "tbk-otro")
 
@@ -112,7 +112,7 @@ def test_repeating_a_confirmation_repeats_its_answer(client, gateway, order_id):
 
 
 def test_a_rejected_payment_cancels_the_order(client, gateway, order_id):
-    response = pay(client, order_id, gateway.reject("tbk-no"))
+    response = pay(client, order_id, gateway.reject("tbk-no", order_id))
 
     assert response.status_code == 200
     assert response.json()["result"] == "REJECTED"
@@ -121,7 +121,7 @@ def test_a_rejected_payment_cancels_the_order(client, gateway, order_id):
 
 
 def test_a_late_retract_is_409(client, store, gateway, order_id):
-    pay(client, order_id, gateway.approve("tbk-ok"))
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
     dispatch(client, order_id)
     client.post(f"/orders/{order_id}/deliver")
     order = store.orders[OrderId.parse(order_id)]
@@ -165,7 +165,7 @@ def test_a_reference_of_another_order_is_409(client, gateway, order_id):
         json={"items": [{"sku": "TSH-001", "quantity": 1}]},
         headers={"Idempotency-Key": "pedido-2"},
     ).json()["order_id"]
-    pay(client, other, gateway.approve("tbk-ok"))
+    pay(client, other, gateway.approve("tbk-ok", other))
 
     response = pay(client, order_id, "tbk-ok")
 
@@ -188,3 +188,22 @@ def test_the_default_gateway_is_the_simulated_webpay(store):
     app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store), policy=OrderPolicy())
 
     assert isinstance(app.state.payment_gateway, SimulatedWebpay)
+
+
+def test_a_payment_of_another_order_is_409(client, gateway, order_id):
+    response = pay(client, order_id, gateway.approve("tbk-ajeno", str(OrderId.new())))
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "PaymentConflictError"
+
+
+def test_courier_and_tracking_number_fit_their_columns(client, gateway, order_id):
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
+    url = f"/orders/{order_id}/dispatch"
+
+    too_long = client.post(url, json={"courier": "C" * 81, "tracking_number": "1"})
+    tracking_too_long = client.post(url, json={"courier": "C", "tracking_number": "9" * 81})
+    widest = client.post(url, json={"courier": "C" * 80, "tracking_number": "9" * 80})
+
+    assert too_long.status_code == tracking_too_long.status_code == 422
+    assert widest.status_code == 200

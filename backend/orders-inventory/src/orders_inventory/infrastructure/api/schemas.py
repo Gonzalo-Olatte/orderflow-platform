@@ -97,9 +97,10 @@ class PaymentIn(BaseModel):
     token: str = Field(
         description=(
             "Token de la transacción con que el cliente vuelve de la pasarela. En la pasarela "
-            "simulada, un token que empieza con RECHAZO es un pago rechazado"
+            "simulada es el id de la orden, opcionalmente seguido de -sufijo; con el prefijo "
+            "RECHAZO- es un pago rechazado"
         ),
-        examples=["01ab23cd45ef"],
+        examples=["5f0c8e9a-3b1d-4c2e-9f7a-1d2e3f4a5b6c-intento-1"],
     )
 
 
@@ -118,8 +119,8 @@ class PaymentOut(BaseModel):
 
 
 class DispatchIn(BaseModel):
-    courier: str = Field(examples=["Chilexpress"])
-    tracking_number: str = Field(examples=["CX123456789"])
+    courier: str = Field(max_length=80, examples=["Chilexpress"])
+    tracking_number: str = Field(max_length=80, examples=["CX123456789"])
 
 
 class CartItemIn(BaseModel):

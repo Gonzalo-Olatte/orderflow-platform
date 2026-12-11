@@ -1,6 +1,7 @@
 """Ciclo de vida de la orden sobre PostgreSQL real: pagos simultáneos se aplican una sola vez."""
 
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -30,6 +31,7 @@ PAYMENTS = metadata.tables["payments"]
 POLICY = OrderPolicy(legal_timezone=ZoneInfo("America/Santiago"))
 TSHIRT = Sku("TSH-001")
 BUYERS = 6
+ROUNDS = 10
 
 
 def shop(engine: Engine) -> TestClient:
@@ -106,7 +108,7 @@ def test_different_payments_at_once_pay_the_order_once(clean_engine):
     client = shop(clean_engine)
     order_id = new_order(client)
 
-    responses = pay_all(client, order_id, [f"tbk-{n}" for n in range(BUYERS)])
+    responses = pay_all(client, order_id, [f"{order_id}-{n}" for n in range(BUYERS)])
 
     assert Counter(response.status_code for response in responses) == {200: 1, 202: BUYERS - 1}
     (accepted,) = [response.json() for response in responses if response.status_code == 200]
@@ -121,7 +123,7 @@ def test_the_same_confirmation_at_once_is_applied_once(clean_engine):
     client = shop(clean_engine)
     order_id = new_order(client)
 
-    responses = pay_all(client, order_id, ["tbk-42"] * BUYERS)
+    responses = pay_all(client, order_id, [f"{order_id}-42"] * BUYERS)
 
     assert [response.status_code for response in responses] == [200] * BUYERS
     assert {response.json()["result"] for response in responses} == {"ACCEPTED"}
@@ -140,75 +142,128 @@ def test_the_same_late_payment_at_once_asks_for_one_refund(clean_engine):
         uow.orders.add(Order.create(order_id, [line], created_at, POLICY))
         uow.commit()
 
-    responses = pay_all(client, str(order_id), ["tbk-tarde"] * 3)
+    responses = pay_all(client, str(order_id), [f"{order_id}-tarde"] * 3)
 
     assert [response.status_code for response in responses] == [202] * 3
     assert refund_reasons(clean_engine, str(order_id)) == ["LATE_PAYMENT"]
     assert payment_rows(clean_engine) == 1
 
 
+CREATED_AT = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+PAY_UNTIL = CREATED_AT + POLICY.payment_window
+
+
+def due_order(engine: Engine) -> str:
+    """Orden pendiente con 1 polera reservada; su plazo de pago termina en ``PAY_UNTIL``."""
+    order_id = OrderId.new()
+    with SqlAlchemyUnitOfWork(engine) as uow:
+        products = uow.products.get_many_for_update([TSHIRT])
+        if TSHIRT not in products:
+            products[TSHIRT] = Product(
+                TSHIRT, "Polera", Money.of("9990", "CLP"), Stock(Quantity(50), Quantity(0))
+            )
+            uow.products.add(products[TSHIRT])
+        products[TSHIRT].reserve(Quantity(1))
+        line = OrderLine(TSHIRT, Quantity(1), Money.of("9990", "CLP"))
+        uow.orders.add(Order.create(order_id, [line], CREATED_AT, POLICY))
+        uow.commit()
+    return str(order_id)
+
+
+def pay_on_time(engine: Engine, order_id: str) -> Any:
+    """Pago aprobado un segundo antes de que venza el plazo."""
+    return confirm_payment(
+        SqlAlchemyUnitOfWork(engine),
+        SimulatedWebpay(),
+        ConfirmPayment(order_id=order_id, token=f"{order_id}-a-tiempo"),
+        lambda: PAY_UNTIL - timedelta(seconds=1),
+    )
+
+
+def expire(engine: Engine) -> tuple[str, ...]:
+    """El job de vencimiento justo al cumplirse el plazo."""
+    return expire_unpaid_orders(SqlAlchemyUnitOfWork(engine), clock=lambda: PAY_UNTIL)
+
+
+def reserved_units(engine: Engine) -> int:
+    with SqlAlchemyUnitOfWork(engine) as uow:
+        product = uow.products.get(TSHIRT)
+    assert product is not None
+    return product.stock.reserved.value
+
+
+def after[T](seconds: float, call: Callable[[], T]) -> T:
+    time.sleep(seconds)
+    return call()
+
+
+def assert_paid(engine: Engine, order_id: str, payment: Any, expired: tuple[str, ...]) -> None:
+    order = get_order(SqlAlchemyUnitOfWork(engine), order_id)
+    assert (payment.result, order.status, expired) == ("ACCEPTED", "AWAITING_DISPATCH", ())
+    assert refund_reasons(engine, order_id) == []
+
+
+def assert_expired(engine: Engine, order_id: str, payment: Any, expired: tuple[str, ...]) -> None:
+    order = get_order(SqlAlchemyUnitOfWork(engine), order_id)
+    assert (payment.result, order.status, expired) == ("REFUND_REQUESTED", "CANCELLED", (order_id,))
+    assert refund_reasons(engine, order_id) == ["LATE_PAYMENT"]
+
+
+def test_paid_before_the_expirer_runs_the_order_stays_paid(clean_engine):
+    order_id = due_order(clean_engine)
+
+    payment = pay_on_time(clean_engine, order_id)
+    expired = expire(clean_engine)
+
+    assert_paid(clean_engine, order_id, payment, expired)
+    assert reserved_units(clean_engine) == 1
+
+
+def test_expired_before_the_payment_arrives_the_payment_is_refunded(clean_engine):
+    order_id = due_order(clean_engine)
+
+    expired = expire(clean_engine)
+    payment = pay_on_time(clean_engine, order_id)
+
+    assert_expired(clean_engine, order_id, payment, expired)
+    assert reserved_units(clean_engine) == 0
+
+
 def test_a_payment_racing_the_expirer_never_leaves_a_mix(clean_engine):
-    """Pago a tiempo contra el job de vencimiento, varias rondas sobre órdenes nuevas.
+    """Pago a tiempo contra el job de vencimiento a la vez, varias rondas sobre órdenes nuevas.
 
     Gane quien gane el bloqueo de la orden, queda pagada con su reserva o cancelada sin
-    reserva y con el pago pedido de vuelta; nunca ambas cosas ni ninguna.
+    reserva y con el pago pedido de vuelta; nunca ambas cosas ni ninguna. Las dos pruebas
+    anteriores fijan cada desenlace; esta comprueba que la carrera no produce un tercero.
     """
-    with SqlAlchemyUnitOfWork(clean_engine) as uow:
-        uow.products.add(
-            Product(TSHIRT, "Polera", Money.of("9990", "CLP"), Stock(Quantity(50), Quantity(0)))
-        )
-        uow.commit()
-    created_at = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
-    pay_until = created_at + POLICY.payment_window
-    outcomes = Counter[str]()
-    for round_ in range(6):
-        order_id = OrderId.new()
-        with SqlAlchemyUnitOfWork(clean_engine) as uow:
-            products = uow.products.get_many_for_update([TSHIRT])
-            products[TSHIRT].reserve(Quantity(1))
-            line = OrderLine(TSHIRT, Quantity(1), Money.of("9990", "CLP"))
-            uow.orders.add(Order.create(order_id, [line], created_at, POLICY))
-            uow.commit()
-        command = ConfirmPayment(order_id=str(order_id), token=f"tbk-carrera-{round_}")
+    paid = 0
+    for round_ in range(ROUNDS):
+        order_id = due_order(clean_engine)
+        # El pago primero consulta la orden y la pasarela; sin ventaja, el job siempre llega
+        # antes al bloqueo. Retrasar el job de 0 a 36 ms reparte quién gana entre las rondas.
+        head_start = round_ * 0.004
 
         payment, expired = together(
             [
-                partial(
-                    confirm_payment,
-                    SqlAlchemyUnitOfWork(clean_engine),
-                    SimulatedWebpay(),
-                    command,
-                    lambda: pay_until - timedelta(seconds=1),
-                ),
-                lambda: expire_unpaid_orders(
-                    SqlAlchemyUnitOfWork(clean_engine), clock=lambda: pay_until
-                ),
+                partial(pay_on_time, clean_engine, order_id),
+                partial(after, head_start, partial(expire, clean_engine)),
             ]
         )
 
-        order = get_order(SqlAlchemyUnitOfWork(clean_engine), str(order_id))
-        refunds = refund_reasons(clean_engine, str(order_id))
         if payment.result == "ACCEPTED":
-            assert (order.status, expired, refunds) == ("AWAITING_DISPATCH", (), [])
+            assert_paid(clean_engine, order_id, payment, expired)
+            paid += 1
         else:
-            assert payment.result == "REFUND_REQUESTED"
-            assert (order.status, expired, refunds) == (
-                "CANCELLED",
-                (str(order_id),),
-                ["LATE_PAYMENT"],
-            )
-        outcomes[order.status] += 1
-    with SqlAlchemyUnitOfWork(clean_engine) as uow:
-        stock = uow.products.get(TSHIRT)
-        assert stock is not None
-        assert stock.stock.reserved.value == outcomes["AWAITING_DISPATCH"]
+            assert_expired(clean_engine, order_id, payment, expired)
+    assert reserved_units(clean_engine) == paid
+    assert 0 < paid < ROUNDS, "la carrera debe terminar alguna vez con cada desenlace"
 
 
 def test_the_lifecycle_through_postgres_and_the_outbox(clean_engine):
     client = shop(clean_engine)
     order_id = new_order(client)
 
-    paid = client.post(f"/orders/{order_id}/payment", json={"token": "tbk-ok"})
+    paid = client.post(f"/orders/{order_id}/payment", json={"token": order_id})
     client.post(
         f"/orders/{order_id}/dispatch", json={"courier": "Starken", "tracking_number": "ST-1"}
     )
@@ -239,7 +294,7 @@ def test_a_rejected_payment_releases_the_stock(clean_engine):
     client = shop(clean_engine)
     order_id = new_order(client)
 
-    response = client.post(f"/orders/{order_id}/payment", json={"token": "RECHAZO-1"})
+    response = client.post(f"/orders/{order_id}/payment", json={"token": f"RECHAZO-{order_id}"})
 
     assert response.json()["result"] == "REJECTED"
     assert response.json()["order"]["cancel_reason"] == "PAYMENT_REJECTED"

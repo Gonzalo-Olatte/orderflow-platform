@@ -102,7 +102,7 @@ def stock(store: InMemoryStore, sku: Sku) -> tuple[int, int]:
 
 
 def paid_order(uow, gateway, order_id: str) -> str:
-    pay(uow, gateway, order_id, gateway.approve("tbk-ok"))
+    pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id))
     return order_id
 
 
@@ -122,7 +122,7 @@ def delivered(uow, gateway, order_id: str, moment: datetime = NOW) -> str:
 
 
 def test_an_approved_payment_on_time_pays_the_order(uow, store, gateway, order_id):
-    view = pay(uow, gateway, order_id, gateway.approve("tbk-ok", "WP-1"))
+    view = pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id, "WP-1"))
 
     assert (view.result, view.payment_ref) == ("ACCEPTED", "WP-1")
     assert (view.order.status, view.order.payment_ref) == ("AWAITING_DISPATCH", "WP-1")
@@ -135,7 +135,7 @@ def test_an_approved_payment_on_time_pays_the_order(uow, store, gateway, order_i
 
 
 def test_the_same_confirmation_again_changes_nothing(uow, store, gateway, order_id):
-    first = pay(uow, gateway, order_id, gateway.approve("tbk-ok"))
+    first = pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id))
     commits = uow.commits
 
     again = pay(uow, gateway, order_id, "tbk-ok", NOW + timedelta(hours=1))
@@ -148,7 +148,7 @@ def test_the_same_confirmation_again_changes_nothing(uow, store, gateway, order_
 
 def test_a_late_payment_asks_for_a_refund_once(uow, store, gateway, order_id):
     late = NOW + POLICY.payment_window
-    token = gateway.approve("tbk-tarde")
+    token = gateway.approve("tbk-tarde", order_id)
 
     first = pay(uow, gateway, order_id, token, late)
     again = pay(uow, gateway, order_id, token, late)
@@ -163,7 +163,7 @@ def test_a_late_payment_asks_for_a_refund_once(uow, store, gateway, order_id):
 def test_a_second_payment_of_a_paid_order_is_refunded(uow, store, gateway, order_id):
     paid_order(uow, gateway, order_id)
 
-    view = pay(uow, gateway, order_id, gateway.approve("tbk-otro"))
+    view = pay(uow, gateway, order_id, gateway.approve("tbk-otro", order_id))
 
     assert view.result == "REFUND_REQUESTED"
     assert (view.order.status, view.order.payment_ref) == ("AWAITING_DISPATCH", "ref-tbk-ok")
@@ -173,7 +173,7 @@ def test_a_second_payment_of_a_paid_order_is_refunded(uow, store, gateway, order
 def test_a_payment_after_expiry_or_cancellation_is_refunded(uow, store, gateway, order_id):
     cancel_order(uow, CancelOrder(order_id=order_id, reason="CUSTOMER"))
 
-    view = pay(uow, gateway, order_id, gateway.approve("tbk-ok"))
+    view = pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id))
 
     assert (view.result, view.order.status, view.order.cancel_reason) == (
         "REFUND_REQUESTED",
@@ -184,7 +184,7 @@ def test_a_payment_after_expiry_or_cancellation_is_refunded(uow, store, gateway,
 
 
 def test_a_rejected_payment_cancels_the_order_and_releases_stock(uow, store, gateway, order_id):
-    view = pay(uow, gateway, order_id, gateway.reject("tbk-no"))
+    view = pay(uow, gateway, order_id, gateway.reject("tbk-no", order_id))
 
     assert view.result == "REJECTED"
     assert (view.order.status, view.order.cancel_reason) == ("CANCELLED", "PAYMENT_REJECTED")
@@ -197,7 +197,7 @@ def test_a_rejection_of_a_paid_order_is_only_recorded(uow, store, gateway, order
     paid_order(uow, gateway, order_id)
     before = events(store)
 
-    view = pay(uow, gateway, order_id, gateway.reject("tbk-no"))
+    view = pay(uow, gateway, order_id, gateway.reject("tbk-no", order_id))
 
     assert (view.result, view.order.status) == ("REJECTED", "AWAITING_DISPATCH")
     assert events(store) == before
@@ -225,22 +225,44 @@ def test_a_reference_recorded_for_another_order_is_a_conflict(uow, store, gatewa
         POLICY,
         at(NOW),
     ).order_id
-    pay(uow, gateway, other, gateway.approve("tbk-ok"))
+    pay(uow, gateway, other, gateway.approve("tbk-ok", other))
 
     with pytest.raises(PaymentConflictError, match="ya está registrado para otra orden"):
         pay(uow, gateway, order_id, "tbk-ok")
     assert get_order(uow, order_id).status == "PENDING_PAYMENT"
 
 
+def test_a_payment_made_for_another_order_is_a_conflict(uow, store, gateway, order_id):
+    with pytest.raises(PaymentConflictError, match=f"corresponde a la orden {MISSING}"):
+        pay(uow, gateway, order_id, gateway.approve("tbk-ajeno", MISSING))
+
+    assert get_order(uow, order_id).status == "PENDING_PAYMENT"
+    assert store.payments == {}
+    assert events(store) == ["OrderCreated"]
+
+
 def test_payment_errors(uow, store, gateway, order_id):
     with pytest.raises(InvalidPaymentTokenError):
         pay(uow, gateway, order_id, "desconocido")
     with pytest.raises(OrderNotFoundError):
-        pay(uow, gateway, MISSING, gateway.approve("tbk-ok"))
+        pay(uow, gateway, MISSING, gateway.approve("tbk-ok", MISSING))
     with pytest.raises(InvalidOrderError):
         pay(uow, gateway, "no-es-uuid", "tbk-ok")
-    assert gateway.committed == ["desconocido", "tbk-ok"]
+    assert gateway.committed == ["desconocido"]  # sin orden no se le pide cobrar a la pasarela
     assert store.payments == {}
+
+
+def test_the_payment_time_is_read_with_the_order_locked(uow, store, gateway, order_id):
+    calls: list[str] = []
+
+    def clock() -> datetime:
+        calls.append(f"lock:{len(uow.orders.tracker.aggregates())}")
+        return NOW
+
+    token = gateway.approve("tbk-ok", order_id)
+    confirm_payment(uow, gateway, ConfirmPayment(order_id=order_id, token=token), clock)
+
+    assert calls == ["lock:1"]
 
 
 # Despacho, entrega y retracto

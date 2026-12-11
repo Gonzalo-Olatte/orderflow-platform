@@ -365,17 +365,27 @@ def confirm_payment(
     Aprobado y a tiempo: la orden pasa a AWAITING_DISPATCH (``OrderPaid``). Aprobado pero
     tarde, o sobre una orden ya pagada con otra referencia: la orden no cambia y se registra
     ``RefundRequested``. Rechazado: la orden se cancela y libera su reserva. La misma
-    referencia otra vez devuelve el resultado registrado sin cambiar nada; registrada para
-    otra orden, ``PaymentConflictError``.
+    referencia otra vez devuelve el resultado registrado sin cambiar nada. Un pago creado
+    para otra orden, o una referencia ya registrada para otra, lanza ``PaymentConflictError``
+    sin registrar nada. El instante del pago se toma con la orden ya bloqueada.
     """
     order_id = OrderId.parse(command.order_id)
+    with uow:
+        # Una orden inexistente se rechaza antes de pedirle a la pasarela que cobre.
+        if uow.orders.get(order_id) is None:
+            raise OrderNotFoundError(f"No existe la orden {order_id}")
     payment = gateway.commit(command.token)
-    now = clock()
     with uow:
         stored = uow.payments.claim(payment.payment_ref)
         order = _locked_order(uow, order_id)
         if stored is not None:
             return _replay_payment(stored, order)
+        if payment.order_id != str(order_id):
+            raise PaymentConflictError(
+                f"El pago {payment.payment_ref} corresponde a la orden {payment.order_id}, "
+                f"no a {order_id}"
+            )
+        now = clock()
         result = _apply_payment(uow, order, payment.payment_ref, payment.approved, now)
         uow.payments.add(
             PaymentRecord(

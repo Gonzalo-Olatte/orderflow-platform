@@ -84,7 +84,7 @@ def cancel_order(order_id: str, body: CancellationIn, uow: Uow) -> orders.OrderV
         **error_responses(404, 409, 422),
         409: {
             "model": ErrorResponse,
-            "description": "La referencia de pago ya se registró para otra orden",
+            "description": "El pago es de otra orden, o su referencia ya se registró para otra",
         },
     },
 )
