@@ -4,6 +4,8 @@ Las reglas del negocio (formato del SKU, importes, cantidades) las valida el dom
 errores responden 422 con ``ErrorResponse``; aquí no se duplican.
 """
 
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -38,3 +40,40 @@ class ProductOut(BaseModel):
     on_hand: int = Field(description="Unidades en bodega")
     reserved: int = Field(description="Unidades reservadas por órdenes pendientes")
     available: int = Field(description="on_hand - reserved: lo que se puede vender")
+
+
+class OrderItemIn(BaseModel):
+    sku: str = Field(examples=["TSH-001"])
+    quantity: int = Field(description="Unidades; debe ser positiva", examples=[2])
+
+
+class OrderIn(BaseModel):
+    items: list[OrderItemIn] = Field(
+        description="Líneas de la orden; el precio de cada una lo pone la tienda al reservar"
+    )
+
+
+class CancellationIn(BaseModel):
+    reason: str = Field(
+        description="Quién cancela: CUSTOMER (cliente) o STORE (tienda)", examples=["CUSTOMER"]
+    )
+
+
+class OrderLineOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    sku: str
+    quantity: int
+    unit_price: str = Field(description="Precio unitario congelado al crear la orden")
+    subtotal: str
+
+
+class OrderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    order_id: str
+    status: str = Field(examples=["PENDING_PAYMENT"])
+    lines: list[OrderLineOut]
+    total: str
+    currency: str
+    pay_until: datetime = Field(description="Hasta cuándo se mantiene la reserva sin pago (UTC)")

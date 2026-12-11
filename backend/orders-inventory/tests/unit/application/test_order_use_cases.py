@@ -22,6 +22,7 @@ from orders_inventory.application.use_cases.orders import (
     OrderView,
     cancel_order,
     create_order,
+    get_order,
     utc_now,
 )
 from orders_inventory.domain.errors import (
@@ -425,3 +426,24 @@ def test_the_order_is_locked_before_its_products(store, monkeypatch):
     cancel(InMemoryUnitOfWork(store), view.order_id)
 
     assert calls == ["orden", "productos"]
+
+
+def test_an_order_is_read_with_its_current_status(uow):
+    view = order_for(uow, item("TSH-001", 2))
+    cancel(uow, view.order_id)
+
+    read = get_order(uow, view.order_id)
+
+    assert (read.order_id, read.status, read.lines) == (view.order_id, "CANCELLED", view.lines)
+    assert not uow.orders.locked
+
+
+def test_reading_a_missing_order_fails(uow):
+    missing = str(uuid.uuid4())
+    with pytest.raises(OrderNotFoundError, match=f"No existe la orden {missing}"):
+        get_order(uow, missing)
+
+
+def test_reading_an_invalid_order_id_fails(uow):
+    with pytest.raises(InvalidOrderError, match="Identificador de orden inválido"):
+        get_order(uow, "no-es-un-uuid")

@@ -215,3 +215,14 @@ def cancel_order(uow: UnitOfWork, command: CancelOrder) -> OrderView:
         services.cancel_order(order, products, reason)
         uow.commit()
     return OrderView.of(order)
+
+
+@logged_use_case("get_order")
+def get_order(uow: UnitOfWork, order_id: str) -> OrderView:
+    """La orden con su estado actual; ``OrderNotFoundError`` si no existe."""
+    parsed = OrderId.parse(order_id)
+    with uow:
+        order = uow.orders.get(parsed)
+    if order is None:
+        raise OrderNotFoundError(f"No existe la orden {parsed}")
+    return OrderView.of(order)
