@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from orders_inventory.application.ports import (
+    DuplicateAggregateError,
     InvalidPaymentTokenError,
     PaymentRecord,
     PaymentResult,
@@ -37,6 +38,7 @@ from orders_inventory.domain.errors import (
 from orders_inventory.domain.order import OrderId, OrderPolicy
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from tests.unit.application import fakes
 from tests.unit.application.fakes import FakePaymentGateway, InMemoryStore, InMemoryUnitOfWork
 
 NOW = datetime(2026, 12, 11, 15, 0, tzinfo=UTC)
@@ -373,3 +375,46 @@ def test_a_view_stored_before_the_lifecycle_fields_still_loads(uow, order_id):
 
     assert view == get_order(uow, order_id)
     assert OrderId.parse(view.order_id)
+
+
+# Respaldo de la restricción única de la referencia
+
+
+def recorded_meanwhile(store: InMemoryStore, record: PaymentRecord | None) -> type:
+    """Repositorio que, como una confirmación simultánea, registra la referencia tras claim."""
+
+    class Racing(fakes.InMemoryPaymentRepository):
+        def claim(self, payment_ref: str) -> PaymentRecord | None:
+            found = super().claim(payment_ref)
+            if record is not None and len(self.claimed) == 1:
+                store.payments[payment_ref] = record
+            return found
+
+    return Racing
+
+
+def test_if_another_confirmation_recorded_it_first_its_result_is_returned(
+    store, gateway, order_id, monkeypatch
+):
+    winner = PaymentRecord(
+        "ref-tbk-ok", order_id, Decimal("24970"), "CLP", PaymentResult.REFUND_REQUESTED, NOW
+    )
+    monkeypatch.setattr(fakes, "InMemoryPaymentRepository", recorded_meanwhile(store, winner))
+    uow = InMemoryUnitOfWork(store)
+
+    view = pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id))
+
+    assert (view.result, view.order.status) == ("REFUND_REQUESTED", "PENDING_PAYMENT")
+    assert events(store) == ["OrderCreated"]
+    assert store.payments == {"ref-tbk-ok": winner}
+
+
+def test_another_duplicate_on_payment_is_not_hidden(store, gateway, order_id, monkeypatch):
+    def failing_commit() -> None:
+        raise DuplicateAggregateError("La orden ya existe")
+
+    uow = InMemoryUnitOfWork(store)
+    monkeypatch.setattr(uow, "commit", failing_commit)
+
+    with pytest.raises(DuplicateAggregateError, match="La orden ya existe"):
+        pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id))

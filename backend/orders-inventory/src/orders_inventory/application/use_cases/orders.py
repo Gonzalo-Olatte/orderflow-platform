@@ -397,7 +397,14 @@ def confirm_payment(
                 received_at=now,
             )
         )
-        uow.commit()
+        try:
+            uow.commit()
+        except DuplicateAggregateError:
+            # Respaldo de la restricción única: otra confirmación registró la referencia primero.
+            stored = uow.payments.claim(payment.payment_ref)
+            if stored is None:
+                raise
+            return _replay_payment(stored, _locked_order(uow, order_id))
     return PaymentView(result.value, payment.payment_ref, OrderView.of(order))
 
 

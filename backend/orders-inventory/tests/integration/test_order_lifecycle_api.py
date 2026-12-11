@@ -18,7 +18,8 @@ from orders_inventory.application.use_cases.orders import (
     expire_unpaid_orders,
     get_order,
 )
-from orders_inventory.domain.order import Order, OrderId, OrderLine, OrderPolicy
+from orders_inventory.domain import services
+from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderLine, OrderPolicy
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure.api.app import create_app
@@ -117,6 +118,36 @@ def test_different_payments_at_once_pay_the_order_once(clean_engine):
     assert refund_reasons(clean_engine, order_id) == ["DUPLICATE_PAYMENT"] * (BUYERS - 1)
     assert payment_rows(clean_engine) == BUYERS
     assert reserved(client) == (10, 2)
+
+
+def test_a_payment_waits_for_a_cancellation_in_progress(clean_engine):
+    """La tienda cancela la orden mientras llega el pago: el pago espera la fila de la orden,
+    la ve cancelada y pide el reembolso, en vez de pisar la cancelación."""
+    client = shop(clean_engine)
+    order_id = new_order(client)
+    done = threading.Event()
+    responses: list[Any] = []
+
+    def pay() -> None:
+        responses.append(client.post(f"/orders/{order_id}/payment", json={"token": order_id}))
+        done.set()
+
+    with SqlAlchemyUnitOfWork(clean_engine) as uow:
+        order = uow.orders.get_for_update(OrderId.parse(order_id))
+        assert order is not None
+        products = uow.products.get_many_for_update(line.sku for line in order.lines)
+        services.cancel_order(order, products, CancelReason.STORE)
+        payer = threading.Thread(target=pay)
+        payer.start()
+        waited = not done.wait(timeout=0.5)
+        uow.commit()
+    payer.join(timeout=10)
+
+    assert waited, "el pago no esperó el bloqueo de la orden"
+    assert responses[0].status_code == 202
+    assert responses[0].json()["order"]["status"] == "CANCELLED"
+    assert refund_reasons(clean_engine, order_id) == ["LATE_PAYMENT"]
+    assert reserved(client) == (10, 0)
 
 
 def test_the_same_confirmation_at_once_is_applied_once(clean_engine):
