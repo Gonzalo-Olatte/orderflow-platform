@@ -9,10 +9,12 @@ from orders_inventory.application.ports import (
     EventPublisher,
     IdempotencyKeyRepository,
     OrderRepository,
+    Outbox,
     ProductRepository,
     UnitOfWork,
 )
-from orders_inventory.domain.events import StockAdjusted
+from orders_inventory.infrastructure.messaging.publisher import RabbitMqPublisher
+from orders_inventory.infrastructure.persistence.outbox import SqlOutbox
 from orders_inventory.infrastructure.persistence.repositories import (
     SqlCartRepository,
     SqlIdempotencyKeyRepository,
@@ -24,6 +26,7 @@ from tests.unit.application.fakes import (
     InMemoryCartRepository,
     InMemoryIdempotencyKeyRepository,
     InMemoryOrderRepository,
+    InMemoryOutbox,
     InMemoryProductRepository,
     InMemoryUnitOfWork,
     RecordingEventPublisher,
@@ -64,9 +67,9 @@ def test_sql_adapters_satisfy_the_ports():
     assert len(adapters) == 5
 
 
-def test_event_publisher_contract():
-    publisher = RecordingEventPublisher()
-    port: EventPublisher = publisher
-    event = StockAdjusted(sku="TSH-001", change=1, on_hand=1, reserved=0, available=1)
-    port.publish([event])
-    assert publisher.published == [event]
+def test_event_publisher_and_outbox_contracts():
+    publisher: EventPublisher = RecordingEventPublisher()
+    outbox: Outbox = InMemoryOutbox()
+    sql_outbox: type[Outbox] = SqlOutbox
+    rabbit: type[EventPublisher] = RabbitMqPublisher
+    assert all(port is not None for port in (publisher, outbox, sql_outbox, rabbit))

@@ -9,14 +9,19 @@ import copy
 import json
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from types import TracebackType
 from typing import Any, Self
 
 from orders_inventory.application.correlation import current_request_id
-from orders_inventory.application.ports import DuplicateAggregateError, IdempotencyRecord
+from orders_inventory.application.ports import (
+    DuplicateAggregateError,
+    IdempotencyRecord,
+    OutboxMessage,
+    PublishError,
+)
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.cart import Cart, CartId
-from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.value_objects import Sku
@@ -160,11 +165,55 @@ class InMemoryIdempotencyKeyRepository:
 
 
 class RecordingEventPublisher:
-    def __init__(self) -> None:
-        self.published: list[DomainEvent] = []
+    """Confirma todo lo que recibe, salvo los ``event_id`` en ``failing``."""
 
-    def publish(self, events: Sequence[DomainEvent]) -> None:
-        self.published.extend(events)
+    def __init__(self, failing: Iterable[str] = ()) -> None:
+        self.published: list[OutboxMessage] = []
+        self.failing = set(failing)
+
+    def publish(self, message: OutboxMessage) -> None:
+        if message.event_id in self.failing:
+            raise PublishError(f"RabbitMQ no confirmó {message.event_id}")
+        self.published.append(message)
+
+
+class InMemoryOutbox:
+    """Outbox en memoria: lo marcado solo queda si se confirma, como en PostgreSQL."""
+
+    def __init__(self, messages: Iterable[OutboxMessage] = (), *, busy: bool = False) -> None:
+        self.messages = list(messages)
+        self.published_at: dict[str, datetime] = {}
+        self.busy = busy
+        self.claimed_limits: list[int] = []
+        self.commits = 0
+        self._marked: dict[str, datetime] = {}
+
+    def __enter__(self) -> Self:
+        self._marked = {}
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self._marked = {}
+
+    def claim(self, limit: int) -> Sequence[OutboxMessage]:
+        self.claimed_limits.append(limit)
+        if self.busy:
+            return []
+        pending = [m for m in self.messages if m.event_id not in self.published_at]
+        return sorted(pending, key=lambda m: m.position)[:limit]
+
+    def mark_published(self, event_ids: Sequence[str], at: datetime) -> None:
+        self._marked.update(dict.fromkeys(event_ids, at))
+
+    def commit(self) -> None:
+        self.published_at.update(self._marked)
+        self._marked = {}
+        self.commits += 1
 
 
 class InMemoryUnitOfWork:

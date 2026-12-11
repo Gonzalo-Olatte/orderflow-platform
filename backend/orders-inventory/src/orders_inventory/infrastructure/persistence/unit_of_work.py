@@ -3,7 +3,8 @@
 ``commit`` escribe en este orden (el que piden las claves foráneas): productos, órdenes y sus
 líneas, carritos y sus ítems, claves de idempotencia y, al final, los eventos de dominio en
 el outbox, todo en la misma transacción. Así un evento queda guardado si y solo si quedó
-guardado el cambio que lo produjo; la tarea 2.8 los publica después.
+guardado el cambio que lo produjo; el relay del outbox
+(``application.outbox_relay``) los publica después.
 """
 
 from collections.abc import Callable, Iterable

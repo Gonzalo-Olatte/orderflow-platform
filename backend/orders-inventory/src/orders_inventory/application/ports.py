@@ -20,11 +20,11 @@ Reglas que cumple toda implementación de los repositorios:
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from types import TracebackType
 from typing import Any, Protocol, Self
 
 from orders_inventory.domain.cart import Cart, CartId
-from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.value_objects import Sku
@@ -116,8 +116,61 @@ class IdempotencyKeyRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OutboxMessage:
+    """Un evento guardado en el outbox, listo para publicarse tal como quedó en la fila.
+
+    ``position`` da el orden de publicación; ``correlation_id`` es el de la petición que
+    originó el cambio (puede faltar si el cambio no vino de una petición HTTP).
+    """
+
+    event_id: str
+    position: int
+    event_type: str
+    event_version: int
+    aggregate_id: str
+    payload: Mapping[str, Any]
+    correlation_id: str | None
+    occurred_at: datetime
+
+
+class PublishError(Exception):
+    """El broker no confirmó el mensaje (caído, sin ruta o sin respuesta a tiempo).
+
+    El evento sigue pendiente en el outbox y se reintenta en la próxima pasada del relay.
+    """
+
+
 class EventPublisher(Protocol):
-    def publish(self, events: Sequence[DomainEvent]) -> None: ...
+    def publish(self, message: OutboxMessage) -> None:
+        """Vuelve solo cuando el broker confirmó el mensaje; si no, lanza ``PublishError``."""
+        ...
+
+
+class Outbox(Protocol):
+    """Los eventos pendientes de publicar, leídos y marcados en una transacción propia.
+
+    Fuera de ``with`` sin ``commit`` no se marca nada: los eventos siguen pendientes.
+    """
+
+    def __enter__(self) -> Self: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None: ...
+
+    def claim(self, limit: int) -> Sequence[OutboxMessage]:
+        """Hasta ``limit`` eventos pendientes, en orden de ``position``, bloqueados hasta el
+        fin de la transacción. Vacío si otro relay está publicando: un solo relay a la vez
+        mantiene el orden de los eventos."""
+        ...
+
+    def mark_published(self, event_ids: Sequence[str], at: datetime) -> None: ...
+
+    def commit(self) -> None: ...
 
 
 class UnitOfWork(Protocol):
