@@ -1,7 +1,7 @@
 """Identificador de la petición en curso, compartido por todas las capas salvo el dominio.
 
 La API lo fija al recibir cada petición HTTP; los logs lo incluyen automáticamente y el
-publicador de eventos (tarea 2.8) lo propagará como ``correlation_id``. Vive en un
+publicador de eventos lo propaga como ``correlation_id``. Vive en un
 ``ContextVar``, así que cada petición concurrente ve el suyo, también dentro de hilos de
 trabajo lanzados con el contexto copiado.
 """

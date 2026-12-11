@@ -1,7 +1,8 @@
-"""Test de arquitectura: el mapeo a la base de datos vive solo en infrastructure/.
+"""Test de arquitectura: base de datos y mensajería viven solo en infrastructure/.
 
-Ningún módulo de ``domain`` ni de ``application`` puede importar SQLAlchemy, Alembic ni el
-driver de PostgreSQL: los casos de uso hablan con puertos y los adaptadores traducen.
+Ningún módulo de ``domain`` ni de ``application`` puede importar SQLAlchemy, Alembic, el
+driver de PostgreSQL ni los clientes de RabbitMQ: los casos de uso hablan con puertos y los
+adaptadores traducen.
 """
 
 from pathlib import Path
@@ -55,3 +56,18 @@ def test_detector_ignores_other_imports():
 def test_the_mapping_lives_in_infrastructure():
     models = PACKAGE / "infrastructure" / "persistence" / "models.py"
     assert "sqlalchemy" in persistence_imports(models.read_text(encoding="utf-8"))
+
+
+MESSAGING_LIBRARIES = ("aio_pika", "aiormq", "pamqp", "pika")
+
+
+@pytest.mark.parametrize(
+    "path", modules_outside_infrastructure(), ids=lambda path: f"{path.parent.name}/{path.name}"
+)
+def test_messaging_libraries_stay_in_infrastructure(path):
+    found = {
+        module
+        for module in imported_modules(path.read_text(encoding="utf-8"))
+        if module.split(".")[0] in MESSAGING_LIBRARIES
+    }
+    assert not found, f"{path.relative_to(PACKAGE)} importa {sorted(found)}"
