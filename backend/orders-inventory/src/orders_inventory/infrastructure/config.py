@@ -1,7 +1,8 @@
-"""Reglas del ciclo de vida de la orden (``OrderPolicy``) desde variables de entorno.
+"""Reglas de la orden (``OrderPolicy``) y del carrito (``CartPolicy``) desde variables de entorno.
 
 Cada variable es opcional: si falta o está vacía se usa el valor por defecto de la política
-(20 minutos para pagar, 10 días de retracto, plazos contados en UTC). Un valor inválido
+(20 minutos para pagar, 10 días de retracto, plazos contados en UTC; el carrito dura 2 horas
+desde su último cambio). Un valor inválido
 detiene el arranque con un error claro, en vez de vender con plazos equivocados.
 """
 
@@ -10,15 +11,17 @@ from collections.abc import Mapping
 from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from orders_inventory.domain.cart import CartPolicy
 from orders_inventory.domain.order import OrderPolicy
 
 PAYMENT_WINDOW = "ORDER_PAYMENT_WINDOW_MINUTES"
 RETRACT_DAYS = "ORDER_RETRACT_DAYS"
 LEGAL_TIMEZONE = "ORDER_LEGAL_TIMEZONE"
+CART_TTL = "CART_TTL_MINUTES"
 
 
 class OrderPolicyConfigError(RuntimeError):
-    """Alguna variable de la política de órdenes es inválida."""
+    """Alguna variable de la política de órdenes o del carrito es inválida."""
 
 
 def _positive_int(env: Mapping[str, str], name: str) -> int | None:
@@ -56,3 +59,10 @@ def order_policy(environ: Mapping[str, str] | None = None) -> OrderPolicy:
         retract_days=defaults.retract_days if days is None else days,
         legal_timezone=defaults.legal_timezone if timezone is None else timezone,
     )
+
+
+def cart_policy(environ: Mapping[str, str] | None = None) -> CartPolicy:
+    """La política del carrito configurada; sin variable, 2 horas desde el último cambio."""
+    env = os.environ if environ is None else environ
+    minutes = _positive_int(env, CART_TTL)
+    return CartPolicy() if minutes is None else CartPolicy(ttl=timedelta(minutes=minutes))

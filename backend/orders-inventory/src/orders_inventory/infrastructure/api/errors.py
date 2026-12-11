@@ -13,8 +13,12 @@ from pydantic import BaseModel, Field
 
 from orders_inventory.application.idempotency import InvalidIdempotencyKeyError
 from orders_inventory.domain.errors import (
+    CartExpiredError,
+    CartNotFoundError,
+    CartPriceChangedError,
     DomainError,
     InsufficientStockError,
+    InvalidCartStateError,
     InvalidOrderTransitionError,
     InvalidStockOperationError,
     OrderNotFoundError,
@@ -26,10 +30,14 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     InvalidIdempotencyKeyError: 400,
     ProductNotFoundError: 404,
     OrderNotFoundError: 404,
+    CartNotFoundError: 404,
     InsufficientStockError: 409,
     InvalidStockOperationError: 409,
     InvalidOrderTransitionError: 409,
     ProductAlreadyExistsError: 409,
+    InvalidCartStateError: 409,
+    CartPriceChangedError: 409,
+    CartExpiredError: 410,
     DomainError: 422,
 }
 
@@ -44,6 +52,20 @@ class ErrorResponse(BaseModel):
     )
 
 
+class PriceChangeOut(BaseModel):
+    sku: str = Field(examples=["TSH-001"])
+    seen_price: str = Field(description="Precio que vio el cliente", examples=["9990"])
+    seen_currency: str = Field(examples=["CLP"])
+    current_price: str = Field(description="Precio actual del catálogo", examples=["10990"])
+    current_currency: str = Field(examples=["CLP"])
+
+
+class PriceChangedResponse(ErrorResponse):
+    """409 al comprar un carrito con precios desactualizados: qué cambió en cada producto."""
+
+    changes: list[PriceChangeOut]
+
+
 def status_for(error: DomainError) -> int:
     """El estado de la clase más específica del error que figure en la tabla."""
     return next(STATUS_BY_ERROR[cls] for cls in type(error).__mro__ if cls in STATUS_BY_ERROR)
@@ -55,6 +77,7 @@ def error_responses(*statuses: int) -> dict[int | str, dict[str, object]]:
         400: "Falta el header o no es válido",
         404: "No existe",
         409: "Conflicto con el estado actual; nada cambia",
+        410: "El carrito venció",
         422: "La petición no cumple una regla del negocio o del esquema",
     }
     return {
@@ -65,6 +88,18 @@ def error_responses(*statuses: int) -> dict[int | str, dict[str, object]]:
 def domain_error_handler(_: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, DomainError)
     body = ErrorResponse(error=type(error).__name__, detail=str(error))
+    if isinstance(error, CartPriceChangedError):
+        changes = [
+            PriceChangeOut(
+                sku=change.sku.value,
+                seen_price=str(change.seen.amount),
+                seen_currency=change.seen.currency,
+                current_price=str(change.current.amount),
+                current_currency=change.current.currency,
+            )
+            for change in error.changes
+        ]
+        body = PriceChangedResponse(**body.model_dump(), changes=changes)
     return JSONResponse(status_code=status_for(error), content=body.model_dump())
 
 

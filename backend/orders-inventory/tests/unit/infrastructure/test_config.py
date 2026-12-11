@@ -5,8 +5,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from orders_inventory.domain.cart import CartPolicy
 from orders_inventory.domain.order import OrderPolicy
-from orders_inventory.infrastructure.config import OrderPolicyConfigError, order_policy
+from orders_inventory.infrastructure.config import (
+    OrderPolicyConfigError,
+    cart_policy,
+    order_policy,
+)
 
 
 def test_without_variables_uses_the_default_policy():
@@ -59,3 +64,20 @@ def test_reads_the_process_environment_by_default(monkeypatch):
 def test_invalid_values_stop_with_a_clear_error(env, message):
     with pytest.raises(OrderPolicyConfigError, match=message):
         order_policy(env)
+
+
+def test_the_cart_lasts_two_hours_by_default():
+    assert cart_policy({}) == CartPolicy()
+    assert cart_policy({"CART_TTL_MINUTES": " "}).ttl == timedelta(hours=2)
+
+
+def test_the_cart_duration_is_read_from_the_environment(monkeypatch):
+    assert cart_policy({"CART_TTL_MINUTES": "30"}).ttl == timedelta(minutes=30)
+    monkeypatch.setenv("CART_TTL_MINUTES", "15")
+    assert cart_policy().ttl == timedelta(minutes=15)
+
+
+@pytest.mark.parametrize("raw", ["dos", "0"])
+def test_an_invalid_cart_duration_stops_the_start(raw):
+    with pytest.raises(OrderPolicyConfigError, match="CART_TTL_MINUTES"):
+        cart_policy({"CART_TTL_MINUTES": raw})

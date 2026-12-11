@@ -82,3 +82,7 @@ class ProductAlreadyExistsError(DomainError):
 
 class OrderNotFoundError(DomainError):
     """Se referencia una orden que no existe."""
+
+
+class CartNotFoundError(DomainError):
+    """Se referencia un carrito que no existe."""
