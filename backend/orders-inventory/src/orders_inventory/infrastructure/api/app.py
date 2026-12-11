@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 from orders_inventory import __version__
 from orders_inventory.domain.order import OrderPolicy
-from orders_inventory.infrastructure.api import products
+from orders_inventory.infrastructure.api import orders, products
 from orders_inventory.infrastructure.api.dependencies import (
     UnitOfWorkFactory,
     postgres_unit_of_work,
@@ -45,6 +45,7 @@ def create_app(
     app.add_middleware(RequestLoggingMiddleware)
     register_error_handlers(app)
     app.include_router(products.router)
+    app.include_router(orders.router)
 
     @app.get("/health", tags=["operación"])
     def health() -> dict[str, str]:
