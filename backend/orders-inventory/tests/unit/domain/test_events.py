@@ -13,6 +13,7 @@ from orders_inventory.domain.events import (
     OrderLineSnapshot,
     OrderPaid,
     OrderReturned,
+    ProductPriceChanged,
     RefundRequested,
     StockAdjusted,
 )
@@ -72,6 +73,7 @@ class TestDomainEventBase:
             OrderReturned,
             RefundRequested,
             StockAdjusted,
+            ProductPriceChanged,
         ],
     )
     def test_all_events_share_the_base(self, event_type):

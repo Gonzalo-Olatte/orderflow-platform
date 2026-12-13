@@ -105,3 +105,14 @@ class StockAdjusted(DomainEvent):
     on_hand: int
     reserved: int
     available: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProductPriceChanged(DomainEvent):
+    """Nuevo precio de un producto; los carritos que lo contienen avisan al cliente (3.8)."""
+
+    sku: str
+    old_price: str
+    old_currency: str
+    new_price: str
+    new_currency: str

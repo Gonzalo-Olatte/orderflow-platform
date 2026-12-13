@@ -27,7 +27,7 @@ from orders_inventory.domain.events import (
     OrderReturned,
     RefundRequested,
 )
-from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.value_objects import Money, Quantity, Sku, has_control_characters
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +129,8 @@ class Shipment:
         tracking_number = _required_text(
             self.tracking_number, "El número de seguimiento no puede estar vacío"
         )
+        if has_control_characters(courier + tracking_number):
+            raise InvalidOrderError("Los datos del despacho tienen caracteres de control")
         object.__setattr__(self, "courier", courier)
         object.__setattr__(self, "tracking_number", tracking_number)
 
@@ -170,6 +172,10 @@ _ALLOWED_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.RETURNED: frozenset(),
     OrderStatus.CANCELLED: frozenset(),
 }
+
+# Tope de la plataforma, igual para toda instalación. Se exige al crear la orden y no al leerla,
+# así que cambiarlo no deja ilegible ninguna orden guardada.
+PLATFORM_MAX_ORDER_LINES = 150
 
 _RESERVING = frozenset({OrderStatus.PENDING_PAYMENT, OrderStatus.AWAITING_DISPATCH})
 _PAID = frozenset(
@@ -240,6 +246,10 @@ class Order(AggregateRoot):
     ) -> "Order":
         _require_aware(now)
         order = cls(order_id, lines, pay_until=now + policy.payment_window)
+        if len(order.lines) > PLATFORM_MAX_ORDER_LINES:
+            raise InvalidOrderError(
+                f"La orden admite hasta {PLATFORM_MAX_ORDER_LINES} líneas: tiene {len(order.lines)}"
+            )
         order._record(
             OrderCreated(
                 order_id=str(order_id),

@@ -89,7 +89,8 @@ sobreviva**.
     ya no reserva stock); la comprobación se separó en `_check_reservation` y solo la usan los
     servicios que liberan o consumen una reserva.
 
-Resultado actual: 598 mutantes, 598 muertos (corrida de unos 9 segundos en Linux).
+Resultado al cierre del Sprint 2: 880 mutantes, 880 muertos (menos de un minuto en Linux). El job de
+CI falla si sobrevive uno solo, así que el número vigente está en su última corrida.
 
 En Windows mutmut funciona de forma nativa, pero al correr en paralelo puede marcar como timeout
 mutantes que sí mueren; el resultado que vale es el del job de CI en Linux.
@@ -105,4 +106,5 @@ make mutation          # mutation testing del dominio; falla si sobrevive un mut
 ```
 
 `make` carga `.env`, así que las pruebas usan los mismos puertos y credenciales que `docker compose`.
-Desde la carpeta de un servicio: `uv run pytest`, `uv run pytest -m unit --no-cov`, etc.
+Desde la carpeta de un servicio: `uv run --env-file ../../.env pytest`, o `uv run pytest -m unit --no-cov`
+para las unitarias, que no usan servicios.

@@ -221,6 +221,19 @@ class TestExpiry:
 
 
 class TestAddItem:
+    def test_a_cart_takes_as_many_products_as_an_order(self) -> None:
+        cart = cart_with(*(item(Sku(f"SKU-{n}")) for n in range(149)))
+        cart.add_item(Sku("SKU-149"), Quantity(1), usd("19.99"), LATER, POLICY)
+        assert len(cart.items) == 150
+        with raises_exactly(InvalidCartError, "El carrito admite hasta 150 productos distintos"):
+            cart.add_item(Sku("SKU-150"), Quantity(1), usd("19.99"), LATER, POLICY)
+        assert len(cart.items) == 150
+
+    def test_a_full_cart_still_takes_more_units_of_its_products(self) -> None:
+        cart = cart_with(*(item(Sku(f"SKU-{n}")) for n in range(150)))
+        cart.add_item(Sku("SKU-0"), Quantity(2), usd("19.99"), LATER, POLICY)
+        assert (len(cart.items), cart.items[0].quantity) == (150, Quantity(3))
+
     def test_adds_a_new_product_with_the_price_the_customer_saw(self) -> None:
         cart = new_cart()
         cart.add_item(TSHIRT, Quantity(2), usd("19.99"), LATER, POLICY)
