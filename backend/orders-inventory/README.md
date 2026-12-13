@@ -75,7 +75,8 @@ with SqlAlchemyUnitOfWork(create_database_engine()) as uow:
 - **Outbox transaccional:** `commit` retira los eventos con `pull_events()` y los inserta en
   `outbox` en la misma transacción que el cambio, con `correlation_id` (el `X-Request-ID` de la
   petición). Se garantiza el orden de los eventos de un mismo agregado; entre agregados
-  distintos el orden no indica cuál ocurrió primero. La 2.8 los publica.
+  distintos el orden no indica cuál ocurrió primero. El relay los publica (ver
+  [Publicar los eventos](#publicar-los-eventos-relay-del-outbox)).
 - **Salir sin `commit`** (con o sin excepción) revierte la transacción y libera los bloqueos.
   Después de un `commit` los bloqueos ya se liberaron: lo que se quiera volver a modificar se
   lee y bloquea otra vez.
@@ -169,6 +170,27 @@ devuelve la respuesta guardada.
 
 `tests/integration/test_cancel_order.py` lanza seis cancelaciones a la vez contra PostgreSQL real
 mientras otra orden reserva el mismo SKU: solo una cancela y la reserva de la otra orden queda intacta.
+
+## Publicar los eventos (relay del outbox)
+
+```bash
+make relay                                                 # desde la raíz
+uv run --env-file ../../.env orders-inventory-relay        # lo mismo, desde esta carpeta
+```
+
+Es un proceso aparte de la API. Cada pasada lee los eventos pendientes en orden de `position`, los
+publica en el exchange `orderflow.events` y marca cada uno solo cuando RabbitMQ confirmó que quedó
+en una cola. La entrega es *al menos una vez*: el consumidor descarta repetidos por `event_id`.
+
+| Falla                                   | Qué hace el relay                                        |
+|-----------------------------------------|----------------------------------------------------------|
+| RabbitMQ no responde, o ninguna cola está enlazada | `outbox.event.publish_failed`; el evento queda pendiente y se reintenta. |
+| PostgreSQL no responde o corta la conexión | `outbox.relay.database_unavailable`; reintenta en la pasada siguiente. |
+| PostgreSQL cae después de publicar y antes de marcar | El evento se vuelve a publicar con el mismo `event_id`. |
+
+`OUTBOX_RELAY_INTERVAL_SECONDS` (1 por defecto) es la espera entre pasadas cuando no queda nada por
+publicar o algo falló. Debe ser mayor que cero y a lo más 86400; si no, el proceso no arranca. La
+conexión con RabbitMQ no usa latidos: puede pasar horas en reposo sin que el broker la corte.
 
 ## API y logs estructurados
 

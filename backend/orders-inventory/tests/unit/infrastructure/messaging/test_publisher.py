@@ -103,5 +103,23 @@ def test_an_unreachable_broker_is_a_publish_error():
     publisher.close()
 
 
+def test_the_connection_does_not_depend_on_heartbeats(monkeypatch):
+    """En reposo el bucle del publicador no corre: con latidos, el broker la cortaría."""
+    seen: dict[str, Any] = {}
+
+    async def connect(**kwargs: Any) -> Any:
+        seen.update(kwargs)
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(aio_pika, "connect", connect)
+    publisher = RabbitMqPublisher(SETTINGS)
+
+    with pytest.raises(PublishError):
+        publisher.publish(MESSAGE)
+
+    assert seen["heartbeat"] == 0
+    publisher.close()
+
+
 def test_the_default_timeout_is_bounded():
     assert 0 < module.DEFAULT_TIMEOUT_SECONDS <= 30

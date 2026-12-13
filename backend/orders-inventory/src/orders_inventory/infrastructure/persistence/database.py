@@ -9,10 +9,16 @@ import os
 from collections.abc import Mapping
 
 from sqlalchemy import URL, Engine, create_engine
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 DRIVER = "postgresql+psycopg"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 5432
+DATABASE_UNAVAILABLE = (OperationalError, InterfaceError)
+"""Errores pasajeros de PostgreSQL: no responde, cortó la conexión o abortó la transacción.
+
+Un proceso de fondo los registra y reintenta en la pasada siguiente. Un error de SQL o de
+integridad no está aquí: es un defecto y debe detenerlo a la vista."""
 _REQUIRED = ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
 
 

@@ -5,6 +5,7 @@ import threading
 from typing import Any
 
 import pytest
+from sqlalchemy.exc import InterfaceError, OperationalError, ProgrammingError
 
 from orders_inventory.infrastructure.messaging import relay
 from orders_inventory.infrastructure.messaging.settings import MessagingConfigError
@@ -24,7 +25,17 @@ def test_the_interval_is_read_from_the_process_environment(monkeypatch):
     assert relay.relay_interval() == 3.0
 
 
-@pytest.mark.parametrize(("raw", "text"), [("x", "debe ser un número"), ("0", "mayor que cero")])
+@pytest.mark.parametrize(
+    ("raw", "text"),
+    [
+        ("x", "debe ser un número: 'x'"),
+        ("0", "debe ser mayor que cero y a lo más 86400: 0.0"),
+        ("-1", "mayor que cero"),
+        ("nan", "mayor que cero y a lo más 86400: nan"),
+        ("inf", "mayor que cero y a lo más 86400: inf"),
+        ("86401", "a lo más 86400"),
+    ],
+)
 def test_an_invalid_interval_stops_the_start(raw, text):
     with pytest.raises(MessagingConfigError, match=text):
         relay.relay_interval({relay.INTERVAL: raw})
@@ -59,6 +70,42 @@ def test_a_full_batch_continues_without_waiting(json_logs):
     messages = [line["message"] for line in json_logs() if line["logger"].endswith("outbox")]
     assert messages[0] == "outbox.relay.started"
     assert messages[-1] == "outbox.relay.stopped"
+
+
+def test_a_database_outage_is_logged_and_the_next_pass_publishes(json_logs):
+    outages = iter(
+        [
+            OperationalError("SELECT 1", {}, ConnectionRefusedError("no responde")),
+            InterfaceError("SELECT 1", {}, ConnectionResetError("conexión cerrada")),
+        ]
+    )
+    outbox = InMemoryOutbox([message(1)])
+
+    def new_outbox() -> InMemoryOutbox:
+        for outage in outages:
+            raise outage
+        return outbox
+
+    publisher = RecordingEventPublisher()
+    stop = CountingStop(waits=3)
+
+    relay.run(new_outbox, publisher, stop, interval=0.5)
+
+    assert [sent.position for sent in publisher.published] == [1]
+    assert stop.waits == [0.5, 0.5, 0.5]  # también espera tras cada falla: no gira en vacío
+    failures = [line for line in json_logs() if line["message"].endswith("database_unavailable")]
+    assert [(line["level"], line["error"]) for line in failures] == [
+        ("ERROR", "no responde"),
+        ("ERROR", "conexión cerrada"),
+    ]
+
+
+def test_a_defect_still_stops_the_relay():
+    def broken() -> InMemoryOutbox:
+        raise ProgrammingError("SELECT x", {}, Exception("no existe la columna x"))
+
+    with pytest.raises(ProgrammingError):
+        relay.run(broken, RecordingEventPublisher(), CountingStop(waits=1), interval=0.5)
 
 
 def test_a_stopped_relay_does_not_start_a_pass():

@@ -17,9 +17,10 @@ from typing import Any
 import aio_pika
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, create_engine, select, text
 
 from orders_inventory.application.outbox_relay import relay_outbox
+from orders_inventory.application.ports import OutboxMessage
 from orders_inventory.application.use_cases.products import (
     AdjustStock,
     CreateProduct,
@@ -28,11 +29,15 @@ from orders_inventory.application.use_cases.products import (
 )
 from orders_inventory.domain.order import OrderPolicy
 from orders_inventory.infrastructure.api.app import create_app
+from orders_inventory.infrastructure.messaging import relay
 from orders_inventory.infrastructure.messaging.publisher import RabbitMqPublisher
 from orders_inventory.infrastructure.messaging.settings import RabbitMqSettings, rabbitmq_settings
 from orders_inventory.infrastructure.persistence.outbox import OUTBOX, SqlOutbox
 from orders_inventory.infrastructure.persistence.tracking import PersistenceUsageError
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.unit.infrastructure.messaging.test_relay_process import CountingStop
+
+DATABASE_UNAVAILABLE_LOG = "outbox.relay.database_unavailable"
 
 
 @dataclass
@@ -263,3 +268,49 @@ def test_leaving_without_commit_marks_nothing(clean_engine):
         [message] = outbox.claim(10)
         outbox.mark_published([message.event_id], datetime.now().astimezone())
     assert len(pending(clean_engine)) == 1
+
+
+# PostgreSQL caído: el proceso espera y sigue
+
+
+def test_the_relay_survives_an_unreachable_database(clean_engine, broker, publisher, caplog):
+    """Primera pasada contra un puerto sin PostgreSQL; las siguientes, contra el real."""
+    stock_changes(clean_engine)
+    unreachable = create_engine(clean_engine.url.set(port=1), connect_args={"connect_timeout": 2})
+    engines = iter([unreachable])
+
+    relay.run(
+        lambda: SqlOutbox(next(engines, clean_engine)), publisher, CountingStop(waits=2), 0.01
+    )
+
+    assert len(broker.received()) == 1
+    assert pending(clean_engine) == []
+    assert caplog.messages.count(DATABASE_UNAVAILABLE_LOG) == 1
+
+
+def test_a_connection_cut_before_marking_republishes_the_same_event(
+    clean_engine, broker, publisher, caplog
+):
+    stock_changes(clean_engine)
+    [event_id] = pending(clean_engine)
+
+    class CutsTheFirstTime:
+        cut = False
+
+        def publish(self, message: OutboxMessage) -> None:
+            publisher.publish(message)
+            if not self.cut:
+                self.cut = True
+                with clean_engine.connect() as admin:
+                    admin.execute(
+                        text(
+                            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                            "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+                        )
+                    )
+
+    relay.run(lambda: SqlOutbox(clean_engine), CutsTheFirstTime(), CountingStop(waits=2), 0.01)
+
+    assert [message.message_id for message in broker.received()] == [event_id, event_id]
+    assert pending(clean_engine) == []
+    assert caplog.messages.count(DATABASE_UNAVAILABLE_LOG) == 1
