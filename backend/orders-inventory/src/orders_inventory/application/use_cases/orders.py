@@ -216,8 +216,8 @@ def create_order(
     clave ya usada devuelve la respuesta guardada, sin bloquear productos ni crear otra orden.
     """
     key = validated_key(command.idempotency_key)
-    body_hash = request_hash(command.body())
     items = [(Sku(item.sku), Quantity(item.quantity)) for item in command.items]
+    body_hash = request_hash(command.body())  # con los datos ya validados
     with uow:
         stored = uow.idempotency_keys.claim(key)
         if stored is not None:

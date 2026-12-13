@@ -27,7 +27,7 @@ from orders_inventory.domain.events import (
     OrderReturned,
     RefundRequested,
 )
-from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.value_objects import Money, Quantity, Sku, has_control_characters
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +129,8 @@ class Shipment:
         tracking_number = _required_text(
             self.tracking_number, "El número de seguimiento no puede estar vacío"
         )
+        if has_control_characters(courier + tracking_number):
+            raise InvalidOrderError("Los datos del despacho tienen caracteres de control")
         object.__setattr__(self, "courier", courier)
         object.__setattr__(self, "tracking_number", tracking_number)
 

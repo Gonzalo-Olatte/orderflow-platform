@@ -2,14 +2,21 @@
 
 Una sola tabla decide el estado de cada error. Se busca la clase del error y, si no está, sus
 clases base en orden: un error de dominio nuevo que no figure aquí responde 422 (la petición
-no cumple una regla del negocio) hasta que se le asigne otro estado. Los errores de
-validación de FastAPI (cuerpo o parámetros con forma incorrecta) también responden 422, con
-su propio formato ``{"detail": [...]}``.
+no cumple una regla del negocio) hasta que se le asigne otro estado.
+
+Todo error de la petición usa el mismo cuerpo, ``ErrorResponse``: también los de validación del
+esquema (422, ``InvalidRequestError``) y los del propio framework (un JSON ilegible, una ruta o
+un método que no existen). El mensaje nombra el campo, pero nunca repite el valor recibido: un
+NaN o un texto con Unicode inválido no se pueden escribir en una respuesta JSON.
 """
 
+from http import HTTPStatus
+
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException
 
 from orders_inventory.application.idempotency import InvalidIdempotencyKeyError
 from orders_inventory.domain.errors import (
@@ -47,7 +54,7 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
 
 
 class ErrorResponse(BaseModel):
-    """Cuerpo de toda respuesta de error de dominio."""
+    """Cuerpo de toda respuesta a una petición que no se pudo cumplir."""
 
     error: str = Field(description="Tipo del error", examples=["InsufficientStockError"])
     detail: str = Field(
@@ -107,5 +114,26 @@ def domain_error_handler(_: Request, error: Exception) -> JSONResponse:
     return JSONResponse(status_code=status_for(error), content=body.model_dump())
 
 
+def validation_error_handler(_: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, RequestValidationError)
+    detail = "; ".join(
+        f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+        for problem in error.errors()
+    )
+    body = ErrorResponse(error="InvalidRequestError", detail=detail)
+    return JSONResponse(status_code=422, content=body.model_dump())
+
+
+def http_error_handler(_: Request, error: Exception) -> JSONResponse:
+    assert isinstance(error, HTTPException)
+    name = HTTPStatus(error.status_code).phrase.replace(" ", "")
+    body = ErrorResponse(error=name, detail=error.detail)
+    return JSONResponse(
+        status_code=error.status_code, content=body.model_dump(), headers=error.headers
+    )
+
+
 def register_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
+    app.add_exception_handler(HTTPException, http_error_handler)
     app.add_exception_handler(DomainError, domain_error_handler)

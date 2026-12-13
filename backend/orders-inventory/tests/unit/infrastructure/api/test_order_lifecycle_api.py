@@ -213,4 +213,7 @@ def test_a_token_longer_than_128_characters_is_422(client, order_id):
     response = pay(client, order_id, "x" * 129)
 
     assert response.status_code == 422
-    assert response.json()["detail"][0]["type"] == "string_too_long"
+    assert response.json() == {
+        "error": "InvalidRequestError",
+        "detail": "body.token: String should have at most 128 characters",
+    }

@@ -251,8 +251,8 @@ def checkout_cart(
     Con una clave ya usada devuelve la respuesta guardada sin tocar el carrito ni el stock.
     """
     key = validated_key(command.idempotency_key)
-    body_hash = request_hash(command.body())
     cart_id = CartId.parse(command.cart_id)
+    body_hash = request_hash(command.body())  # con los datos ya validados
     with uow:
         stored = uow.idempotency_keys.claim(key)
         if stored is not None:
