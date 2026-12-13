@@ -20,6 +20,7 @@ from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure.persistence.repositories import IDEMPOTENCY_KEYS, ORDERS
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.integration.locks import wait_until_blocked
 from tests.integration.test_sql_unit_of_work import read_outbox
 
 NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
@@ -126,8 +127,32 @@ def test_concurrent_buyers_of_the_last_unit_never_oversell(shop):
     assert stock(shop)["MUG-002"] == (1, 1)
 
 
-def test_orders_listing_the_same_skus_in_opposite_order_do_not_deadlock(shop):
-    """Cada orden pide los SKU en distinto orden; el bloqueo ordenado por SKU las serializa."""
+def test_products_are_locked_by_sku_whatever_the_request_order(shop):
+    """Quien espera el primer SKU todavía no tiene bloqueado el segundo.
+
+    La fila de TSH se guardó antes que la de MUG: sin ORDER BY se bloquearía primero TSH y,
+    con otra transacción que tiene MUG y quiere TSH, las dos se esperarían para siempre.
+    """
+    found: list[dict[Sku, Product]] = []
+
+    def lock_both() -> None:
+        with SqlAlchemyUnitOfWork(shop) as waiting:
+            found.append(waiting.products.get_many_for_update([TSHIRT, MUG]))
+
+    with SqlAlchemyUnitOfWork(shop) as first:
+        first.products.get_for_update(MUG)
+        waiter = threading.Thread(target=lock_both)
+        waiter.start()
+        wait_until_blocked(shop)
+        # Si la otra ya tuviera TSH, esto sería un interbloqueo.
+        assert first.products.get_for_update(TSHIRT) is not None
+    waiter.join(timeout=10)
+
+    assert [list(products) for products in found] == [[MUG, TSHIRT]]
+
+
+def test_orders_listing_the_same_skus_in_opposite_order_all_finish(shop):
+    """Ocho órdenes a la vez, la mitad con los SKU al revés: ninguna falla y el stock cuadra."""
     with SqlAlchemyUnitOfWork(shop) as uow:
         mug = uow.products.get_for_update(MUG)
         assert mug is not None
