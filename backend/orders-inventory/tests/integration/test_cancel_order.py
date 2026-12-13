@@ -11,9 +11,11 @@ from orders_inventory.application.use_cases.orders import (
     cancel_order,
     create_order,
 )
+from orders_inventory.domain import services
 from orders_inventory.domain.errors import InvalidOrderTransitionError
-from orders_inventory.domain.order import OrderId, OrderPolicy, OrderStatus
+from orders_inventory.domain.order import CancelReason, OrderId, OrderPolicy, OrderStatus
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.integration.locks import wait_until_blocked
 from tests.integration.test_create_order import clock, order, shop, stock
 from tests.integration.test_sql_unit_of_work import read_outbox
 from tests.unit.domain.helpers import NOW, PAYMENT_REF
@@ -71,6 +73,39 @@ def test_cancelling_twice_changes_nothing_the_second_time(shop):
 
     assert stock(shop)["TSH-001"] == (10, 0)
     assert events(shop) == ["OrderCreated", "OrderCancelled"]
+
+
+def test_a_cancellation_waits_for_the_one_in_progress(shop):
+    """La segunda espera la fila de la orden y, al leerla, ya la ve cancelada.
+
+    Si leyera la orden sin bloquearla, la vería pendiente y liberaría el stock otra vez: se
+    llevaría la reserva de la otra orden.
+    """
+    view = place(shop, ("TSH-001", 2))
+    place(shop, ("TSH-001", 3))
+    outcomes: list[str] = []
+
+    def cancel_again() -> None:
+        try:
+            cancel(shop, view.order_id)
+            outcomes.append("cancelada dos veces")
+        except InvalidOrderTransitionError:
+            outcomes.append("ya estaba cancelada")
+
+    with SqlAlchemyUnitOfWork(shop) as uow:
+        order_in_progress = uow.orders.get_for_update(OrderId.parse(view.order_id))
+        assert order_in_progress is not None
+        products = uow.products.get_many_for_update(line.sku for line in order_in_progress.lines)
+        services.cancel_order(order_in_progress, products, CancelReason.STORE)
+        second = threading.Thread(target=cancel_again)
+        second.start()
+        wait_until_blocked(shop)
+        uow.commit()
+    second.join(timeout=10)
+
+    assert outcomes == ["ya estaba cancelada"]
+    assert stock(shop)["TSH-001"] == (10, 3)
+    assert events(shop).count("OrderCancelled") == 1
 
 
 def test_simultaneous_cancellations_release_the_stock_once(shop):
