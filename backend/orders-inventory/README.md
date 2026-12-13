@@ -235,7 +235,7 @@ Límites, para que nada que se acepte deje de caber en la base:
 |---------------------------------------|-------------------------------------------------------------|
 | Cantidades y stock                    | Hasta 2147483647, también como resultado de una suma.       |
 | Importes                              | Menores que 10^15, también el subtotal y el total. Una orden cuyo total no cabe se rechaza al crearla, antes de cualquier pago. |
-| Líneas de una orden                   | Hasta 100.                                                  |
+| Líneas de una orden y productos de un carrito | Hasta 150 (`PLATFORM_MAX_ORDER_LINES`), tope de la plataforma. |
 | Nombre, courier y número de seguimiento | Sin caracteres de control ni Unicode inválido.            |
 
 `tests/integration/test_hostile_input.py` recorre cada campo del cuerpo y de la ruta con valores

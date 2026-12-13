@@ -89,7 +89,7 @@ sobreviva**.
     ya no reserva stock); la comprobación se separó en `_check_reservation` y solo la usan los
     servicios que liberan o consumen una reserva.
 
-Resultado al cierre del Sprint 2: 874 mutantes, 874 muertos (menos de un minuto en Linux). El job de
+Resultado al cierre del Sprint 2: 880 mutantes, 880 muertos (menos de un minuto en Linux). El job de
 CI falla si sobrevive uno solo, así que el número vigente está en su última corrida.
 
 En Windows mutmut funciona de forma nativa, pero al correr en paralelo puede marcar como timeout
