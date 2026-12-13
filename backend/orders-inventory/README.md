@@ -30,7 +30,13 @@ make migrate   # alembic upgrade head contra la base de .env
 La conexión se arma con `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`,
 `POSTGRES_DB` y, opcional, `POSTGRES_SSLMODE`: las mismas variables sirven para la base local o
 para una base administrada en la nube. Volver a aplicar `make migrate` no cambia nada si la base
-ya está al día. Para revertir: `uv run alembic downgrade base` desde esta carpeta.
+ya está al día. Sin `make`, o para revertir, desde esta carpeta:
+
+```bash
+uv run --env-file ../../.env alembic upgrade head     # lo mismo que make migrate
+uv run --env-file ../../.env alembic downgrade base   # borra todas las tablas
+uv run --env-file ../../.env orders-inventory-seed    # make seed: productos de ejemplo, repetible
+```
 
 | Tabla              | Contenido                                                                     |
 |--------------------|-------------------------------------------------------------------------------|
@@ -213,7 +219,8 @@ siguiente.
 ## API y logs estructurados
 
 ```bash
-uv run uvicorn orders_inventory.infrastructure.api.app:create_app --factory
+make api        # desde la raíz; documentación en http://localhost:8000/docs
+uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory
 curl -i http://localhost:8000/health
 ```
 
