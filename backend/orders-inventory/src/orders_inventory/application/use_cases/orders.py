@@ -1,7 +1,7 @@
 """Casos de uso de las órdenes.
 
 ``create_order`` es el corazón de la prevención de sobreventa: bloquea todos los productos de
-la orden en una sola consulta ``SELECT ... FOR UPDATE`` ordenada por SKU (dos órdenes con los
+la orden en una sola consulta ``SELECT ... FOR NO KEY UPDATE`` ordenada por SKU (dos órdenes con los
 mismos productos siempre los bloquean en el mismo orden, así que no se interbloquean) y, con
 las filas ya bloqueadas, vuelve a validar precio y stock: el precio de cada línea es el actual
 del producto, aunque el cliente haya visto otro antes. Si alguna línea no tiene stock, no se
