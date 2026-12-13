@@ -2,16 +2,46 @@
 
 Los casos de uso dependen solo de estos protocolos; la infraestructura los implementa
 (SQLAlchemy para los repositorios y la unidad de trabajo, RabbitMQ para el publicador).
+
+Reglas que cumple toda implementación de los repositorios:
+
+- Dentro de una unidad de trabajo, un mismo agregado se devuelve siempre como la misma
+  instancia (mapa de identidad).
+- Las lecturas ``get`` no bloquean y sirven para consultar. Para modificar un agregado se lee
+  con ``get_for_update`` (o ``get_many_for_update``), que bloquea su fila hasta el fin de la
+  transacción; bloquear un agregado ya leído sin bloqueo en la misma unidad de trabajo es un
+  error de programación (podría estar desactualizado).
+- Al confirmar, la unidad de trabajo guarda solo los agregados que cambiaron y deja sus
+  eventos de dominio en el outbox, en la misma transacción.
+- ``add`` de un agregado cuya clave ya está guardada (por ejemplo, otro proceso creó el mismo
+  SKU) falla al confirmar con ``DuplicateAggregateError``: no se guarda nada y la unidad de
+  trabajo sigue abierta con una transacción y repositorios nuevos, como tras ``rollback``.
+
+La pasarela de pago (``PaymentGateway``) es un puerto aparte: se consulta antes de abrir la
+unidad de trabajo, así una llamada de red lenta no mantiene bloqueos en la base.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
 from types import TracebackType
-from typing import Protocol, Self
+from typing import Any, Protocol, Self
 
-from orders_inventory.domain.events import DomainEvent
+from orders_inventory.domain.cart import Cart, CartId
+from orders_inventory.domain.errors import DomainError
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.value_objects import Sku
+
+
+class DuplicateAggregateError(Exception):
+    """Se intentó guardar un agregado nuevo con una clave que ya existe.
+
+    Es un error de la persistencia, no del dominio: cada caso de uso lo traduce al error de
+    dominio que corresponda (por ejemplo, ``ProductAlreadyExistsError``).
+    """
 
 
 class ProductRepository(Protocol):
@@ -22,11 +52,22 @@ class ProductRepository(Protocol):
     def get_for_update(self, sku: Sku) -> Product | None:
         """Lee un producto bloqueando su fila hasta el fin de la transacción.
 
-        Es la base de la prevención de sobreventa (``SELECT ... FOR UPDATE``).
+        Es la base de la prevención de sobreventa: dos transacciones no pueden tenerlo a la vez.
         """
         ...
 
-    def list(self) -> Sequence[Product]: ...
+    def get_many_for_update(self, skus: Iterable[Sku]) -> dict[Sku, Product]:
+        """Bloquea todos los productos pedidos en una sola consulta ordenada por SKU.
+
+        El orden fijo evita interbloqueos entre órdenes con los mismos productos, y guardar un
+        carrito con esos productos no espera por este bloqueo ni lo frena. Un SKU que no
+        existe no aparece en el resultado: el dominio decide qué hacer (``ProductNotFoundError``).
+        """
+        ...
+
+    def list(self) -> Sequence[Product]:
+        """Todos los productos, ordenados por SKU, sin bloquear."""
+        ...
 
     def add(self, product: Product) -> None: ...
 
@@ -34,25 +75,214 @@ class ProductRepository(Protocol):
 class OrderRepository(Protocol):
     def get(self, order_id: OrderId) -> Order | None: ...
 
-    def get_by_idempotency_key(self, key: str) -> Order | None:
-        """Devuelve la orden creada antes con la misma ``Idempotency-Key``, si existe."""
+    def get_for_update(self, order_id: OrderId) -> Order | None:
+        """Bloquea la orden: dos transiciones simultáneas (por ejemplo, dos cancelaciones)
+        no pueden liberar su stock dos veces."""
         ...
 
-    def add(self, order: Order, idempotency_key: str) -> None: ...
+    def lock_expired_unpaid(self, now: datetime, limit: int) -> Sequence[Order]:
+        """Hasta ``limit`` órdenes en PENDING_PAYMENT con ``pay_until <= now``, bloqueadas.
+
+        Las más antiguas primero (por ``pay_until`` y luego por id). Una orden que otra
+        transacción tiene bloqueada se salta (``SELECT ... FOR UPDATE SKIP LOCKED``): dos
+        procesos que vencen órdenes a la vez se reparten el trabajo sin esperarse ni tomar la
+        misma orden.
+        """
+        ...
+
+    def add(self, order: Order) -> None: ...
+
+
+class CartRepository(Protocol):
+    def get(self, cart_id: CartId) -> Cart | None: ...
+
+    def get_for_update(self, cart_id: CartId) -> Cart | None: ...
+
+    def add(self, cart: Cart) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class IdempotencyRecord:
+    """Respuesta guardada de una petición, por su ``Idempotency-Key``.
+
+    ``request_hash`` es el SHA-256 del cuerpo de la petición: la misma clave con otro cuerpo
+    se detecta comparándolo. ``response_body`` se guarda como JSON.
+    """
+
+    key: str
+    request_hash: str
+    response_status: int
+    response_body: Mapping[str, Any]
+    order_id: str | None = None
+
+
+class IdempotencyKeyRepository(Protocol):
+    def claim(self, key: str) -> IdempotencyRecord | None:
+        """Toma la clave hasta el fin de la transacción y devuelve lo guardado con ella.
+
+        Dos peticiones con la misma clave se atienden de a una: la segunda espera aquí a que
+        la primera confirme o revierta, y después lee lo que la primera guardó.
+        """
+        ...
+
+    def add(self, record: IdempotencyRecord) -> None:
+        """Guarda la clave al confirmar, en la misma transacción que la orden que creó.
+
+        Si la clave ya estaba guardada, ``commit`` falla con ``DuplicateAggregateError``.
+        """
+        ...
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OutboxMessage:
+    """Un evento guardado en el outbox, listo para publicarse tal como quedó en la fila.
+
+    ``position`` da el orden de publicación; ``correlation_id`` es el de la petición que
+    originó el cambio (puede faltar si el cambio no vino de una petición HTTP).
+    """
+
+    event_id: str
+    position: int
+    event_type: str
+    event_version: int
+    aggregate_id: str
+    payload: Mapping[str, Any]
+    correlation_id: str | None
+    occurred_at: datetime
+
+
+class PublishError(Exception):
+    """El broker no confirmó el mensaje (caído, sin ruta o sin respuesta a tiempo).
+
+    El evento sigue pendiente en el outbox y se reintenta en la próxima pasada del relay.
+    """
 
 
 class EventPublisher(Protocol):
-    def publish(self, events: Sequence[DomainEvent]) -> None: ...
+    def publish(self, message: OutboxMessage) -> None:
+        """Vuelve solo cuando el broker confirmó el mensaje; si no, lanza ``PublishError``."""
+        ...
+
+
+class Outbox(Protocol):
+    """Los eventos pendientes de publicar, leídos y marcados en una transacción propia.
+
+    Fuera de ``with`` sin ``commit`` no se marca nada: los eventos siguen pendientes.
+    """
+
+    def __enter__(self) -> Self: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None: ...
+
+    def claim(self, limit: int) -> Sequence[OutboxMessage]:
+        """Hasta ``limit`` eventos pendientes, en orden de ``position``, bloqueados hasta el
+        fin de la transacción. Vacío si otro relay está publicando: un solo relay a la vez
+        mantiene el orden de los eventos."""
+        ...
+
+    def mark_published(self, event_ids: Sequence[str], at: datetime) -> None: ...
+
+    def commit(self) -> None: ...
+
+
+class InvalidPaymentTokenError(DomainError):
+    """La pasarela no reconoce el token de la transacción."""
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayPayment:
+    """Resultado de una transacción según la pasarela.
+
+    ``payment_ref`` identifica el pago en la pasarela y es estable: confirmar dos veces la
+    misma transacción devuelve la misma referencia. ``order_id`` es la orden para la que se
+    creó la transacción (el ``buy_order`` de Webpay): un pago solo se aplica a esa orden. El
+    monto cobrado es el total de esa orden, que no cambia después de creada.
+    """
+
+    payment_ref: str
+    approved: bool
+    order_id: str
+
+
+class PaymentGateway(Protocol):
+    def commit(self, token: str) -> GatewayPayment:
+        """Confirma ante la pasarela la transacción del token y devuelve su resultado.
+
+        Equivale al *commit* de Webpay: la tienda recibe el token al volver el cliente y le
+        pregunta a la pasarela si el pago se aprobó. ``InvalidPaymentTokenError`` si la
+        pasarela no reconoce el token.
+
+        Límite conocido: si la pasarela cobra y luego falla la escritura en la base, el pago no
+        queda registrado; conciliarlo con la pasarela queda fuera de este puerto.
+        """
+        ...
+
+
+class PaymentResult(StrEnum):
+    """Qué se hizo con una confirmación de pago (columna ``payments.outcome``)."""
+
+    ACCEPTED = "ACCEPTED"
+    REJECTED = "REJECTED"
+    REFUND_REQUESTED = "REFUND_REQUESTED"
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentRecord:
+    """Una confirmación de pago recibida, aplicada o no.
+
+    ``amount`` es lo que cobró la pasarela: el total de la orden, o cero si se rechazó.
+    """
+
+    payment_ref: str
+    order_id: str
+    amount: Decimal
+    currency: str
+    result: PaymentResult
+    received_at: datetime
+
+
+class PaymentRepository(Protocol):
+    def claim(self, payment_ref: str) -> PaymentRecord | None:
+        """Toma la referencia hasta el fin de la transacción y devuelve lo registrado con ella.
+
+        Dos confirmaciones con la misma referencia se atienden de a una: la segunda espera a
+        que la primera confirme o revierta y después lee lo que la primera registró.
+        """
+        ...
+
+    def add(self, record: PaymentRecord) -> None:
+        """Registra la confirmación al confirmar la unidad de trabajo.
+
+        Si la referencia ya estaba registrada, ``commit`` falla con ``DuplicateAggregateError``.
+        """
+        ...
 
 
 class UnitOfWork(Protocol):
-    """Transacción que agrupa los repositorios: todo se confirma o nada."""
+    """Una transacción por caso de uso: todo se confirma o nada.
+
+    Salir del bloque ``with`` sin llamar a ``commit`` descarta los cambios.
+    """
 
     @property
     def products(self) -> ProductRepository: ...
 
     @property
     def orders(self) -> OrderRepository: ...
+
+    @property
+    def carts(self) -> CartRepository: ...
+
+    @property
+    def idempotency_keys(self) -> IdempotencyKeyRepository: ...
+
+    @property
+    def payments(self) -> PaymentRepository: ...
 
     def __enter__(self) -> Self: ...
 

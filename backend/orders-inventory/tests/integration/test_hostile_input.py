@@ -1,0 +1,265 @@
+"""Ninguna entrada del cliente provoca un 500 (tarea 2.7).
+
+Recorre cada campo que acepta la API, en el cuerpo y en la ruta, con valores que PostgreSQL o
+JSON no admiten: enteros que no caben en su columna, importes fuera de rango, el carácter NUL,
+Unicode inválido y los NaN e infinitos que acepta el lector de JSON de Python. Los cuerpos se
+envían como texto porque ``json.dumps`` no produce varios de esos valores.
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, func, select
+
+from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.infrastructure.api.app import create_app
+from orders_inventory.infrastructure.persistence.models import metadata
+from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.unit.application.fakes import FakePaymentGateway
+
+ORDERS = metadata.tables["orders"]
+JSON = {"Content-Type": "application/json"}
+MAX_INT = 2**31 - 1
+MAX_PRICE = "999999999999999"
+
+TEXTS = (
+    r'"a\u0000b"',
+    r'"\ud800"',
+    r'"\u0085\u001b[31m"',
+    '""',
+    '"' + "x" * 5000 + '"',
+    "null",
+    "7",
+    "NaN",
+    "[]",
+)
+NUMBERS = (
+    str(MAX_INT + 1),
+    str(-MAX_INT - 2),
+    "9" * 400,
+    "9" * 5000,
+    "NaN",
+    "Infinity",
+    "-Infinity",
+    "1e400",
+    "1.5",
+    "null",
+    '"x"',
+)
+PRICES = (
+    '"1000000000000000"',
+    '"999999999999999.99999"',
+    '"1e400"',
+    '"NaN"',
+    '"-Infinity"',
+    '"-1"',
+    r'"\u0000"',
+    r'"\ud800"',
+    "NaN",
+    "1e400",
+)
+
+# Ruta, plantilla del cuerpo con «?» en el campo atacado y valores que recibe.
+FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
+    "producto.sku": (
+        "POST",
+        "/products",
+        '{"sku": ?, "name": "Gorro", "price": "1", "currency": "CLP"}',
+        TEXTS,
+    ),
+    "producto.name": (
+        "POST",
+        "/products",
+        '{"sku": "NEW-1", "name": ?, "price": "1", "currency": "CLP"}',
+        TEXTS,
+    ),
+    "producto.currency": (
+        "POST",
+        "/products",
+        '{"sku": "NEW-1", "name": "Gorro", "price": "1", "currency": ?}',
+        TEXTS,
+    ),
+    "producto.price": (
+        "POST",
+        "/products",
+        '{"sku": "NEW-1", "name": "Gorro", "price": ?, "currency": "CLF"}',
+        PRICES,
+    ),
+    "producto.initial_stock": (
+        "POST",
+        "/products",
+        '{"sku": "NEW-1", "name": "Gorro", "price": "1", "currency": "CLP", "initial_stock": ?}',
+        NUMBERS,
+    ),
+    "ajuste.change": ("POST", "/products/TSH-001/stock-adjustments", '{"change": ?}', NUMBERS),
+    "ajuste.desborda": (
+        "POST",
+        "/products/TSH-001/stock-adjustments",
+        '{"change": ?}',
+        (str(MAX_INT),),
+    ),
+    "precio.price": ("PUT", "/products/TSH-001/price", '{"price": ?}', PRICES),
+    "orden.sku": ("POST", "/orders", '{"items": [{"sku": ?, "quantity": 1}]}', TEXTS),
+    "orden.quantity": (
+        "POST",
+        "/orders",
+        '{"items": [{"sku": "TSH-001", "quantity": ?}]}',
+        NUMBERS,
+    ),
+    "orden.items": ("POST", "/orders", '{"items": ?}', ("[]", "null", "NaN", '"x"')),
+    "cancelación.reason": ("POST", "/orders/{order}/cancellation", '{"reason": ?}', TEXTS),
+    "pago.token": ("POST", "/orders/{order}/payment", '{"token": ?}', TEXTS),
+    "despacho.courier": (
+        "POST",
+        "/orders/{paid}/dispatch",
+        '{"courier": ?, "tracking_number": "CX-1"}',
+        TEXTS,
+    ),
+    "despacho.tracking_number": (
+        "POST",
+        "/orders/{paid}/dispatch",
+        '{"courier": "Starken", "tracking_number": ?}',
+        TEXTS,
+    ),
+    "carrito.sku": ("POST", "/carts/{cart}/items", '{"sku": ?, "quantity": 1}', TEXTS),
+    "carrito.quantity": (
+        "POST",
+        "/carts/{cart}/items",
+        '{"sku": "TSH-001", "quantity": ?}',
+        (*NUMBERS, str(MAX_INT)),
+    ),
+    "ítem.quantity": ("PUT", "/carts/{cart}/items/TSH-001", '{"quantity": ?}', NUMBERS),
+    "cuerpo": ("POST", "/products", "?", ("", "{", "[1]", "NaN", "null", "[" * 5000)),
+}
+
+PATHS = (
+    ("GET", "/products/{bad}"),
+    ("PUT", "/products/{bad}/price"),
+    ("POST", "/products/{bad}/stock-adjustments"),
+    ("GET", "/orders/{bad}"),
+    ("POST", "/orders/{bad}/deliver"),
+    ("POST", "/orders/{bad}/retract"),
+    ("GET", "/carts/{bad}"),
+    ("DELETE", "/carts/{cart}/items/{bad}"),
+    ("POST", "/carts/{cart}/items/{bad}/price-acceptance"),
+)
+BAD_SEGMENTS = ("%00", "a%00b", "%FF", "%ED%A0%80", "x" * 3000)
+
+
+@dataclass(frozen=True)
+class Shop:
+    client: TestClient
+    gateway: FakePaymentGateway
+    ids: dict[str, str]
+
+    def send(self, method: str, path: str, body: str = "{}", key: str = "k") -> Any:
+        for name, value in self.ids.items():
+            path = path.replace(f"{{{name}}}", value)
+        headers = {**JSON, "Idempotency-Key": key}
+        return self.client.request(method, path, content=body.encode(), headers=headers)
+
+    def ok(self, method: str, path: str, body: str = "{}", key: str = "k") -> dict[str, Any]:
+        response = self.send(method, path, body, key)
+        assert response.status_code < 300, response.text
+        data: dict[str, Any] = response.json()
+        return data
+
+
+@pytest.fixture
+def shop(clean_engine: Engine) -> Shop:
+    gateway = FakePaymentGateway()
+    app = create_app(
+        unit_of_work=lambda: SqlAlchemyUnitOfWork(clean_engine),
+        policy=OrderPolicy(),
+        gateway=gateway,
+    )
+    ids: dict[str, str] = {}
+    shop = Shop(TestClient(app, raise_server_exceptions=False), gateway, ids)
+    shop.ok(
+        "POST",
+        "/products",
+        '{"sku": "TSH-001", "name": "Polera", "price": "1", "currency": "CLP", '
+        '"initial_stock": 10}',
+    )
+    one = '{"items": [{"sku": "TSH-001", "quantity": 1}]}'
+    ids["order"] = shop.ok("POST", "/orders", one, "preparar-1")["order_id"]
+    ids["paid"] = shop.ok("POST", "/orders", one, "preparar-2")["order_id"]
+    gateway.approve("pago", ids["paid"])
+    shop.ok("POST", "/orders/{paid}/payment", '{"token": "pago"}')
+    ids["cart"] = shop.ok("POST", "/carts")["cart_id"]
+    shop.ok("POST", "/carts/{cart}/items", '{"sku": "TSH-001", "quantity": 1}')
+    return shop
+
+
+def assert_client_error(response: Any, sent: str) -> None:
+    assert 400 <= response.status_code < 500, f"{sent[:80]} -> {response.status_code}"
+    body = response.json()
+    assert set(body) == {"error", "detail"}, f"{sent[:80]} -> {body}"
+    assert all(isinstance(value, str) for value in body.values())
+
+
+@pytest.mark.parametrize("field", FIELDS)
+def test_a_hostile_value_is_a_client_error(shop, field):
+    method, path, template, values = FIELDS[field]
+    for number, value in enumerate(values):
+        body = template.replace("?", value)
+        assert_client_error(shop.send(method, path, body, f"hostil-{number}"), body)
+
+
+@pytest.mark.parametrize(("method", "path"), PATHS)
+def test_a_hostile_path_is_a_client_error(shop, method, path):
+    body = '{"price": "1", "change": 1}'
+    for segment in BAD_SEGMENTS:
+        target = path.replace("{bad}", segment)
+        assert_client_error(shop.send(method, target, body), target)
+
+
+def test_an_order_whose_total_does_not_fit_is_rejected_before_any_charge(shop, clean_engine):
+    """El importe de cada unidad cabe, el total no: se rechaza al crear la orden.
+
+    Si la orden se creara, el error aparecería al registrar el pago, cuando la pasarela ya
+    cobró.
+    """
+    shop.ok("PUT", "/products/TSH-001/price", f'{{"price": "{MAX_PRICE}"}}')
+    two = '{"items": [{"sku": "TSH-001", "quantity": 2}]}'
+
+    response = shop.send("POST", "/orders", two, "total-enorme")
+
+    assert_client_error(response, two)
+    assert response.json()["error"] == "InvalidMoneyError"
+    with clean_engine.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(ORDERS)) == 2  # las del fixture
+    assert shop.gateway.committed == ["pago"]
+    product = shop.ok("GET", "/products/TSH-001")
+    assert product["reserved"] == 2
+
+    # Con una unidad el total es el máximo admitido: se crea, se paga y queda registrado.
+    one = '{"items": [{"sku": "TSH-001", "quantity": 1}]}'
+    order_id = shop.ok("POST", "/orders", one, "total-maximo")["order_id"]
+    shop.gateway.approve("pago-maximo", order_id)
+    paid = shop.ok("POST", f"/orders/{order_id}/payment", '{"token": "pago-maximo"}')
+    assert (paid["result"], paid["order"]["total"]) == ("ACCEPTED", MAX_PRICE)
+
+
+def test_an_order_with_too_many_lines_is_a_client_error(shop):
+    """Más líneas que parámetros admite una consulta de PostgreSQL (65535)."""
+    items = ", ".join(f'{{"sku": "SKU-{n}", "quantity": 1}}' for n in range(70_000))
+    body = f'{{"items": [{items}]}}'
+    assert_client_error(shop.send("POST", "/orders", body, "enorme"), "70000 líneas")
+
+
+def test_the_platform_limit_of_lines(shop):
+    """150 líneas se guardan; una más se rechaza, sin orden ni reserva."""
+    for n in range(151):
+        product = f'"sku": "LIN-{n}", "name": "Producto", "price": "990", "currency": "CLP"'
+        shop.ok("POST", "/products", f'{{{product}, "initial_stock": 2}}')
+
+    def body(lines: int) -> str:
+        items = ", ".join(f'{{"sku": "LIN-{n}", "quantity": 1}}' for n in range(lines))
+        return f'{{"items": [{items}]}}'
+
+    assert_client_error(shop.send("POST", "/orders", body(151), "una-de-mas"), "151 líneas")
+    assert shop.ok("GET", "/products/LIN-0")["reserved"] == 0
+    assert len(shop.ok("POST", "/orders", body(150), "justo")["lines"]) == 150

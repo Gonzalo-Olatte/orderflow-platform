@@ -20,6 +20,7 @@ from orders_inventory.domain.events import (
     RefundRequested,
 )
 from orders_inventory.domain.order import (
+    PLATFORM_MAX_ORDER_LINES,
     CancelReason,
     Order,
     OrderId,
@@ -202,6 +203,15 @@ class TestShipment:
         with raises_exactly(InvalidOrderError, "El courier del despacho no puede estar vacío"):
             Shipment(courier=courier, tracking_number="ST-1")
 
+    @pytest.mark.parametrize(
+        ("courier", "tracking_number"), [("Star\x00ken", "ST-1"), ("Starken", "ST\n1")]
+    )
+    def test_rejects_control_characters(self, courier, tracking_number):
+        with raises_exactly(
+            InvalidOrderError, "Los datos del despacho tienen caracteres de control"
+        ):
+            Shipment(courier=courier, tracking_number=tracking_number)
+
     @pytest.mark.parametrize("tracking_number", ["", "   ", None, 7])
     def test_rejects_missing_tracking_number(self, tracking_number):
         with raises_exactly(InvalidOrderError, "El número de seguimiento no puede estar vacío"):
@@ -264,8 +274,22 @@ class TestOrderCreation:
         order = Order(OrderId.new(), (item for item in [order_line()]), pay_until=PAY_UNTIL)
         assert len(order.lines) == 1
 
+    def test_accepts_lines_up_to_the_platform_limit(self):
+        assert PLATFORM_MAX_ORDER_LINES == 150
+        order = new_order(*(order_line(f"SKU-{n}") for n in range(150)))
+        assert len(order.lines) == 150
+
+    def test_rejects_one_line_over_the_platform_limit(self):
+        with raises_exactly(InvalidOrderError, "La orden admite hasta 150 líneas: tiene 151"):
+            new_order(*(order_line(f"SKU-{n}") for n in range(151)))
+
 
 class TestOrderRehydration:
+    def test_a_saved_order_over_the_limit_can_still_be_read(self):
+        """Bajar el tope no puede dejar ilegibles las órdenes guardadas antes."""
+        lines = [order_line(f"SKU-{n}") for n in range(151)]
+        assert len(Order(ORDER_ID, lines, pay_until=PAY_UNTIL).lines) == 151
+
     def test_rebuilds_every_field_without_events(self):
         order = Order(
             ORDER_ID,

@@ -8,7 +8,12 @@ from orders_inventory.domain.errors import (
     InvalidQuantityError,
     InvalidSkuError,
 )
-from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.value_objects import (
+    Money,
+    Quantity,
+    Sku,
+    has_control_characters,
+)
 from tests.unit.domain.helpers import raises_exactly
 
 
@@ -46,6 +51,14 @@ class TestQuantity:
     def test_rejects_negative(self):
         with raises_exactly(InvalidQuantityError, "La cantidad no puede ser negativa: -1"):
             Quantity(-1)
+
+    def test_the_maximum_fits_and_one_more_does_not(self):
+        maximum = 2_147_483_647
+        assert Quantity(maximum).value == maximum
+        with raises_exactly(
+            InvalidQuantityError, "La cantidad no puede superar 2147483647 unidades"
+        ):
+            Quantity(maximum) + Quantity(1)
 
     @pytest.mark.parametrize("raw", [1.5, "3", True])
     def test_rejects_non_integer(self, raw):
@@ -171,6 +184,19 @@ class TestMoney:
         with raises_exactly(InvalidMoneyError, "Importe fuera de rango: 1E+40"):
             Money.of("1E+40", "CLP")
 
+    def test_the_largest_amount_fits_and_the_next_does_not(self):
+        assert str(Money.of("999999999999999.9999", "CLF").amount) == "999999999999999.9999"
+        with raises_exactly(InvalidMoneyError, "Importe fuera de rango: 1000000000000000"):
+            Money.of("1000000000000000", "CLF")
+
+    def test_an_amount_that_rounds_up_to_the_limit_is_out_of_range(self):
+        with raises_exactly(InvalidMoneyError, "Importe fuera de rango: 999999999999999.5"):
+            Money.of("999999999999999.5", "CLP")
+
+    def test_a_product_that_does_not_fit_is_out_of_range(self):
+        with raises_exactly(InvalidMoneyError, "Importe fuera de rango: 1999999999999998"):
+            Money.of("999999999999999", "CLP") * Quantity(2)
+
     def test_add_same_currency(self):
         assert Money.of("1.50", "USD") + Money.of("2.25", "USD") == Money.of("3.75", "USD")
 
@@ -183,3 +209,13 @@ class TestMoney:
 
     def test_str(self):
         assert str(Money.of("5", "USD")) == "5.00 USD"
+
+
+@pytest.mark.parametrize("text", ["a\x00b", "a\nb", "\x1b[31m", "\x85", "\ud800"])
+def test_detects_control_characters_and_invalid_unicode(text):
+    assert has_control_characters(text)
+
+
+@pytest.mark.parametrize("text", ["", "Polerón ñandú", "Taza \u2615\ufe0f", "日本", "a\u00a0b"])
+def test_accepts_any_visible_text(text):
+    assert not has_control_characters(text)

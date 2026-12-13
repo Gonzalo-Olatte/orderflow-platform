@@ -70,6 +70,11 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 |-------------------------|--------------------------------------------------------------------------|
 | `make up`               | Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy.     |
 | `make down`             | Detiene la infraestructura (los volúmenes se conservan).                 |
+| `make migrate`          | Aplica las migraciones de PostgreSQL a la base configurada en `.env`.    |
+| `make seed`             | Carga productos y stock de ejemplo (repetible; requiere `make migrate`). |
+| `make api`              | Levanta la API en <http://localhost:8000/docs> (requiere `make migrate`). |
+| `make relay`            | Publica en RabbitMQ los eventos pendientes del outbox.                   |
+| `make expire`           | Vence las órdenes impagas y libera su stock (admite varias instancias).  |
 | `make lint`             | Ruff (lint y formato) y mypy en cada servicio.                           |
 | `make format`           | Aplica las correcciones automáticas de Ruff y formatea el código.        |
 | `make test`             | Gate completo: unit + integración con cobertura 100% (requiere `make up`). |
@@ -89,7 +94,7 @@ modo `strict`. `make lint` y `make test` recorren todos los servicios; para uno 
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
-uv run pytest
+uv run --env-file ../../.env pytest
 ```
 
 Ningún cambio se promueve si falla una prueba o si la cobertura de líneas y ramas baja del 100%.
@@ -100,6 +105,19 @@ Detalle en [`docs/testing.md`](docs/testing.md).
 ```bash
 cp .env.example .env
 ```
+
+Los comandos de `make` cargan `.env`. Sin `make` (por ejemplo, en Windows), lo mismo con `uv` desde
+`backend/orders-inventory`:
+
+```bash
+uv run --env-file ../../.env alembic upgrade head            # make migrate
+uv run --env-file ../../.env orders-inventory-seed           # make seed
+uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory  # make api
+uv run --env-file ../../.env orders-inventory-relay          # make relay
+uv run --env-file ../../.env orders-inventory-expirer        # make expire
+```
+
+Un valor con `#`, `$` o espacios va entre comillas simples en `.env`: `POSTGRES_PASSWORD='a#b$c'`.
 
 ## Infraestructura local
 

@@ -1,67 +1,266 @@
-"""Implementaciones en memoria de los puertos, para pruebas de casos de uso."""
+"""Implementaciones en memoria de los puertos, para pruebas de casos de uso.
 
-from collections.abc import Sequence
+Cumplen el mismo contrato que los adaptadores SQLAlchemy (tests/contracts): cada unidad de
+trabajo entrega copias de lo confirmado, guarda solo lo que cambió y deja los eventos en un
+outbox en memoria con el mismo formato que la tabla ``outbox``.
+"""
+
+import copy
+import json
+from collections.abc import Callable, Hashable, Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from functools import partial
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
-from orders_inventory.domain.events import DomainEvent
-from orders_inventory.domain.order import Order, OrderId
+from orders_inventory.application.correlation import current_request_id
+from orders_inventory.application.ports import (
+    DuplicateAggregateError,
+    GatewayPayment,
+    IdempotencyRecord,
+    InvalidPaymentTokenError,
+    OutboxMessage,
+    PaymentRecord,
+    PublishError,
+)
+from orders_inventory.domain.aggregate import AggregateRoot
+from orders_inventory.domain.cart import Cart, CartId
+from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.value_objects import Sku
+from orders_inventory.infrastructure.persistence.mappers import (
+    AggregateValues,
+    cart_values,
+    order_values,
+    outbox_values,
+    product_values,
+)
+from orders_inventory.infrastructure.persistence.tracking import (
+    AggregateTracker,
+    PersistenceUsageError,
+)
+from orders_inventory.infrastructure.persistence.unit_of_work import collect_events
 
 
-class InMemoryProductRepository:
-    def __init__(self) -> None:
-        self._items: dict[Sku, Product] = {}
-        self.locked: list[Sku] = []
+@dataclass
+class InMemoryStore:
+    """Lo confirmado: sobrevive entre unidades de trabajo, como la base de datos."""
 
-    def get(self, sku: Sku) -> Product | None:
-        return self._items.get(sku)
+    products: dict[Sku, Product] = field(default_factory=dict)
+    orders: dict[OrderId, Order] = field(default_factory=dict)
+    carts: dict[CartId, Cart] = field(default_factory=dict)
+    idempotency_keys: dict[str, IdempotencyRecord] = field(default_factory=dict)
+    payments: dict[str, PaymentRecord] = field(default_factory=dict)
+    outbox: list[dict[str, Any]] = field(default_factory=list)
 
-    def get_for_update(self, sku: Sku) -> Product | None:
-        self.locked.append(sku)
-        return self._items.get(sku)
+
+class _InMemoryRepository[K: Hashable, A: AggregateRoot]:
+    def __init__(
+        self, stored: dict[K, A], kind: str, values: Callable[[A], AggregateValues]
+    ) -> None:
+        self._stored = stored
+        self._kind = kind
+        self.tracker: AggregateTracker[K, A] = AggregateTracker(kind, values)
+        self.locked: list[K] = []
+
+    def _read(self, key: K, *, locked: bool) -> A | None:
+        if locked:
+            self.locked.append(key)
+        cached = self.tracker.cached(key, locked=locked)
+        if cached is not None:
+            return cached
+        stored = self._stored.get(key)
+        if stored is None:
+            return None
+        return self.tracker.loaded(key, lambda: copy.deepcopy(stored), locked=locked)
+
+    def get(self, key: K) -> A | None:
+        return self._read(key, locked=False)
+
+    def get_for_update(self, key: K) -> A | None:
+        return self._read(key, locked=True)
+
+    def _key(self, aggregate: A) -> K:
+        raise NotImplementedError
+
+    def add(self, aggregate: A) -> None:
+        self.tracker.added(self._key(aggregate), aggregate)
+
+    def validate(self) -> list[A]:
+        """Comprueba las reglas de escritura y devuelve lo que hay que guardar."""
+        changed = []
+        for change in self.tracker.changes():
+            key = self._key(change.aggregate)
+            if change.snapshot is None and key in self._stored:
+                raise DuplicateAggregateError(f"{self._kind} ya existe")
+            changed.append(change.aggregate)
+        return changed
+
+    def save(self, aggregates: Iterable[A]) -> None:
+        for aggregate in aggregates:
+            self._stored[self._key(aggregate)] = copy.deepcopy(aggregate)
+
+
+class InMemoryProductRepository(_InMemoryRepository[Sku, Product]):
+    def __init__(self, stored: dict[Sku, Product] | None = None) -> None:
+        super().__init__({} if stored is None else stored, "El producto", product_values)
+
+    def _key(self, aggregate: Product) -> Sku:
+        return aggregate.sku
+
+    def get_many_for_update(self, skus: Iterable[Sku]) -> dict[Sku, Product]:
+        found: dict[Sku, Product] = {}
+        for sku in sorted(set(skus), key=lambda sku: sku.value):
+            product = self.get_for_update(sku)
+            if product is not None:
+                found[sku] = product
+        return found
 
     def list(self) -> Sequence[Product]:
-        return list(self._items.values())
-
-    def add(self, product: Product) -> None:
-        self._items[product.sku] = product
+        skus = sorted(self._stored, key=lambda sku: sku.value)
+        return [product for sku in skus if (product := self.get(sku)) is not None]
 
 
-class InMemoryOrderRepository:
-    def __init__(self) -> None:
-        self._items: dict[OrderId, Order] = {}
-        self._by_key: dict[str, OrderId] = {}
+class InMemoryOrderRepository(_InMemoryRepository[OrderId, Order]):
+    def __init__(self, stored: dict[OrderId, Order] | None = None) -> None:
+        super().__init__({} if stored is None else stored, "La orden", order_values)
 
-    def get(self, order_id: OrderId) -> Order | None:
-        return self._items.get(order_id)
+    def _key(self, aggregate: Order) -> OrderId:
+        return aggregate.id
 
-    def get_by_idempotency_key(self, key: str) -> Order | None:
-        order_id = self._by_key.get(key)
-        return None if order_id is None else self._items[order_id]
+    def lock_expired_unpaid(self, now: datetime, limit: int) -> Sequence[Order]:
+        """Sin concurrencia en memoria, ``SKIP LOCKED`` no aplica: toma las vencidas en orden."""
+        due = sorted(
+            (
+                order
+                for order in self._stored.values()
+                if order.status is OrderStatus.PENDING_PAYMENT and order.payment_expired(now)
+            ),
+            key=lambda order: (order.pay_until, str(order.id)),
+        )
+        locked = []
+        for stored in due[:limit]:
+            self.locked.append(stored.id)
+            locked.append(
+                self.tracker.loaded(stored.id, partial(copy.deepcopy, stored), locked=True)
+            )
+        return locked
 
-    def add(self, order: Order, idempotency_key: str) -> None:
-        self._items[order.id] = order
-        self._by_key[idempotency_key] = order.id
+
+class InMemoryCartRepository(_InMemoryRepository[CartId, Cart]):
+    def __init__(self, stored: dict[CartId, Cart] | None = None) -> None:
+        super().__init__({} if stored is None else stored, "El carrito", cart_values)
+
+    def _key(self, aggregate: Cart) -> CartId:
+        return aggregate.id
+
+
+class InMemoryIdempotencyKeyRepository:
+    """Guarda el cuerpo de la respuesta pasando por JSON, como la columna JSONB."""
+
+    def __init__(self, stored: dict[str, IdempotencyRecord] | None = None) -> None:
+        self._stored = {} if stored is None else stored
+        self.added: dict[str, IdempotencyRecord] = {}
+        self.claimed: list[str] = []
+
+    def claim(self, key: str) -> IdempotencyRecord | None:
+        self.claimed.append(key)
+        return self._stored.get(key)
+
+    def add(self, record: IdempotencyRecord) -> None:
+        if record.key in self.added:
+            raise PersistenceUsageError(
+                f"La clave de idempotencia {record.key} ya existe en esta unidad de trabajo"
+            )
+        self.added[record.key] = record
+
+    def validate(self) -> None:
+        if any(key in self._stored for key in self.added):
+            raise DuplicateAggregateError("La clave de idempotencia ya existe")
+
+    def save(self) -> None:
+        for key, record in self.added.items():
+            body = json.loads(json.dumps(dict(record.response_body)))
+            self._stored[key] = IdempotencyRecord(
+                record.key, record.request_hash, record.response_status, body, record.order_id
+            )
+
+
+class InMemoryPaymentRepository:
+    def __init__(self, stored: dict[str, PaymentRecord] | None = None) -> None:
+        self._stored = {} if stored is None else stored
+        self.added: dict[str, PaymentRecord] = {}
+        self.claimed: list[str] = []
+
+    def claim(self, payment_ref: str) -> PaymentRecord | None:
+        self.claimed.append(payment_ref)
+        return self._stored.get(payment_ref)
+
+    def add(self, record: PaymentRecord) -> None:
+        if record.payment_ref in self.added:
+            raise PersistenceUsageError(
+                f"El pago {record.payment_ref} ya existe en esta unidad de trabajo"
+            )
+        self.added[record.payment_ref] = record
+
+    def validate(self) -> None:
+        if any(ref in self._stored for ref in self.added):
+            raise DuplicateAggregateError("El pago ya existe")
+
+    def save(self) -> None:
+        self._stored.update(self.added)
+
+
+class FakePaymentGateway:
+    """Pasarela de prueba: cada token conocido tiene su resultado; registra las consultas."""
+
+    def __init__(self, payments: dict[str, GatewayPayment] | None = None) -> None:
+        self.payments = {} if payments is None else payments
+        self.committed: list[str] = []
+
+    def approve(self, token: str, order_id: str, payment_ref: str | None = None) -> str:
+        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", True, order_id)
+        return token
+
+    def reject(self, token: str, order_id: str, payment_ref: str | None = None) -> str:
+        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", False, order_id)
+        return token
+
+    def commit(self, token: str) -> GatewayPayment:
+        self.committed.append(token)
+        payment = self.payments.get(token)
+        if payment is None:
+            raise InvalidPaymentTokenError(f"La pasarela no reconoce el token {token!r}")
+        return payment
 
 
 class RecordingEventPublisher:
-    def __init__(self) -> None:
-        self.published: list[DomainEvent] = []
+    """Confirma todo lo que recibe, salvo los ``event_id`` en ``failing``."""
 
-    def publish(self, events: Sequence[DomainEvent]) -> None:
-        self.published.extend(events)
+    def __init__(self, failing: Iterable[str] = ()) -> None:
+        self.published: list[OutboxMessage] = []
+        self.failing = set(failing)
+
+    def publish(self, message: OutboxMessage) -> None:
+        if message.event_id in self.failing:
+            raise PublishError(f"RabbitMQ no confirmó {message.event_id}")
+        self.published.append(message)
 
 
-class InMemoryUnitOfWork:
-    def __init__(self) -> None:
-        self.products = InMemoryProductRepository()
-        self.orders = InMemoryOrderRepository()
-        self.committed = False
-        self.rolled_back = False
+class InMemoryOutbox:
+    """Outbox en memoria: lo marcado solo queda si se confirma, como en PostgreSQL."""
+
+    def __init__(self, messages: Iterable[OutboxMessage] = (), *, busy: bool = False) -> None:
+        self.messages = list(messages)
+        self.published_at: dict[str, datetime] = {}
+        self.busy = busy
+        self.claimed_limits: list[int] = []
+        self.commits = 0
+        self._marked: dict[str, datetime] = {}
 
     def __enter__(self) -> Self:
+        self._marked = {}
         return self
 
     def __exit__(
@@ -70,11 +269,81 @@ class InMemoryUnitOfWork:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        if exc_type is not None:
-            self.rollback()
+        self._marked = {}
+
+    def claim(self, limit: int) -> Sequence[OutboxMessage]:
+        self.claimed_limits.append(limit)
+        if self.busy:
+            return []
+        pending = [m for m in self.messages if m.event_id not in self.published_at]
+        return sorted(pending, key=lambda m: m.position)[:limit]
+
+    def mark_published(self, event_ids: Sequence[str], at: datetime) -> None:
+        self._marked.update(dict.fromkeys(event_ids, at))
 
     def commit(self) -> None:
-        self.committed = True
+        self.published_at.update(self._marked)
+        self._marked = {}
+        self.commits += 1
+
+
+class InMemoryUnitOfWork:
+    def __init__(
+        self,
+        store: InMemoryStore | None = None,
+        correlation_id: Callable[[], str | None] = current_request_id,
+    ) -> None:
+        self.store = InMemoryStore() if store is None else store
+        self._correlation_id = correlation_id
+        self.commits = 0
+        self.rollbacks = 0
+        self._start()
+
+    def _start(self) -> None:
+        self.products = InMemoryProductRepository(self.store.products)
+        self.orders = InMemoryOrderRepository(self.store.orders)
+        self.carts = InMemoryCartRepository(self.store.carts)
+        self.idempotency_keys = InMemoryIdempotencyKeyRepository(self.store.idempotency_keys)
+        self.payments = InMemoryPaymentRepository(self.store.payments)
+
+    def __enter__(self) -> Self:
+        self._start()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.rollback()
+
+    def commit(self) -> None:
+        try:
+            products = self.products.validate()
+            orders = self.orders.validate()
+            carts = self.carts.validate()
+            self.idempotency_keys.validate()
+            self.payments.validate()
+        except DuplicateAggregateError:
+            self.rollback()
+            raise
+        aggregates: list[AggregateRoot] = [
+            *self.products.tracker.aggregates(),
+            *self.orders.tracker.aggregates(),
+            *self.carts.tracker.aggregates(),
+        ]
+        events = collect_events(aggregates)
+        correlation_id = self._correlation_id()
+        self.store.outbox.extend(outbox_values(event, correlation_id) for event in events)
+        self.products.save(products)
+        self.orders.save(orders)
+        self.carts.save(carts)
+        self.idempotency_keys.save()
+        self.payments.save()
+        self.commits += 1
+        self._start()
 
     def rollback(self) -> None:
-        self.rolled_back = True
+        self.rollbacks += 1
+        self._start()

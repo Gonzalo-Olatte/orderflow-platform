@@ -16,6 +16,253 @@ El código vive en `src/orders_inventory/` (src layout estándar de Python) y se
 | `application/`    | Casos de uso que dependen solo de puertos.                              |
 | `infrastructure/` | Adaptadores: API FastAPI, repositorios SQLAlchemy, publicador RabbitMQ. |
 
+## Base de datos y migraciones
+
+El modelo relacional vive en `infrastructure/persistence/models.py` (SQLAlchemy 2, estilo
+declarativo tipado) y las migraciones en `infrastructure/persistence/migrations/` (Alembic). El
+dominio no conoce estas clases: los repositorios traducen entre filas y agregados.
+
+```bash
+make up        # PostgreSQL local con docker compose (desde la raíz)
+make migrate   # alembic upgrade head contra la base de .env
+```
+
+La conexión se arma con `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`,
+`POSTGRES_DB` y, opcional, `POSTGRES_SSLMODE`: las mismas variables sirven para la base local o
+para una base administrada en la nube. Volver a aplicar `make migrate` no cambia nada si la base
+ya está al día. Sin `make`, o para revertir, desde esta carpeta:
+
+```bash
+uv run --env-file ../../.env alembic upgrade head     # lo mismo que make migrate
+uv run --env-file ../../.env alembic downgrade base   # borra todas las tablas
+uv run --env-file ../../.env orders-inventory-seed    # make seed: productos de ejemplo, repetible
+```
+
+| Tabla              | Contenido                                                                     |
+|--------------------|-------------------------------------------------------------------------------|
+| `products`         | SKU, nombre, precio, existencias y reservas (CHECK `reserved <= on_hand`).    |
+| `orders`           | Estado, `pay_until`, referencia de pago, courier y seguimiento, `retract_until` y motivo de cancelación. |
+| `order_lines`      | Líneas en orden (`position`), un SKU por orden, precio unitario congelado.    |
+| `carts`            | Estado, vencimiento y la orden que generó al comprarse.                       |
+| `cart_items`       | Ítems en orden, con el precio y la moneda que vio el cliente.                 |
+| `payments`         | Cada confirmación de pago recibida; `payment_ref` única evita aplicarla dos veces. |
+| `idempotency_keys` | `Idempotency-Key` única, SHA-256 del cuerpo y respuesta guardada.             |
+| `outbox`           | Eventos de dominio por publicar, en orden (`position`), con `correlation_id`. |
+
+Importes en `NUMERIC(19, 4)` con su moneda, instantes en `TIMESTAMPTZ` y estados como texto con
+CHECK. Las restricciones siguen una convención de nombres (`pk_`, `fk_`, `uq_`, `ck_`, `ix_`)
+para que el código pueda reconocer, por ejemplo, una clave de idempotencia repetida.
+
+Las pruebas de `tests/integration/test_migrations.py` crean una base temporal propia: aplican la
+migración, comprueban que el esquema coincide con el modelo, la revierten y la vuelven a aplicar.
+
+## Repositorios y unidad de trabajo
+
+Los casos de uso hablan con los puertos de `application/ports.py`; `SqlAlchemyUnitOfWork`
+(`infrastructure/persistence/unit_of_work.py`) los implementa con una transacción de PostgreSQL
+por caso de uso:
+
+```python
+with SqlAlchemyUnitOfWork(create_database_engine()) as uow:
+    products = uow.products.get_many_for_update(skus)  # bloquea, ordenados por SKU
+    order = place_order(order_id, items, products, now, policy)
+    uow.orders.add(order)
+    uow.commit()  # guarda lo que cambió y deja los eventos en el outbox, todo junto
+```
+
+- **Bloqueo antes de modificar:** `get` no bloquea; para cambiar un agregado se lee con
+  `get_for_update` (productos, órdenes y carritos) o `get_many_for_update`, que bloquea todos los
+  productos en una sola consulta ordenada por SKU para evitar interbloqueos. Guardar un agregado
+  modificado que se leyó sin bloqueo, o bloquear uno ya leído sin bloqueo, es un error
+  (`PersistenceUsageError`): así nunca se pisa el cambio de otra transacción.
+- **Solo lo que cambió:** cada agregado se compara al confirmar con la foto tomada al cargarlo;
+  un agregado solo leído no se escribe. Dentro de una unidad de trabajo, el mismo agregado es
+  siempre la misma instancia.
+- **Outbox transaccional:** `commit` retira los eventos con `pull_events()` y los inserta en
+  `outbox` en la misma transacción que el cambio, con `correlation_id` (el `X-Request-ID` de la
+  petición). Se garantiza el orden de los eventos de un mismo agregado; entre agregados
+  distintos el orden no indica cuál ocurrió primero. El relay los publica (ver
+  [Publicar los eventos](#publicar-los-eventos-relay-del-outbox)).
+- **Salir sin `commit`** (con o sin excepción) revierte la transacción y libera los bloqueos.
+  Después de un `commit` los bloqueos ya se liberaron: lo que se quiera volver a modificar se
+  lee y bloquea otra vez.
+- **Contrato compartido:** `tests/contracts/unit_of_work_contract.py` corre los mismos casos
+  contra el fake en memoria (pruebas unitarias) y contra PostgreSQL real (integración), más una
+  prueba de dos compradores simultáneos por la última unidad: solo uno la reserva.
+- **Clave duplicada:** agregar un agregado cuya clave ya está guardada (por ejemplo, dos altas
+  simultáneas del mismo SKU) falla en `commit` con `DuplicateAggregateError` y no se guarda
+  nada; el caso de uso lo traduce a su error de dominio.
+
+## Casos de uso de productos y stock
+
+`application/use_cases/products.py` reúne el catálogo y el stock. Cada caso de uso abre su
+unidad de trabajo, recibe datos primitivos y devuelve un `ProductView` (SKU, nombre, precio,
+moneda y existencias), así la API no conoce los agregados:
+
+| Caso de uso      | Qué hace                                                   | Eventos al outbox     |
+|------------------|------------------------------------------------------------|-----------------------|
+| `create_product` | Alta con stock inicial opcional; un SKU repetido da `ProductAlreadyExistsError`. | `StockAdjusted` si hay stock inicial |
+| `adjust_stock`   | Ingreso (`change` > 0) o retiro (< 0) con el producto bloqueado; nunca retira lo reservado. | `StockAdjusted` |
+| `change_price`   | Precio nuevo en la moneda del producto; repetir el precio no hace nada. | `ProductPriceChanged` (precio y moneda anteriores y nuevos) |
+| `get_product`, `list_products` | Consultas sin bloqueo, ordenadas por SKU. | — |
+
+Las pruebas (`tests/unit/application/test_product_use_cases.py`) usan la unidad de trabajo en
+memoria, que cumple el mismo contrato que la de PostgreSQL.
+
+## Crear una orden (reserva bloqueante)
+
+`application/use_cases/orders.py` · `create_order(uow, CreateOrder(idempotency_key, items=[OrderItem(sku, quantity), ...]), policy)`:
+
+1. Bloquea **todos** los productos de la orden en una sola consulta
+   `SELECT ... WHERE sku IN (...) ORDER BY sku COLLATE "C" FOR NO KEY UPDATE`. Dos órdenes con los
+   mismos SKU los bloquean siempre en el mismo orden, aunque el cliente los liste distinto, así que
+   no se interbloquean. `FOR NO KEY UPDATE` es exclusivo entre quienes mueven stock, pero compatible
+   con la clave foránea de `cart_items`: un carrito que se guarda con esos productos, en cualquier
+   orden, no espera a la orden ni la hace esperar (`tests/integration/test_cart_order_locks.py`).
+2. Con las filas bloqueadas vuelve a validar: el precio de cada línea es el **actual** del
+   producto (aunque el cliente haya visto otro, por ejemplo en el carrito) y el stock disponible
+   descuenta lo ya reservado.
+3. Si alguna línea no tiene stock, lanza `InsufficientStockError` (409 en la API de la 2.7) y no
+   reserva nada. Si todas alcanzan, la orden nace en `PENDING_PAYMENT` con
+   `pay_until = ahora + payment_window`, reserva el stock y deja `OrderCreated` en el outbox, todo
+   en el mismo commit.
+
+La `OrderPolicy` sale de la configuración con `infrastructure.config.order_policy()`:
+
+| Variable                       | Por defecto | Uso                                           |
+|--------------------------------|-------------|-----------------------------------------------|
+| `ORDER_PAYMENT_WINDOW_MINUTES` | `20`        | Minutos que la orden mantiene el stock reservado esperando el pago. |
+| `ORDER_RETRACT_DAYS`           | `10`        | Días de derecho a retracto tras la entrega.   |
+| `ORDER_LEGAL_TIMEZONE`         | `UTC`       | Zona horaria de los plazos legales (`America/Santiago` en Chile). |
+
+Un valor inválido detiene el arranque con `OrderPolicyConfigError`. Las pruebas de integración
+(`tests/integration/test_create_order.py`) lanzan compradores simultáneos contra PostgreSQL real:
+de seis por la última unidad solo uno la reserva, y ocho órdenes con los mismos SKU en orden
+inverso terminan todas sin interbloquearse.
+
+## Idempotency-Key (sin órdenes duplicadas)
+
+Cada creación lleva una clave del cliente (`CreateOrder.idempotency_key`; la API de la 2.7 la
+toma del header `Idempotency-Key`). Debe tener de 1 a 255 caracteres ASCII visibles, sin espacios;
+si no, `InvalidIdempotencyKeyError`.
+
+- **Misma clave y mismo cuerpo:** devuelve la respuesta guardada, idéntica, sin bloquear productos
+  ni crear otra orden. Sirve para reintentar sin miedo cuando se cortó la red.
+- **Misma clave con otro cuerpo:** `IdempotencyKeyReusedError` (422 en la 2.7) y nada cambia. El
+  cuerpo se compara por su SHA-256 canónico: el orden de los campos no importa, el de las líneas sí.
+- **Un intento que falló** (por ejemplo, sin stock) no guarda la clave: repetirlo lo vuelve a intentar.
+
+La clave se guarda en `idempotency_keys` con el hash, el estado (201) y la respuesta en JSONB, en el
+mismo commit que la orden, su reserva y `OrderCreated`. Antes de bloquear productos,
+`claim(key)` toma `pg_advisory_xact_lock` sobre la clave: los reintentos simultáneos de la misma
+petición esperan al primero y luego leen su respuesta (con READ COMMITTED cada sentencia ve lo ya
+confirmado), en vez de competir por el stock. La clave primaria de la tabla es el respaldo final:
+si aun así llegara un duplicado, el commit falla con `DuplicateAggregateError` y el caso de uso
+devuelve la respuesta guardada.
+
+## Cancelar una orden
+
+`application/use_cases/orders.py` · `cancel_order(uow, CancelOrder(order_id, reason))`, con motivo
+`CUSTOMER` o `STORE`:
+
+1. Bloquea **primero la orden** (`SELECT ... FOR UPDATE`) y después sus productos, en orden de SKU.
+   Dos cancelaciones simultáneas de la misma orden se serializan en la fila de la orden: la
+   segunda ya la ve cancelada y no libera nada.
+2. Desde `PENDING_PAYMENT` o `AWAITING_DISPATCH` la orden pasa a `CANCELLED`, libera su reserva y
+   deja `OrderCancelled` en el outbox; si estaba pagada, también `RefundRequested`.
+3. En cualquier otro estado, también si ya estaba cancelada, lanza `InvalidOrderTransitionError`
+   (409 en la 2.7) sin cambios. Una orden inexistente lanza `OrderNotFoundError` y un motivo
+   distinto de `CUSTOMER`/`STORE`, `InvalidOrderError`.
+
+`tests/integration/test_cancel_order.py` lanza seis cancelaciones a la vez contra PostgreSQL real
+mientras otra orden reserva el mismo SKU: solo una cancela y la reserva de la otra orden queda intacta.
+
+## Publicar los eventos (relay del outbox)
+
+```bash
+make relay                                                 # desde la raíz
+uv run --env-file ../../.env orders-inventory-relay        # lo mismo, desde esta carpeta
+```
+
+Es un proceso aparte de la API. Cada pasada lee los eventos pendientes en orden de `position`, los
+publica en el exchange `orderflow.events` y marca cada uno solo cuando RabbitMQ confirmó que quedó
+en una cola. La entrega es *al menos una vez*: el consumidor descarta repetidos por `event_id`.
+
+| Falla                                   | Qué hace el relay                                        |
+|-----------------------------------------|----------------------------------------------------------|
+| RabbitMQ no responde, o ninguna cola está enlazada | `outbox.event.publish_failed`; el evento queda pendiente y se reintenta. |
+| PostgreSQL no responde o corta la conexión | `outbox.relay.database_unavailable`; reintenta en la pasada siguiente. |
+| PostgreSQL cae después de publicar y antes de marcar | El evento se vuelve a publicar con el mismo `event_id`. |
+
+`OUTBOX_RELAY_INTERVAL_SECONDS` (1 por defecto) es la espera entre pasadas cuando no queda nada por
+publicar o algo falló. Debe ser mayor que cero y a lo más 86400; si no, el proceso no arranca. La
+conexión con RabbitMQ no usa latidos: puede pasar horas en reposo sin que el broker la corte.
+
+## Vencer las órdenes impagas (job)
+
+```bash
+make expire                                                # desde la raíz
+uv run --env-file ../../.env orders-inventory-expirer      # lo mismo, desde esta carpeta
+```
+
+Cada pasada toma las órdenes `PENDING_PAYMENT` con `pay_until` cumplido (`FOR UPDATE SKIP LOCKED`),
+las cancela con motivo `PAYMENT_EXPIRED`, libera su reserva y deja `OrderCancelled` en el outbox,
+todo en una transacción. Se pueden correr varios procesos a la vez: ninguno repite una orden. Si
+PostgreSQL no responde registra `orders.expiration.database_unavailable` y reintenta en la pasada
+siguiente.
+
+| Variable                            | Por defecto | Uso                                             |
+|-------------------------------------|-------------|-------------------------------------------------|
+| `ORDER_EXPIRATION_INTERVAL_SECONDS` | `30`        | Espera entre pasadas; a lo más 86400 (un día).  |
+| `ORDER_EXPIRATION_BATCH_SIZE`       | `100`       | Órdenes por pasada; a lo más 10000.             |
+
+## API y logs estructurados
+
+```bash
+make api        # desde la raíz; documentación en http://localhost:8000/docs
+uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory
+curl -i http://localhost:8000/health
+```
+
+Toda petición que no se puede cumplir responde con el mismo cuerpo, `{"error", "detail"}`: las
+reglas del negocio (400, 404, 409, 410 o 422), un cuerpo con forma incorrecta (422
+`InvalidRequestError`, con el campo y el motivo), un JSON ilegible y una ruta que no existe. El
+mensaje de un error de forma no repite el valor recibido.
+
+Límites, para que nada que se acepte deje de caber en la base:
+
+| Dato                                  | Límite                                                      |
+|---------------------------------------|-------------------------------------------------------------|
+| Cantidades y stock                    | Hasta 2147483647, también como resultado de una suma.       |
+| Importes                              | Menores que 10^15, también el subtotal y el total. Una orden cuyo total no cabe se rechaza al crearla, antes de cualquier pago. |
+| Líneas de una orden y productos de un carrito | Hasta 150 (`PLATFORM_MAX_ORDER_LINES`), tope de la plataforma. |
+| Nombre, courier y número de seguimiento | Sin caracteres de control ni Unicode inválido.            |
+
+`tests/integration/test_hostile_input.py` recorre cada campo del cuerpo y de la ruta con valores
+fuera de esos límites, `NaN`, infinitos y NUL: ninguno provoca un 500.
+
+Todos los logs salen a la salida estándar en JSON, un objeto por línea, con `timestamp` (UTC),
+`level`, `logger`, `message` y `request_id`. El nivel mínimo se elige con `LOG_LEVEL` (`INFO` por
+defecto; un valor desconocido detiene el arranque).
+
+- **Peticiones HTTP** (`orders_inventory.http`): `http.request.started` con `method` y `path`, y
+  `http.request.completed` con además `status_code` y `duration_ms`. La ruta va sin query string
+  y nunca se registran cabeceras ni cuerpos. Un error no controlado responde 500 y se registra
+  con nivel `ERROR` y su traza.
+- **`X-Request-ID`:** se reutiliza el del cliente si tiene de 1 a 128 caracteres
+  `A-Z a-z 0-9 . _ : -`; si no, se genera uno. Siempre vuelve en la respuesta y acompaña a todos
+  los logs de esa petición (vive en `application/correlation.py`, listo para propagarse como
+  `correlation_id` al publicar eventos).
+- **Casos de uso** (`orders_inventory.use_cases`): cada caso de uso se decora con
+  `@logged_use_case("nombre")`, que registra `use_case.invoked` y luego `use_case.succeeded`
+  o `use_case.failed` con `outcome` (`domain_error` como `WARNING`, `unexpected_error` como
+  `ERROR`), `error_type` y `duration_ms`. Los argumentos nunca se registran.
+- El dominio no registra logs; el test de arquitectura prohíbe importar `logging` en `domain/`.
+
+```json
+{"timestamp": "2026-12-09T18:40:12.345+00:00", "level": "INFO", "logger": "orders_inventory.http", "message": "http.request.completed", "request_id": "3f9c0a1e5b7d4c2a9e8f6d1b0c3a5e7f", "method": "GET", "path": "/health", "status_code": 200, "duration_ms": 1.274}
+```
+
 ## Carrito
 
 El carrito (`Cart`) es el paso previo a la orden y **no reserva stock**: la reserva ocurre al
@@ -63,6 +310,47 @@ cliente) y el instante actual llega como parámetro, siempre con zona horaria.
   cuando no se envió la confirmación escrita del art. 12 A) y la zona horaria legal del cliente;
   para empresas chilenas es `America/Santiago`, incluidos sus cambios de horario. El retracto se
   acepta mientras `now < retract_until`, que se guarda en UTC.
+
+### Rutas del ciclo de vida y pasarela simulada
+
+| Ruta                               | Qué hace                                                       |
+|------------------------------------|----------------------------------------------------------------|
+| `POST /orders/{id}/payment`        | `{"token"}`: confirma el pago con la pasarela y lo aplica      |
+| `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`         |
+| `POST /orders/{id}/deliver`        | Pasa a `DELIVERED` y fija `retract_until` según `OrderPolicy`  |
+| `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURNED`); fuera de plazo, 409    |
+
+El pago pasa por el puerto `PaymentGateway` (`application/ports.py`). En desarrollo lo implementa
+`SimulatedWebpay` (`infrastructure/payments.py`), con la forma del *commit* de Webpay: el cliente
+vuelve de la pasarela con un token y la tienda pregunta si se aprobó y para qué orden era. La
+simulación no guarda estado. El token es el id de la orden, opcionalmente con `-sufijo` para
+distinguir transacciones; con el prefijo `RECHAZO-` es un pago rechazado. La referencia del pago
+se deriva del token, así el mismo token da siempre la misma referencia. Es solo para desarrollo y
+demostración: quien conozca el id de una orden puede marcarla pagada o rechazada.
+
+`confirm_payment` comprueba que la orden exista antes de pedirle a la pasarela que cobre. Después
+toma la referencia (bloqueo de asesoría, como la `Idempotency-Key`), bloquea la orden y registra
+la confirmación en `payments`:
+
+- aprobado a tiempo: 200 `ACCEPTED`, la orden queda `AWAITING_DISPATCH` (`OrderPaid`);
+- aprobado tarde, o sobre una orden ya pagada con otra referencia: 202 `REFUND_REQUESTED`, la
+  orden no cambia y se registra `RefundRequested`;
+- rechazado: 200 `REJECTED`, registrado con monto 0. Si la orden esperaba el pago, se cancela y
+  libera su reserva (`PAYMENT_REJECTED`, o `PAYMENT_EXPIRED` si el plazo ya había pasado); otro
+  intento de pago requiere una orden nueva;
+- la misma referencia otra vez devuelve lo registrado (mismo estado HTTP) sin aplicar nada ni
+  pedir otro reembolso;
+- un pago creado para otra orden, o una referencia ya registrada para otra: 409
+  `PaymentConflictError`, sin registrar nada.
+
+Límite conocido: si la pasarela cobra y después falla la escritura en la base (o el pago era de
+otra orden), el pago no queda registrado en `payments`; conciliarlo con la pasarela queda fuera
+de esta tarea.
+
+`tests/integration/test_order_lifecycle_api.py` lanza seis pagos distintos a la vez sobre una
+orden (uno se aplica, cinco piden reembolso), seis veces la misma confirmación (un solo pago), un
+pago que espera una cancelación en curso y un pago contra el job de vencimiento, que termina en
+orden pagada o cancelada, nunca en una mezcla.
 
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,
 `OrderDelivered`, `OrderReturned`, `RefundRequested` y `StockAdjusted` (cada cambio de existencias:

@@ -74,3 +74,19 @@ class CartPriceChangedError(DomainError):
         self.changes = changes
         detail = "; ".join(str(change) for change in changes)
         super().__init__(f"Cambió el precio en el carrito {cart_id}: {detail}")
+
+
+class ProductAlreadyExistsError(DomainError):
+    """Ya hay un producto con ese SKU en el catálogo."""
+
+
+class OrderNotFoundError(DomainError):
+    """Se referencia una orden que no existe."""
+
+
+class CartNotFoundError(DomainError):
+    """Se referencia un carrito que no existe."""
+
+
+class PaymentConflictError(DomainError):
+    """La referencia de pago ya está registrada para otra orden."""

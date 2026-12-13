@@ -6,6 +6,7 @@ from orders_inventory.domain.errors import (
     InvalidQuantityError,
     InvalidStockOperationError,
 )
+from orders_inventory.domain.events import ProductPriceChanged
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from tests.unit.domain.helpers import raises_exactly
@@ -132,6 +133,12 @@ class TestProduct:
         ):
             Product(Sku("ABC-1"), name, Money.of("1", "USD"))
 
+    def test_rejects_control_characters_in_the_name(self):
+        with raises_exactly(
+            InvalidProductError, "El nombre del producto tiene caracteres de control"
+        ):
+            Product(Sku("ABC-1"), "Taza\x00", Money.of("1", "USD"))
+
     def test_rejects_name_longer_than_120(self):
         with raises_exactly(InvalidProductError, "El nombre del producto supera 120 caracteres"):
             Product(Sku("ABC-1"), "x" * 121, Money.of("1", "USD"))
@@ -151,6 +158,31 @@ class TestProduct:
         product = make_product()
         product.change_price(Money.of("24.90", "USD"))
         assert product.price == Money.of("24.90", "USD")
+
+    def test_a_new_price_is_recorded_with_the_previous_one(self):
+        product = make_product()
+        product.change_price(Money.of("24.9", "USD"))
+        product.change_price(Money.of("21", "USD"))
+        first, second = product.pull_events()
+        assert isinstance(first, ProductPriceChanged)
+        assert (first.sku, first.old_price, first.old_currency) == ("TSH-001", "19.99", "USD")
+        assert (first.new_price, first.new_currency) == ("24.90", "USD")
+        assert isinstance(second, ProductPriceChanged)
+        assert (second.old_price, second.new_price) == ("24.90", "21.00")
+
+    def test_repeating_the_current_price_records_nothing(self):
+        product = make_product()
+        product.change_price(Money.of("19.990", "USD"))
+        assert product.price == Money.of("19.99", "USD")
+        assert product.pull_events() == []
+
+    def test_a_price_in_another_currency_records_both_currencies(self):
+        product = make_product()
+        product.change_price(Money.of("19990", "CLP"))
+        (event,) = product.pull_events()
+        assert isinstance(event, ProductPriceChanged)
+        assert (event.old_price, event.old_currency) == ("19.99", "USD")
+        assert (event.new_price, event.new_currency) == ("19990", "CLP")
 
     def test_stock_lifecycle(self):
         product = make_product(on_hand=10)

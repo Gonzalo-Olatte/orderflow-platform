@@ -1,0 +1,168 @@
+"""Esquemas Pydantic de la API: solo forma y tipos.
+
+Las reglas del negocio (formato del SKU, importes, cantidades) las valida el dominio y sus
+errores responden 422 con ``ErrorResponse``; aquí no se duplican.
+"""
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from orders_inventory.domain.order import PLATFORM_MAX_ORDER_LINES
+
+
+class ProductIn(BaseModel):
+    sku: str = Field(examples=["TSH-001"])
+    name: str = Field(examples=["Polera OrderFlow"])
+    price: str = Field(description="Importe decimal como texto", examples=["9990"])
+    currency: str = Field(description="Código ISO 4217", examples=["CLP"])
+    initial_stock: int = Field(default=0, description="Unidades iniciales en bodega")
+
+
+class StockAdjustmentIn(BaseModel):
+    change: int = Field(
+        description="Unidades a sumar (positivo) o restar (negativo); no puede ser cero",
+        examples=[10, -2],
+    )
+
+
+class PriceIn(BaseModel):
+    price: str = Field(
+        description="Nuevo importe como texto, en la moneda actual del producto", examples=["8990"]
+    )
+
+
+class ProductOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    sku: str
+    name: str
+    price: str
+    currency: str
+    on_hand: int = Field(description="Unidades en bodega")
+    reserved: int = Field(description="Unidades reservadas por órdenes pendientes")
+    available: int = Field(description="on_hand - reserved: lo que se puede vender")
+
+
+class OrderItemIn(BaseModel):
+    sku: str = Field(examples=["TSH-001"])
+    quantity: int = Field(description="Unidades; debe ser positiva", examples=[2])
+
+
+class OrderIn(BaseModel):
+    items: list[OrderItemIn] = Field(
+        max_length=PLATFORM_MAX_ORDER_LINES,
+        description="Líneas de la orden; el precio de cada una lo pone la tienda al reservar",
+    )
+
+
+class CancellationIn(BaseModel):
+    reason: str = Field(
+        description="Quién cancela: CUSTOMER (cliente) o STORE (tienda)", examples=["CUSTOMER"]
+    )
+
+
+class OrderLineOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    sku: str
+    quantity: int
+    unit_price: str = Field(description="Precio unitario congelado al crear la orden")
+    subtotal: str
+
+
+class OrderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    order_id: str
+    status: str = Field(examples=["PENDING_PAYMENT"])
+    lines: list[OrderLineOut]
+    total: str
+    currency: str
+    pay_until: datetime = Field(description="Hasta cuándo se mantiene la reserva sin pago (UTC)")
+    payment_ref: str | None = Field(
+        default=None, description="Referencia del pago aplicado, si la orden está pagada"
+    )
+    courier: str | None = Field(default=None, description="Courier, desde el despacho")
+    tracking_number: str | None = Field(default=None, description="Seguimiento del courier")
+    retract_until: datetime | None = Field(
+        default=None,
+        description="Fin del plazo de retracto (UTC), desde la entrega; el último día se cuenta "
+        "en la zona horaria legal de la tienda",
+    )
+    cancel_reason: str | None = Field(
+        default=None,
+        description="PAYMENT_REJECTED, PAYMENT_EXPIRED, CUSTOMER o STORE, si se canceló",
+    )
+
+
+class PaymentIn(BaseModel):
+    token: str = Field(
+        max_length=128,
+        description=(
+            "Token de la transacción con que el cliente vuelve de la pasarela. En la pasarela "
+            "simulada es el id de la orden, opcionalmente seguido de -sufijo; con el prefijo "
+            "RECHAZO- es un pago rechazado"
+        ),
+        examples=["5f0c8e9a-3b1d-4c2e-9f7a-1d2e3f4a5b6c-intento-1"],
+    )
+
+
+class PaymentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    result: str = Field(
+        description=(
+            "ACCEPTED (orden pagada), REJECTED (pago rechazado: la orden se cancela si esperaba "
+            "pago) o REFUND_REQUESTED (pago tardío o duplicado: se pide devolverlo)"
+        ),
+        examples=["ACCEPTED"],
+    )
+    payment_ref: str = Field(description="Referencia del pago en la pasarela")
+    order: OrderOut
+
+
+class DispatchIn(BaseModel):
+    courier: str = Field(max_length=80, examples=["Chilexpress"])
+    tracking_number: str = Field(max_length=80, examples=["CX123456789"])
+
+
+class CartItemIn(BaseModel):
+    sku: str = Field(examples=["TSH-001"])
+    quantity: int = Field(description="Unidades a agregar; debe ser positiva", examples=[1])
+
+
+class QuantityIn(BaseModel):
+    quantity: int = Field(description="Nueva cantidad del ítem; al menos 1", examples=[3])
+
+
+class CartItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    sku: str
+    name: str
+    quantity: int
+    unit_price: str = Field(description="Precio que vio el cliente al agregarlo o aceptarlo")
+    currency: str
+    current_price: str = Field(description="Precio actual del catálogo")
+    current_currency: str
+    price_change: str | None = Field(
+        description=(
+            "UP si el precio subió, DOWN si bajó, CURRENCY si cambió de moneda; null si sigue igual"
+        ),
+        examples=["UP"],
+    )
+    subtotal: str = Field(description="Cantidad por el precio que vio el cliente")
+
+
+class CartOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    cart_id: str
+    status: str = Field(examples=["ACTIVE"], description="ACTIVE o CHECKED_OUT")
+    items: list[CartItemOut]
+    total: str | None = Field(description="Suma con los precios que vio el cliente; null si vacío")
+    currency: str | None
+    expires_at: datetime = Field(description="Vence si no cambia antes de este instante (UTC)")
+    order_id: str | None = Field(description="Orden que generó la compra, si ya se compró")
+    price_changes: bool = Field(description="Hay precios que aceptar antes de comprar")
