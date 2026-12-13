@@ -67,8 +67,8 @@ def configure_logging(level: str | None = None, stream: TextIO | None = None) ->
     """Deja un único handler JSON en el logger raíz con el nivel pedido.
 
     Sin argumento usa ``LOG_LEVEL``. Llamarla varias veces no duplica líneas. Los logs de
-    uvicorn pasan por el mismo handler y su log de acceso se apaga: el middleware de la API
-    ya registra cada petición con más datos.
+    uvicorn pasan por el mismo handler, con el mismo nivel, y su log de acceso se apaga: el
+    middleware de la API ya registra cada petición con más datos.
     """
     resolved = resolve_log_level(level if level is not None else os.environ.get("LOG_LEVEL"))
     root = logging.getLogger()
@@ -81,6 +81,8 @@ def configure_logging(level: str | None = None, stream: TextIO | None = None) ->
         server_logger = logging.getLogger(name)
         server_logger.handlers.clear()
         server_logger.propagate = True
+        # uvicorn les fija INFO al arrancar, y ese nivel propio ganaría a LOG_LEVEL.
+        server_logger.setLevel(logging.NOTSET)
     access_logger = logging.getLogger("uvicorn.access")
     access_logger.handlers.clear()
     access_logger.propagate = False
