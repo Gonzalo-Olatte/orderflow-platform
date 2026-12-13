@@ -248,3 +248,18 @@ def test_an_order_with_too_many_lines_is_a_client_error(shop):
     items = ", ".join(f'{{"sku": "SKU-{n}", "quantity": 1}}' for n in range(70_000))
     body = f'{{"items": [{items}]}}'
     assert_client_error(shop.send("POST", "/orders", body, "enorme"), "70000 líneas")
+
+
+def test_the_platform_limit_of_lines(shop):
+    """150 líneas se guardan; una más se rechaza, sin orden ni reserva."""
+    for n in range(151):
+        product = f'"sku": "LIN-{n}", "name": "Producto", "price": "990", "currency": "CLP"'
+        shop.ok("POST", "/products", f'{{{product}, "initial_stock": 2}}')
+
+    def body(lines: int) -> str:
+        items = ", ".join(f'{{"sku": "LIN-{n}", "quantity": 1}}' for n in range(lines))
+        return f'{{"items": [{items}]}}'
+
+    assert_client_error(shop.send("POST", "/orders", body(151), "una-de-mas"), "151 líneas")
+    assert shop.ok("GET", "/products/LIN-0")["reserved"] == 0
+    assert len(shop.ok("POST", "/orders", body(150), "justo")["lines"]) == 150

@@ -18,7 +18,7 @@ from orders_inventory.domain.errors import (
     InvalidCartError,
     InvalidCartStateError,
 )
-from orders_inventory.domain.order import Order, OrderId
+from orders_inventory.domain.order import PLATFORM_MAX_ORDER_LINES, Order, OrderId
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 
@@ -199,6 +199,10 @@ class Cart(AggregateRoot):
         if quantity.is_zero:
             raise InvalidCartError(f"Se debe agregar al menos una unidad de {sku}")
         existing = self._items.get(sku)
+        if existing is None and len(self._items) >= PLATFORM_MAX_ORDER_LINES:
+            raise InvalidCartError(
+                f"El carrito admite hasta {PLATFORM_MAX_ORDER_LINES} productos distintos"
+            )
         total = quantity if existing is None else existing.quantity + quantity
         self._put(CartItem(sku, total, unit_price), now, policy)
 
