@@ -133,6 +133,12 @@ class TestProduct:
         ):
             Product(Sku("ABC-1"), name, Money.of("1", "USD"))
 
+    def test_rejects_control_characters_in_the_name(self):
+        with raises_exactly(
+            InvalidProductError, "El nombre del producto tiene caracteres de control"
+        ):
+            Product(Sku("ABC-1"), "Taza\x00", Money.of("1", "USD"))
+
     def test_rejects_name_longer_than_120(self):
         with raises_exactly(InvalidProductError, "El nombre del producto supera 120 caracteres"):
             Product(Sku("ABC-1"), "x" * 121, Money.of("1", "USD"))

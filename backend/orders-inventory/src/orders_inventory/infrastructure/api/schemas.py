@@ -8,6 +8,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+MAX_ORDER_ITEMS = 100
+
 
 class ProductIn(BaseModel):
     sku: str = Field(examples=["TSH-001"])
@@ -49,7 +51,8 @@ class OrderItemIn(BaseModel):
 
 class OrderIn(BaseModel):
     items: list[OrderItemIn] = Field(
-        description="Líneas de la orden; el precio de cada una lo pone la tienda al reservar"
+        max_length=MAX_ORDER_ITEMS,
+        description="Líneas de la orden; el precio de cada una lo pone la tienda al reservar",
     )
 
 

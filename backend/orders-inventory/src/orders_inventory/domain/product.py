@@ -10,7 +10,7 @@ from orders_inventory.domain.errors import (
     InvalidStockOperationError,
 )
 from orders_inventory.domain.events import ProductPriceChanged, StockAdjusted
-from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.domain.value_objects import Money, Quantity, Sku, has_control_characters
 
 _MAX_NAME_LENGTH = 120
 
@@ -114,6 +114,8 @@ class Product(AggregateRoot):
             raise InvalidProductError(
                 f"El nombre del producto supera {_MAX_NAME_LENGTH} caracteres"
             )
+        if has_control_characters(cleaned):
+            raise InvalidProductError("El nombre del producto tiene caracteres de control")
         return cleaned
 
     @property

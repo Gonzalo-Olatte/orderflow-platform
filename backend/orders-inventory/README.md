@@ -217,6 +217,23 @@ uv run uvicorn orders_inventory.infrastructure.api.app:create_app --factory
 curl -i http://localhost:8000/health
 ```
 
+Toda petición que no se puede cumplir responde con el mismo cuerpo, `{"error", "detail"}`: las
+reglas del negocio (400, 404, 409, 410 o 422), un cuerpo con forma incorrecta (422
+`InvalidRequestError`, con el campo y el motivo), un JSON ilegible y una ruta que no existe. El
+mensaje de un error de forma no repite el valor recibido.
+
+Límites, para que nada que se acepte deje de caber en la base:
+
+| Dato                                  | Límite                                                      |
+|---------------------------------------|-------------------------------------------------------------|
+| Cantidades y stock                    | Hasta 2147483647, también como resultado de una suma.       |
+| Importes                              | Menores que 10^15, también el subtotal y el total. Una orden cuyo total no cabe se rechaza al crearla, antes de cualquier pago. |
+| Líneas de una orden                   | Hasta 100.                                                  |
+| Nombre, courier y número de seguimiento | Sin caracteres de control ni Unicode inválido.            |
+
+`tests/integration/test_hostile_input.py` recorre cada campo del cuerpo y de la ruta con valores
+fuera de esos límites, `NaN`, infinitos y NUL: ninguno provoca un 500.
+
 Todos los logs salen a la salida estándar en JSON, un objeto por línea, con `timestamp` (UTC),
 `level`, `logger`, `message` y `request_id`. El nivel mínimo se elige con `LOG_LEVEL` (`INFO` por
 defecto; un valor desconocido detiene el arranque).

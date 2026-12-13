@@ -1,6 +1,7 @@
 """Value objects compartidos del dominio: Sku, Quantity y Money."""
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Self
@@ -15,6 +16,8 @@ from orders_inventory.domain.errors import (
 _SKU_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
 _CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
 _DEFAULT_DECIMALS = 2
+MAX_QUANTITY = 2_147_483_647
+MAX_AMOUNT = Decimal("1E+15")
 # Decimales que define ISO 4217 cuando no son 2. CLP (peso chileno) no usa decimales y
 # CLF (Unidad de Fomento) usa 4.
 _DECIMALS_BY_CURRENCY: dict[str, int] = {
@@ -33,6 +36,15 @@ _DECIMALS_BY_CURRENCY: dict[str, int] = {
     "TND": 3,
     "CLF": 4,
 }
+
+
+def has_control_characters(text: str) -> bool:
+    """Caracteres de control (como NUL o un salto de línea) o Unicode inválido.
+
+    No se ven, no se pueden guardar como texto o rompen las pantallas y los logs: un nombre o
+    una referencia escritos por una persona nunca los tienen.
+    """
+    return any(unicodedata.category(character) in {"Cc", "Cs"} for character in text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +67,11 @@ class Sku:
 
 @dataclass(frozen=True, slots=True, order=True)
 class Quantity:
-    """Cantidad entera de unidades, nunca negativa."""
+    """Cantidad entera de unidades, entre 0 y ``MAX_QUANTITY``.
+
+    El máximo vale también para el resultado de una suma, así ninguna operación produce una
+    cantidad que no se pueda guardar.
+    """
 
     value: int
 
@@ -64,6 +80,8 @@ class Quantity:
             raise InvalidQuantityError(f"La cantidad debe ser un entero: {self.value!r}")
         if self.value < 0:
             raise InvalidQuantityError(f"La cantidad no puede ser negativa: {self.value}")
+        if self.value > MAX_QUANTITY:
+            raise InvalidQuantityError(f"La cantidad no puede superar {MAX_QUANTITY} unidades")
 
     @classmethod
     def zero(cls) -> Self:
@@ -95,6 +113,9 @@ def _decimals_of(currency: str) -> int:
 class Money:
     """Importe no negativo en una moneda ISO 4217, con los decimales de esa moneda.
 
+    Debe ser menor que ``MAX_AMOUNT`` (mil billones), también como resultado de una suma o de
+    multiplicar un precio por una cantidad: el total de una orden siempre se puede guardar.
+
     Se redondea con ROUND_HALF_EVEN: 0 decimales en CLP, 2 en USD, 4 en CLF; una moneda sin
     entrada en la tabla usa 2.
 
@@ -122,6 +143,8 @@ class Money:
             amount = self.amount.quantize(quantum, rounding=ROUND_HALF_EVEN).copy_abs()
         except InvalidOperation as exc:
             raise InvalidMoneyError(f"Importe fuera de rango: {self.amount}") from exc
+        if amount >= MAX_AMOUNT:
+            raise InvalidMoneyError(f"Importe fuera de rango: {self.amount}")
         object.__setattr__(self, "amount", amount)
         object.__setattr__(self, "currency", currency)
 

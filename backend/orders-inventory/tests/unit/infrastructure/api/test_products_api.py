@@ -1,5 +1,6 @@
 """Rutas de productos y stock sobre la unidad de trabajo en memoria."""
 
+import re
 from typing import Any
 
 import pytest
@@ -125,11 +126,38 @@ def test_a_malformed_body_is_a_schema_422(client):
     response = client.post("/products", json={"sku": "TSH-001"})
 
     assert response.status_code == 422
-    assert {error["loc"][-1] for error in response.json()["detail"]} == {
-        "name",
-        "price",
-        "currency",
+    assert response.json() == {
+        "error": "InvalidRequestError",
+        "detail": "body.name: Field required; body.price: Field required; "
+        "body.currency: Field required",
     }
+
+
+def test_framework_errors_use_the_same_body(client):
+    missing = client.get("/no-existe")
+    method = client.delete("/products")
+
+    assert (missing.status_code, missing.json()) == (
+        404,
+        {"error": "NotFound", "detail": "Not Found"},
+    )
+    assert (method.status_code, method.json()["error"]) == (405, "MethodNotAllowed")
+    assert "allow" in method.headers  # conserva las cabeceras propias del error
+
+
+def test_openapi_documents_one_error_body_for_every_route(client):
+    schema = client.get("/openapi.json").json()
+
+    assert "HTTPValidationError" not in schema["components"]["schemas"]
+    declared = {
+        name
+        for path in schema["paths"].values()
+        for operation in path.values()
+        for status, response in operation["responses"].items()
+        if status >= "400"
+        for name in re.findall(r"schemas/(\w+)", str(response))
+    }
+    assert declared == {"ErrorResponse", "PriceChangedResponse"}
 
 
 def test_openapi_documents_the_routes_and_their_errors(client):

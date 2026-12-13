@@ -202,6 +202,15 @@ class TestShipment:
         with raises_exactly(InvalidOrderError, "El courier del despacho no puede estar vacío"):
             Shipment(courier=courier, tracking_number="ST-1")
 
+    @pytest.mark.parametrize(
+        ("courier", "tracking_number"), [("Star\x00ken", "ST-1"), ("Starken", "ST\n1")]
+    )
+    def test_rejects_control_characters(self, courier, tracking_number):
+        with raises_exactly(
+            InvalidOrderError, "Los datos del despacho tienen caracteres de control"
+        ):
+            Shipment(courier=courier, tracking_number=tracking_number)
+
     @pytest.mark.parametrize("tracking_number", ["", "   ", None, 7])
     def test_rejects_missing_tracking_number(self, tracking_number):
         with raises_exactly(InvalidOrderError, "El número de seguimiento no puede estar vacío"):
