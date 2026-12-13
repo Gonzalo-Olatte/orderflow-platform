@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from orders_inventory.application.correlation import current_request_id
 from orders_inventory.application.use_cases.orders import (
@@ -62,6 +63,10 @@ def test_the_settings_are_read_from_the_process_environment(monkeypatch):
     [
         (expiration.INTERVAL, "x", "ORDER_EXPIRATION_INTERVAL_SECONDS debe ser un número: 'x'"),
         (expiration.INTERVAL, "0", "ORDER_EXPIRATION_INTERVAL_SECONDS debe ser mayor que cero"),
+        (expiration.INTERVAL, "nan", "debe ser mayor que cero y a lo más 86400: nan"),
+        (expiration.INTERVAL, "inf", "debe ser mayor que cero y a lo más 86400: inf"),
+        (expiration.INTERVAL, "86401", "a lo más 86400: 86401.0"),
+        (expiration.BATCH_SIZE, "10001", "BATCH_SIZE debe ser mayor que cero y a lo más 10000"),
         (expiration.BATCH_SIZE, "1.5", "ORDER_EXPIRATION_BATCH_SIZE debe ser un número: '1.5'"),
         (expiration.BATCH_SIZE, "-3", "ORDER_EXPIRATION_BATCH_SIZE debe ser mayor que cero"),
     ],
@@ -142,6 +147,37 @@ def test_a_full_batch_continues_without_waiting(json_logs):
     assert messages[0] == "orders.expiration.started"
     assert messages[-1] == "orders.expiration.stopped"
     assert store.products[MUG].stock.reserved == Quantity(0)
+
+
+def test_a_database_outage_is_logged_and_the_next_pass_expires(json_logs):
+    store = stocked_store(orders=1)
+    outages = iter([OperationalError("SELECT 1", {}, ConnectionRefusedError("no responde"))])
+    stop = CountingStop(waits=2)
+
+    def new_uow() -> InMemoryUnitOfWork:
+        for outage in outages:
+            raise outage
+        return InMemoryUnitOfWork(store)
+
+    expiration.run(new_uow, stop, ExpirationSettings(0.5, 10))
+
+    logs = expiration_logs(json_logs())
+    assert [(line["level"], line["message"]) for line in logs[1:-1]] == [
+        ("ERROR", "orders.expiration.database_unavailable"),
+        ("INFO", "orders.expiration.run"),
+    ]
+    assert logs[1]["error"] == "no responde"
+    assert logs[2]["expired_count"] == 1
+    assert stop.waits == [0.5, 0.5]  # también espera tras la falla: no gira en vacío
+    assert current_request_id() is None
+
+
+def test_a_defect_still_stops_the_process():
+    def broken() -> Any:
+        raise ProgrammingError("SELECT x", {}, Exception("no existe la columna x"))
+
+    with pytest.raises(ProgrammingError):
+        expiration.run(broken, CountingStop(waits=1), ExpirationSettings(0.5, 10))
 
 
 def test_a_stopped_process_does_not_start_a_pass():

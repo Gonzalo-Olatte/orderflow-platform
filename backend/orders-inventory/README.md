@@ -192,6 +192,24 @@ en una cola. La entrega es *al menos una vez*: el consumidor descarta repetidos 
 publicar o algo falló. Debe ser mayor que cero y a lo más 86400; si no, el proceso no arranca. La
 conexión con RabbitMQ no usa latidos: puede pasar horas en reposo sin que el broker la corte.
 
+## Vencer las órdenes impagas (job)
+
+```bash
+make expire                                                # desde la raíz
+uv run --env-file ../../.env orders-inventory-expirer      # lo mismo, desde esta carpeta
+```
+
+Cada pasada toma las órdenes `PENDING_PAYMENT` con `pay_until` cumplido (`FOR UPDATE SKIP LOCKED`),
+las cancela con motivo `PAYMENT_EXPIRED`, libera su reserva y deja `OrderCancelled` en el outbox,
+todo en una transacción. Se pueden correr varios procesos a la vez: ninguno repite una orden. Si
+PostgreSQL no responde registra `orders.expiration.database_unavailable` y reintenta en la pasada
+siguiente.
+
+| Variable                            | Por defecto | Uso                                             |
+|-------------------------------------|-------------|-------------------------------------------------|
+| `ORDER_EXPIRATION_INTERVAL_SECONDS` | `30`        | Espera entre pasadas; a lo más 86400 (un día).  |
+| `ORDER_EXPIRATION_BATCH_SIZE`       | `100`       | Órdenes por pasada; a lo más 10000.             |
+
 ## API y logs estructurados
 
 ```bash
