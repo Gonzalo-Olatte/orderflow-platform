@@ -52,14 +52,15 @@ class ProductRepository(Protocol):
     def get_for_update(self, sku: Sku) -> Product | None:
         """Lee un producto bloqueando su fila hasta el fin de la transacción.
 
-        Es la base de la prevención de sobreventa (``SELECT ... FOR UPDATE``).
+        Es la base de la prevención de sobreventa: dos transacciones no pueden tenerlo a la vez.
         """
         ...
 
     def get_many_for_update(self, skus: Iterable[Sku]) -> dict[Sku, Product]:
         """Bloquea todos los productos pedidos en una sola consulta ordenada por SKU.
 
-        El orden fijo evita interbloqueos entre órdenes con los mismos productos. Un SKU que no
+        El orden fijo evita interbloqueos entre órdenes con los mismos productos, y guardar un
+        carrito con esos productos no espera por este bloqueo ni lo frena. Un SKU que no
         existe no aparece en el resultado: el dominio decide qué hacer (``ProductNotFoundError``).
         """
         ...

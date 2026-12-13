@@ -58,7 +58,7 @@ por caso de uso:
 
 ```python
 with SqlAlchemyUnitOfWork(create_database_engine()) as uow:
-    products = uow.products.get_many_for_update(skus)  # SELECT ... ORDER BY sku FOR UPDATE
+    products = uow.products.get_many_for_update(skus)  # bloquea, ordenados por SKU
     order = place_order(order_id, items, products, now, policy)
     uow.orders.add(order)
     uow.commit()  # guarda lo que cambió y deja los eventos en el outbox, todo junto
@@ -107,8 +107,11 @@ memoria, que cumple el mismo contrato que la de PostgreSQL.
 `application/use_cases/orders.py` · `create_order(uow, CreateOrder(idempotency_key, items=[OrderItem(sku, quantity), ...]), policy)`:
 
 1. Bloquea **todos** los productos de la orden en una sola consulta
-   `SELECT ... WHERE sku IN (...) ORDER BY sku COLLATE "C" FOR UPDATE`. Dos órdenes con los mismos SKU los
-   bloquean siempre en el mismo orden, aunque el cliente los liste distinto: no hay interbloqueos.
+   `SELECT ... WHERE sku IN (...) ORDER BY sku COLLATE "C" FOR NO KEY UPDATE`. Dos órdenes con los
+   mismos SKU los bloquean siempre en el mismo orden, aunque el cliente los liste distinto, así que
+   no se interbloquean. `FOR NO KEY UPDATE` es exclusivo entre quienes mueven stock, pero compatible
+   con la clave foránea de `cart_items`: un carrito que se guarda con esos productos, en cualquier
+   orden, no espera a la orden ni la hace esperar (`tests/integration/test_cart_order_locks.py`).
 2. Con las filas bloqueadas vuelve a validar: el precio de cada línea es el **actual** del
    producto (aunque el cliente haya visto otro, por ejemplo en el carrito) y el stock disponible
    descuenta lo ya reservado.

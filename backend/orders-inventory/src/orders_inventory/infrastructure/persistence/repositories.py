@@ -58,6 +58,14 @@ def _children(connection: Connection, table: Table, parent: str, key: object) ->
 
 
 class SqlProductRepository:
+    """Bloquea productos con ``FOR NO KEY UPDATE``.
+
+    Es exclusivo entre quienes mueven stock o cambian el precio, igual que ``FOR UPDATE``, pero
+    no frena a la clave foránea de un carrito que guarda sus ítems (``FOR KEY SHARE``): así un
+    carrito y una orden con los mismos productos no pueden interbloquearse. El SKU, la clave,
+    nunca cambia, por eso no hace falta el bloqueo más fuerte.
+    """
+
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
         self.tracker: AggregateTracker[Sku, Product] = AggregateTracker(
@@ -70,7 +78,7 @@ class SqlProductRepository:
             return cached
         statement = select(PRODUCTS).where(PRODUCTS.c.sku == sku.value)
         if locked:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update(key_share=True)
         row = _one(self._connection, statement)
         if row is None:
             return None
@@ -90,7 +98,7 @@ class SqlProductRepository:
             select(PRODUCTS)
             .where(PRODUCTS.c.sku.in_(wanted))
             .order_by(PRODUCTS.c.sku.collate("C"))
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
         found: dict[Sku, Product] = {}
         for row in self._connection.execute(statement).mappings().all():
