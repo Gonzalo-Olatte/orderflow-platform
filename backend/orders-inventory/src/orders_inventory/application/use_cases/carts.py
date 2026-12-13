@@ -77,7 +77,8 @@ class CartView:
     """El carrito con el precio que vio el cliente y el actual de cada ítem.
 
     ``total`` suma los precios que vio el cliente: es lo que pagaría si ningún precio cambió.
-    ``price_changes`` indica si debe aceptar algún precio antes de comprar.
+    ``price_changes`` indica si debe aceptar algún precio antes de comprar; un carrito ya
+    comprado no tiene nada que aceptar, aunque el catálogo cambie después.
     """
 
     cart_id: str
@@ -91,6 +92,7 @@ class CartView:
 
     @classmethod
     def of(cls, cart: Cart, products: Mapping[Sku, Product]) -> "CartView":
+        active = cart.status is CartStatus.ACTIVE
         items = tuple(
             CartItemView(
                 sku=item.sku.value,
@@ -100,7 +102,9 @@ class CartView:
                 currency=item.unit_price.currency,
                 current_price=str(products[item.sku].price.amount),
                 current_currency=products[item.sku].price.currency,
-                price_change=price_change(item.unit_price, products[item.sku].price),
+                price_change=(
+                    price_change(item.unit_price, products[item.sku].price) if active else None
+                ),
                 subtotal=str(item.subtotal.amount),
             )
             for item in cart.items
