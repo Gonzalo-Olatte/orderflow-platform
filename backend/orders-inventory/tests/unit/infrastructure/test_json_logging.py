@@ -135,6 +135,18 @@ def test_uvicorn_logs_go_through_the_json_handler(json_logs):
     assert line["logger"] == "uvicorn.error"
 
 
+def test_uvicorn_logs_respect_the_level_of_the_service(json_logs):
+    """uvicorn configura sus loggers en INFO antes de cargar la aplicación."""
+    for name in ("uvicorn", "uvicorn.error"):
+        logging.getLogger(name).setLevel(logging.INFO)
+
+    configure_logging("WARNING", json_logs.stream)
+    logging.getLogger("uvicorn.error").info("Started server process")
+    logging.getLogger("uvicorn.error").warning("algo salió mal")
+
+    assert [line["message"] for line in json_logs()] == ["algo salió mal"]
+
+
 def test_uvicorn_color_copy_of_the_message_is_dropped():
     record = logging.makeLogRecord(
         {"msg": "Started", "levelname": "INFO", "color_message": "\x1b[36mStarted\x1b[0m"}
