@@ -325,6 +325,18 @@ def test_a_checked_out_cart_shows_its_order_and_cannot_change(store):
     assert len(store.orders) == 1
 
 
+def test_a_checked_out_cart_does_not_warn_about_later_price_changes(store):
+    cart_id = filled(store)
+    buy(store, cart_id)
+    reprice(store, TSHIRT, "10990")
+
+    view = carts.get_cart(uow(store), cart_id, at())
+
+    assert view.price_changes is False
+    assert [item.price_change for item in view.items] == [None, None]
+    assert (view.items[0].unit_price, view.items[0].current_price) == ("9990", "10990")
+
+
 def test_a_changed_price_blocks_the_checkout_without_side_effects(store):
     cart_id = filled(store)
     reprice(store, TSHIRT, "10990")
