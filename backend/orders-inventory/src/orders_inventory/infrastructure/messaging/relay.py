@@ -4,7 +4,9 @@ Se levanta con ``uv run orders-inventory-relay`` (``make relay`` desde la raíz)
 
 Publica en pasadas continuas; cuando una pasada no llena el lote (no quedan pendientes, otro
 relay tiene el turno o RabbitMQ falló) espera ``OUTBOX_RELAY_INTERVAL_SECONDS`` (1 por
-defecto) antes de la siguiente. Se detiene con Ctrl+C o SIGTERM al terminar la pasada en curso.
+defecto) antes de la siguiente. Si PostgreSQL no responde, registra
+``outbox.relay.database_unavailable`` y reintenta tras la misma espera: el proceso no se cae y
+los eventos siguen pendientes. Se detiene con Ctrl+C o SIGTERM al terminar la pasada en curso.
 """
 
 import logging
@@ -21,13 +23,17 @@ from orders_inventory.infrastructure.messaging.settings import (
     rabbitmq_settings,
 )
 from orders_inventory.infrastructure.observability.json_logging import configure_logging
-from orders_inventory.infrastructure.persistence.database import create_database_engine
+from orders_inventory.infrastructure.persistence.database import (
+    DATABASE_UNAVAILABLE,
+    create_database_engine,
+)
 from orders_inventory.infrastructure.persistence.outbox import SqlOutbox
 
 logger = logging.getLogger("orders_inventory.outbox")
 
 INTERVAL = "OUTBOX_RELAY_INTERVAL_SECONDS"
 DEFAULT_INTERVAL_SECONDS = 1.0
+MAX_INTERVAL_SECONDS = 86_400.0
 
 
 def relay_interval(environ: Mapping[str, str] | None = None) -> float:
@@ -39,8 +45,11 @@ def relay_interval(environ: Mapping[str, str] | None = None) -> float:
         interval = float(raw)
     except ValueError as exc:
         raise MessagingConfigError(f"{INTERVAL} debe ser un número: {raw!r}") from exc
-    if interval <= 0:
-        raise MessagingConfigError(f"{INTERVAL} debe ser mayor que cero: {interval}")
+    # La comparación en positivo también descarta nan e inf, que float() acepta.
+    if not 0 < interval <= MAX_INTERVAL_SECONDS:
+        raise MessagingConfigError(
+            f"{INTERVAL} debe ser mayor que cero y a lo más {MAX_INTERVAL_SECONDS:.0f}: {interval}"
+        )
     return interval
 
 
@@ -51,10 +60,19 @@ def run(
     interval: float,
     batch_size: int = DEFAULT_BATCH_SIZE,
 ) -> None:
-    """Pasadas hasta que se pida detenerse; un lote lleno sigue sin esperar."""
+    """Pasadas hasta que se pida detenerse; un lote lleno sigue sin esperar.
+
+    Una pasada que falla por la base espera como una pasada vacía. Si la base cayó después de
+    publicar y antes de marcar, la próxima vuelve a publicar los mismos ``event_id``.
+    """
     logger.info("outbox.relay.started", extra={"interval_seconds": interval})
     while not stop.is_set():
-        if relay_outbox(new_outbox(), publisher, batch_size=batch_size) < batch_size:
+        published = 0
+        try:
+            published = relay_outbox(new_outbox(), publisher, batch_size=batch_size)
+        except DATABASE_UNAVAILABLE as error:
+            logger.error("outbox.relay.database_unavailable", extra={"error": str(error.orig)})
+        if published < batch_size:
             stop.wait(interval)
     logger.info("outbox.relay.stopped")
 

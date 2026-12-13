@@ -102,6 +102,10 @@ class RabbitMqPublisher:
                 password=settings.password,
                 virtualhost=settings.virtualhost,
                 timeout=self._timeout,
+                # El bucle de eventos solo corre al publicar: en reposo nadie enviaría latidos
+                # y el broker cortaría la conexión. Una conexión muerta se detecta al publicar,
+                # por el timeout de la confirmación, y se reemplaza.
+                heartbeat=0,
             )
             channel = await self._connection.channel(publisher_confirms=True)
             self._exchange = await channel.declare_exchange(
