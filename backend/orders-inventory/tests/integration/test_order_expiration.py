@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, create_engine
 
 from orders_inventory.application.use_cases.orders import (
     create_order,
@@ -30,9 +30,11 @@ from orders_inventory.application.use_cases.orders import (
 from orders_inventory.domain.order import CancelReason, OrderId, OrderPolicy, OrderStatus
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
+from orders_inventory.infrastructure import expiration
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from tests.integration.test_create_order import clock, order, stock
 from tests.integration.test_sql_unit_of_work import read_outbox
+from tests.unit.infrastructure.messaging.test_relay_process import CountingStop
 
 POLICY = OrderPolicy()
 OVERDUE = 24
@@ -261,3 +263,19 @@ def test_two_expirer_processes_share_the_work_without_duplicates(due_soon, expir
     assert second, "el segundo proceso no venció ninguna orden"
     assert not set(first) & set(second)
     assert_expired_exactly_once(shop, first + second)
+
+
+def test_the_job_survives_an_unreachable_database(shop, caplog):
+    """Primera pasada contra un puerto sin PostgreSQL; la siguiente, contra el real."""
+    url = shop.engine.url.set(port=1)
+    engines = iter([create_engine(url, connect_args={"connect_timeout": 2})])
+
+    expiration.run(
+        lambda: SqlAlchemyUnitOfWork(next(engines, shop.engine)),
+        CountingStop(waits=2),
+        expiration.ExpirationSettings(0.01, 100),
+    )
+
+    assert caplog.messages.count("orders.expiration.database_unavailable") == 1
+    assert stock(shop.engine)["TSH-001"] == (ON_HAND, KEEPER_UNITS)
+    assert cancelled_events(shop.engine) == Counter(dict.fromkeys(shop.overdue, 1))
