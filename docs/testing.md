@@ -106,4 +106,5 @@ make mutation          # mutation testing del dominio; falla si sobrevive un mut
 ```
 
 `make` carga `.env`, así que las pruebas usan los mismos puertos y credenciales que `docker compose`.
-Desde la carpeta de un servicio: `uv run pytest`, `uv run pytest -m unit --no-cov`, etc.
+Desde la carpeta de un servicio: `uv run --env-file ../../.env pytest`, o `uv run pytest -m unit --no-cov`
+para las unitarias, que no usan servicios.
