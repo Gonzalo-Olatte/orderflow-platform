@@ -236,4 +236,4 @@ def test_if_the_copy_is_not_confirmed_the_message_stays_in_its_queue(store, cont
 
 
 def test_the_retries_are_the_configured_ones():
-    assert SETTINGS.retry == RetryPolicy(max_retries=2, first_delay=1, max_delay=300)
+    assert SETTINGS.retry == RetryPolicy(max_retries=2, first_delay=1, max_delay=60)

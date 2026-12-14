@@ -98,6 +98,13 @@ class Broker:
 
         self._run(action)
 
+    def delete_retry_queues(self) -> None:
+        async def action(channel: aio_pika.abc.AbstractChannel) -> None:
+            for delay in set(self.settings.retry.delays):
+                await channel.queue_delete(retry_queue(self.settings, delay))
+
+        self._run(action)
+
     def delete_queue(self) -> None:
         async def action(channel: aio_pika.abc.AbstractChannel) -> None:
             await channel.queue_delete(self.settings.queue)
@@ -354,6 +361,21 @@ def test_losing_the_broker_between_the_retry_copy_and_the_ack_does_not_duplicate
     eventually(lambda: seen(caplog, "events.event.duplicate", event_id=event["event_id"]) == 1)
     assert scenario.stored() == ids(event)
     assert seen(caplog, "events.event.recorded", event_id=event["event_id"]) == 1
+
+
+def test_a_missing_retry_queue_does_not_lose_the_message(scenario, caplog):
+    """Sin destino para la copia no hay ack: el original sigue en la cola principal."""
+    scenario.consumer.start()
+    eventually(lambda: seen(caplog, READY) == 1)
+    scenario.broker.delete_retry_queues()
+    scenario.mongo_proxy.down()
+    event = order_event()
+    scenario.broker.publish(event)
+    eventually(lambda: seen(caplog, UNAVAILABLE, dependency="rabbitmq") >= 1)
+    assert seen(caplog, RETRY) == 0
+
+    scenario.mongo_proxy.up()
+    eventually(lambda: scenario.stored() == ids(event))
 
 
 def test_starting_with_rabbitmq_down_connects_when_it_returns(scenario, caplog):

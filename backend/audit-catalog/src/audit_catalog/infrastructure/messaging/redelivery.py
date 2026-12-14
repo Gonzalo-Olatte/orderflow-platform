@@ -2,7 +2,7 @@
 
 - ``<cola>.retry.<ms>``: una cola por cada espera distinta. Nadie la consume: al cumplirse su TTL,
   RabbitMQ devuelve el mensaje a la cola principal. Es una por espera porque RabbitMQ solo vence
-  el primer mensaje de cada cola, y uno de 5 minutos retendría a los de 1 segundo. La espera va en
+  el primer mensaje de cada cola, y uno de 60 segundos retendría a los de 1. La espera va en
   el nombre para que cambiar la configuración cree colas nuevas en vez de chocar con las que hay.
 - ``<cola>.dead``: los mensajes que no se pudieron registrar, con la causa en sus headers.
 

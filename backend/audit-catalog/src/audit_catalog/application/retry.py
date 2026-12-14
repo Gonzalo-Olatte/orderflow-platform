@@ -2,17 +2,18 @@
 
 from dataclasses import dataclass
 
-DEFAULT_MAX_RETRIES = 10
+DEFAULT_MAX_RETRIES = 30
 DEFAULT_FIRST_DELAY_SECONDS = 1.0
-DEFAULT_MAX_DELAY_SECONDS = 300.0
+DEFAULT_MAX_DELAY_SECONDS = 60.0
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RetryPolicy:
     """Espera exponencial con tope.
 
-    ``max_retries`` no cuenta el primer intento: con 10, un mensaje se intenta 11 veces. Los
-    valores por defecto esperan 1, 2, 4... 256 y 300 segundos: cubren unos 13 minutos de caída.
+    ``max_retries`` no cuenta el primer intento: con 30, un mensaje se intenta 31 veces. Los
+    valores por defecto esperan 1, 2, 4... 32 y luego 60 segundos: cubren unos 25 minutos de caída,
+    y al volver MongoDB ningún mensaje espera más de un minuto.
     """
 
     max_retries: int = DEFAULT_MAX_RETRIES

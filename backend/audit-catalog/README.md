@@ -98,17 +98,21 @@ flowchart LR
 
 | Variable | Por defecto | Qué define |
 |----------|-------------|------------|
-| `AUDIT_MAX_RETRIES` | 10 | Reintentos después del primer intento (0 a 50; con 0 va directo a `.dead`). |
+| `AUDIT_MAX_RETRIES` | 30 | Reintentos después del primer intento (0 a 50; con 0 va directo a `.dead`). |
 | `AUDIT_RETRY_FIRST_DELAY_SECONDS` | 1 | Espera antes del primer reintento; se duplica en cada uno. |
-| `AUDIT_RETRY_MAX_DELAY_SECONDS` | 300 | Espera máxima. |
+| `AUDIT_RETRY_MAX_DELAY_SECONDS` | 60 | Espera máxima. |
 
-- **Cuánto cubre:** con esos valores, unos 13 minutos de caída de MongoDB. Si dura más, los eventos
-  quedan en `.dead`, desde donde se pueden devolver (ver más abajo).
+- **Cuánto cubre:** con esos valores, unos 25 minutos de caída de MongoDB. Si dura más, los eventos
+  quedan en `.dead`, desde donde se pueden devolver (ver más abajo). Cuando MongoDB vuelve, un
+  evento en espera puede tardar hasta un minuto en registrarse.
 - **Sin pérdida ni duplicados:** primero se publica la copia en la cola de reintento, con
   confirmación del broker, y después se hace el ack del original. Un corte entre los dos pasos
   entrega el evento dos veces, y el índice único por `event_id` descarta el segundo.
 - **Orden:** un evento que espera su reintento no detiene a los siguientes, así que pueden quedar
-  registrados antes que él. El orden real de una orden es el de `occurred_at`.
+  registrados antes que él. `occurred_at` no basta para reconstruir el orden: al cancelar una orden
+  pagada, `OrderCancelled` y `RefundRequested` pueden tener el mismo instante. El orden exacto es el
+  de `outbox.position` en orders-inventory, que todavía no viaja en el mensaje; la línea de tiempo
+  de auditoría la necesita.
 - **Causa en `.dead`:** headers `x-audit-dead-reason` (`retries_exhausted` o `unprocessable`),
   `x-audit-dead-error-type`, `x-audit-dead-error` y `x-audit-dead-retries`.
 - **Cambiar las esperas** no choca con las colas existentes, porque la espera va en el nombre. Las

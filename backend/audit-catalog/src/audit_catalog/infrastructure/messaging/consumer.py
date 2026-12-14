@@ -15,7 +15,9 @@ Qué pasa con cada mensaje:
   causa. Reintentarlo daría lo mismo.
 - MongoDB no responde: pasa a una cola de reintento y vuelve tras una espera que se duplica. Al
   agotar los reintentos, pasa a ``.dead``. Mientras espera no bloquea a los siguientes, así que los
-  eventos pueden quedar registrados en otro orden: el orden real es el de ``occurred_at``.
+  eventos pueden quedar registrados en otro orden. ``occurred_at`` no basta para reconstruirlo,
+  porque dos eventos de la misma orden pueden tener el mismo instante: el orden exacto es el de
+  ``outbox.position`` en orders-inventory, que todavía no viaja en el mensaje.
 - RabbitMQ se cae antes del ack: vuelve a entregar el mensaje cuando el proceso reconecta.
 """
 

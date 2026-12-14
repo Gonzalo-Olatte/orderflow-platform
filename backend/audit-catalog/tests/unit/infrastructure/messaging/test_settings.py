@@ -20,7 +20,7 @@ def test_local_defaults():
         virtualhost="/",
         exchange="orderflow.events",
         queue="audit-catalog.events",
-        retry=RetryPolicy(max_retries=10, first_delay=1, max_delay=300),
+        retry=RetryPolicy(max_retries=30, first_delay=1, max_delay=60),
     )
     assert settings.dead_letter_queue == "audit-catalog.events.dead"
     assert "p#ss" not in repr(settings)

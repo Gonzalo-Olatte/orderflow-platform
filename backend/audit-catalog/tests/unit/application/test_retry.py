@@ -17,5 +17,5 @@ def test_without_retries_the_first_failure_is_final():
     assert RetryPolicy(max_retries=0).delay_after(0) is None
 
 
-def test_the_default_covers_a_thirteen_minute_outage():
-    assert sum(RetryPolicy().delays) == 811
+def test_the_default_covers_a_twenty_five_minute_outage():
+    assert sum(RetryPolicy().delays) == 1503
