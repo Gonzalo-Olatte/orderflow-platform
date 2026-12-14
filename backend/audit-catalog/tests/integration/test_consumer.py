@@ -283,7 +283,9 @@ def test_rabbitmq_failing_while_running_reconnects(scenario, caplog):
     assert scenario.stored() == ids(before)
 
     scenario.broker_proxy.up()
-    eventually(lambda: seen(caplog, "events.event.duplicate") == 1)
+    # Solo cuenta el duplicado publicado aquí: si el corte llegó antes que el ack del primer
+    # mensaje, RabbitMQ también lo vuelve a entregar, marcado como redelivered.
+    eventually(lambda: seen(caplog, "events.event.duplicate", redelivered=False) == 1)
     assert scenario.stored() == ids(before, during)
 
 
