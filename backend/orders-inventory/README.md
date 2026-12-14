@@ -247,6 +247,10 @@ defecto; un valor desconocido detiene el arranque). Las líneas se escriben siem
 en Windows cuando la salida se redirige a un archivo o tubería (`make api > api.log`), donde Python
 usaría cp1252 y dejaría las tildes ilegibles.
 
+En Windows PowerShell 5.1, `>` vuelve a codificar la salida con la página de códigos de la consola.
+Antes de redirigir, ejecutar `[Console]::OutputEncoding = [Text.Encoding]::UTF8`, o redirigir con
+`cmd /c "... > api.log"`, que guarda los bytes tal cual.
+
 - **Peticiones HTTP** (`orders_inventory.http`): `http.request.started` con `method` y `path`, y
   `http.request.completed` con además `status_code` y `duration_ms`. La ruta va sin query string
   y nunca se registran cabeceras ni cuerpos. Un error no controlado responde 500 y se registra
