@@ -9,7 +9,7 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api relay expire lint format test test-unit test-integration mutation
+.PHONY: help up down migrate seed api audit-api relay expire lint format test test-unit test-integration mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -28,6 +28,9 @@ seed: ## Carga productos y stock de ejemplo en orders-inventory (repetible; requ
 
 api: ## Levanta la API de orders-inventory en http://localhost:8000/docs (Ctrl+C para detener)
 	cd backend/orders-inventory && uv run uvicorn orders_inventory.infrastructure.api.app:create_app --factory
+
+audit-api: ## Levanta la API de audit-catalog en http://localhost:8001/docs (Ctrl+C para detener)
+	cd backend/audit-catalog && uv run uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001
 
 relay: ## Publica en RabbitMQ los eventos del outbox de orders-inventory (Ctrl+C para detener)
 	cd backend/orders-inventory && uv run orders-inventory-relay

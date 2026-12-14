@@ -73,6 +73,7 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make migrate`          | Aplica las migraciones de PostgreSQL a la base configurada en `.env`.    |
 | `make seed`             | Carga productos y stock de ejemplo (repetible; requiere `make migrate`). |
 | `make api`              | Levanta la API en <http://localhost:8000/docs> (requiere `make migrate`). |
+| `make audit-api`        | Levanta la API de audit-catalog en <http://localhost:8001/docs>.         |
 | `make relay`            | Publica en RabbitMQ los eventos pendientes del outbox.                   |
 | `make expire`           | Vence las órdenes impagas y libera su stock (admite varias instancias).  |
 | `make lint`             | Ruff (lint y formato) y mypy en cada servicio.                           |
