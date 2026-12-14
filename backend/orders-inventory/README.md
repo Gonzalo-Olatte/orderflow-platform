@@ -243,7 +243,13 @@ fuera de esos límites, `NaN`, infinitos y NUL: ninguno provoca un 500.
 
 Todos los logs salen a la salida estándar en JSON, un objeto por línea, con `timestamp` (UTC),
 `level`, `logger`, `message` y `request_id`. El nivel mínimo se elige con `LOG_LEVEL` (`INFO` por
-defecto; un valor desconocido detiene el arranque).
+defecto; un valor desconocido detiene el arranque). Las líneas se escriben siempre en UTF-8, también
+en Windows cuando la salida se redirige a un archivo o tubería (`make api > api.log`), donde Python
+usaría cp1252 y dejaría las tildes ilegibles.
+
+En Windows PowerShell 5.1, `>` vuelve a codificar la salida con la página de códigos de la consola.
+Antes de redirigir, ejecutar `[Console]::OutputEncoding = [Text.Encoding]::UTF8`, o redirigir con
+`cmd /c "... > api.log"`, que guarda los bytes tal cual.
 
 - **Peticiones HTTP** (`orders_inventory.http`): `http.request.started` con `method` y `path`, y
   `http.request.completed` con además `status_code` y `duration_ms`. La ruta va sin query string
