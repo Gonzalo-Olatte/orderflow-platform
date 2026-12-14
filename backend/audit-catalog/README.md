@@ -102,8 +102,9 @@ flowchart LR
 | `AUDIT_RETRY_FIRST_DELAY_SECONDS` | 1 | Espera antes del primer reintento; se duplica en cada uno. |
 | `AUDIT_RETRY_MAX_DELAY_SECONDS` | 60 | Espera máxima. |
 
-- **Cuánto cubre:** con esos valores, unos 25 minutos de caída de MongoDB. Si dura más, los eventos
-  quedan en `.dead`, desde donde se pueden devolver (ver más abajo). Cuando MongoDB vuelve, un
+- **Cuánto cubre:** con esos valores, al menos 25 minutos de caída de MongoDB. Es más cuando hay
+  muchos eventos en espera, porque se procesan de a uno y cada intento fallido tarda unos 5 segundos
+  más. Si dura más, los eventos quedan en `.dead`, desde donde se pueden devolver (ver más abajo). Cuando MongoDB vuelve, un
   evento en espera puede tardar hasta un minuto en registrarse.
 - **Sin pérdida ni duplicados:** primero se publica la copia en la cola de reintento, con
   confirmación del broker, y después se hace el ack del original. Un corte entre los dos pasos
@@ -118,9 +119,14 @@ flowchart LR
 - **Cambiar las esperas** no choca con las colas existentes, porque la espera va en el nombre. Las
   colas de reintento que dejan de usarse se vacían solas al vencer y luego se pueden borrar.
 - **La cola `audit-catalog.events` no cambió**, así que no hay que recrearla. Si algún día cambian
-  sus argumentos, RabbitMQ rechaza la declaración (`PRECONDITION_FAILED`) hasta borrarla: hay que
-  detener el consumidor, esperar a que quede vacía, borrarla y volver a arrancarlo. Mientras no
-  exista, el relay de orders-inventory se detiene y conserva los eventos en su outbox.
+  sus argumentos, RabbitMQ rechaza la declaración (`PRECONDITION_FAILED`) hasta borrarla.
+  Para recrearla sin perder eventos: detener el relay de orders-inventory, que conserva los nuevos en
+  su outbox; dejar corriendo el consumidor anterior hasta que `audit-catalog.events` y las
+  `.retry.<ms>` queden vacías; detenerlo, borrar la cola, arrancar el consumidor nuevo y después el
+  relay.
+- **`.dead` mezcla dos casos:** los que se pueden recuperar (`retries_exhausted`) y los que no
+  (`unprocessable`). Al devolverlos se mueven todos; los segundos regresan a `.dead` una sola vez,
+  con otro log `ERROR`.
 
 ### Cómo verificar
 

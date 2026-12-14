@@ -92,8 +92,7 @@ async def declare_topology(channel: AbstractChannel, settings: RabbitMqSettings)
         settings.queue,
         durable=True,
         arguments={
-            # Clásica: una quorum descarta el mensaje tras 20 entregas, y una caída larga de
-            # MongoDB las supera.
+            # Declarada explícitamente: el tipo no se puede cambiar sin borrar y recrear la cola.
             "x-queue-type": "classic",
             "x-dead-letter-exchange": "",
             "x-dead-letter-routing-key": settings.dead_letter_queue,
@@ -167,7 +166,7 @@ async def consume(
     stop: asyncio.Event,
     on_ready: Callable[[], None],
 ) -> None:
-    """Conecta y procesa mensajes, de a uno y en orden, hasta ``stop`` o hasta una falla.
+    """Conecta y procesa mensajes, de a uno, hasta ``stop`` o hasta una falla.
 
     La cola se declara antes de tocar MongoDB: aunque la base esté caída, los eventos que se
     publiquen mientras tanto quedan guardados en la cola.

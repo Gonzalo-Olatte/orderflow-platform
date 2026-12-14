@@ -34,8 +34,11 @@ def test_there_is_one_retry_queue_per_distinct_wait():
     assert list(declared(policy)) == ["q.dead", "q.retry.500", "q.retry.1000", "q.retry.2000"]
 
 
-def test_an_expired_message_returns_to_the_main_queue_without_being_lost():
-    """at-least-once exige quorum y reject-publish; si falta uno, RabbitMQ lo degrada."""
+def test_retry_queues_are_declared_with_at_least_once_dead_lettering():
+    """at-least-once exige quorum y reject-publish; si falta uno, RabbitMQ lo degrada.
+
+    Solo comprueba los argumentos: el regreso a la cola principal lo prueban las de integración.
+    """
     assert declared(RetryPolicy(max_retries=1))["q.retry.1000"] == {
         "x-queue-type": "quorum",
         "x-dead-letter-strategy": "at-least-once",
