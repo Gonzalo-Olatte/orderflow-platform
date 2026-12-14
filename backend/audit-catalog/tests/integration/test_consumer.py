@@ -15,11 +15,14 @@ from typing import Any, cast
 
 import aio_pika
 import pytest
+from aio_pika.message import IncomingMessage
 from pymongo import MongoClient
 
+from audit_catalog.application.retry import RetryPolicy
 from audit_catalog.infrastructure.api.health import check_health, mongodb_check, rabbitmq_check
 from audit_catalog.infrastructure.messaging.consumer import connect, consume
 from audit_catalog.infrastructure.messaging.process import run
+from audit_catalog.infrastructure.messaging.redelivery import retry_queue
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
 from audit_catalog.infrastructure.persistence.event_store import (
     EVENTS,
@@ -71,9 +74,25 @@ class Broker:
 
         return cast(int, self._run(action))
 
+    def dead_letters(self) -> list[aio_pika.abc.AbstractIncomingMessage]:
+        """Saca todos los mensajes de la cola ``.dead``."""
+
+        async def action(
+            channel: aio_pika.abc.AbstractChannel,
+        ) -> list[aio_pika.abc.AbstractIncomingMessage]:
+            queue = await channel.get_queue(self.settings.dead_letter_queue)
+            messages = []
+            while message := await queue.get(fail=False, no_ack=True):
+                messages.append(message)
+            return messages
+
+        return cast(list[aio_pika.abc.AbstractIncomingMessage], self._run(action))
+
     def delete(self) -> None:
         async def action(channel: aio_pika.abc.AbstractChannel) -> None:
             await channel.queue_delete(self.settings.queue)
+            for delay in self.settings.retry.delays:
+                await channel.queue_delete(retry_queue(self.settings, delay))
             await channel.queue_delete(self.settings.dead_letter_queue)
             await channel.exchange_delete(self.settings.exchange)
 
@@ -175,6 +194,8 @@ def _info_logs(caplog) -> None:
 
 READY = "events.consumer.ready"
 UNAVAILABLE = "events.consumer.unavailable"
+RETRY = "events.message.retry_scheduled"
+EXHAUSTED = "events.message.retries_exhausted"
 
 
 def order_event(event_type: str = "OrderCreated") -> dict[str, Any]:
@@ -226,6 +247,13 @@ def test_unusable_messages_go_to_the_dead_letter_queue_without_blocking(scenario
     assert seen(caplog, "events.message.rejected") == 3
     eventually(lambda: scenario.broker.count(scenario.broker.settings.dead_letter_queue) == 3)
     assert seen(caplog, READY) == 1
+    assert seen(caplog, RETRY) == 0
+    causes = [message.headers["x-audit-dead-error-type"] for message in dead_letters(scenario)]
+    assert causes == ["MalformedMessageError", "InvalidEventError", "OverflowError"]
+
+
+def dead_letters(scenario: Scenario) -> list[aio_pika.abc.AbstractIncomingMessage]:
+    return scenario.broker.dead_letters()
 
 
 def test_starting_with_mongodb_down_queues_the_events_until_it_returns(scenario, caplog):
@@ -249,13 +277,83 @@ def test_mongodb_failing_while_running_loses_nothing(scenario, caplog):
 
     scenario.mongo_proxy.down()
     scenario.broker.publish(during, before)
-    eventually(lambda: seen(caplog, UNAVAILABLE, dependency="mongodb") >= 2)
+    eventually(lambda: seen(caplog, RETRY, event_id=during["event_id"]) >= 3)
     assert scenario.stored() == ids(before)
 
     scenario.mongo_proxy.up()
     scenario.broker.publish(after)
-    eventually(lambda: scenario.stored() == ids(before, during, after))
-    assert seen(caplog, "events.message.rejected") == 0
+    # Sin orden: ``after`` puede registrarse mientras ``during`` espera su reintento.
+    eventually(lambda: sorted(scenario.stored()) == sorted(ids(before, during, after)))
+    eventually(lambda: seen(caplog, "events.event.duplicate", event_id=before["event_id"]) == 1)
+    assert seen(caplog, UNAVAILABLE) == 0
+    assert seen(caplog, EXHAUSTED) == 0
+    assert scenario.broker.count(scenario.broker.settings.dead_letter_queue) == 0
+
+
+def with_retries(scenario: Scenario, policy: RetryPolicy) -> None:
+    """Cambia la política antes de arrancar el consumidor."""
+    scenario.broker.settings = replace(scenario.broker.settings, retry=policy)
+    scenario.consumer = Consumer(
+        replace(scenario.broker.settings, host="127.0.0.1", port=scenario.broker_proxy.port),
+        scenario.mongo_proxy.port,
+    )
+
+
+def test_exhausting_the_retries_dead_letters_the_event_with_its_cause(scenario, caplog):
+    # Espera constante: el mensaje pasa varias veces por la misma cola de reintento.
+    with_retries(scenario, RetryPolicy(max_retries=4, first_delay=0.2, max_delay=0.2))
+    scenario.consumer.start()
+    eventually(lambda: seen(caplog, READY) == 1)
+    event = order_event()
+    scenario.mongo_proxy.down()
+    scenario.broker.publish(event)
+    eventually(lambda: seen(caplog, EXHAUSTED) == 1)
+
+    assert [
+        record.__dict__["retries"] for record in caplog.records if record.getMessage() == RETRY
+    ] == [0, 1, 2, 3]
+    assert scenario.broker.count(scenario.broker.settings.queue) == 0
+    [dead] = dead_letters(scenario)
+    assert json.loads(dead.body) == event
+    assert (dead.message_id, dead.correlation_id) == (event["event_id"], "req-3-2")
+    assert dead.headers["x-audit-dead-reason"] == "retries_exhausted"
+    assert dead.headers["x-audit-dead-retries"] == 4
+    assert dead.headers["x-audit-dead-error-type"] == "StoreUnavailableError"
+    assert "MongoDB no confirmó el evento" in str(dead.headers["x-audit-dead-error"])
+
+    # El consumidor sigue vivo y atiende lo que llegue después.
+    scenario.mongo_proxy.up()
+    later = order_event("OrderPaid")
+    scenario.broker.publish(later)
+    eventually(lambda: scenario.stored() == ids(later))
+
+
+def test_losing_the_broker_between_the_retry_copy_and_the_ack_does_not_duplicate(
+    scenario, caplog, monkeypatch
+):
+    """La copia quedó publicada y el original sin ack: llegan los dos y se registra uno."""
+    original = IncomingMessage.ack
+    with_retries(scenario, RetryPolicy(max_retries=40, first_delay=2, max_delay=2))
+
+    async def cut_before_ack(self: IncomingMessage, multiple: bool = False) -> None:
+        monkeypatch.setattr(IncomingMessage, "ack", original)
+        scenario.broker_proxy.down()
+        await original(self, multiple)
+        raise ConnectionResetError("se cortó antes del ack")
+
+    scenario.consumer.start()
+    eventually(lambda: seen(caplog, READY) == 1)
+    monkeypatch.setattr(IncomingMessage, "ack", cut_before_ack)
+    scenario.mongo_proxy.down()
+    event = order_event()
+    scenario.broker.publish(event)
+    eventually(lambda: seen(caplog, UNAVAILABLE, dependency="rabbitmq") >= 1)
+
+    scenario.mongo_proxy.up()
+    scenario.broker_proxy.up()
+    eventually(lambda: seen(caplog, "events.event.duplicate", event_id=event["event_id"]) == 1)
+    assert scenario.stored() == ids(event)
+    assert seen(caplog, "events.event.recorded", event_id=event["event_id"]) == 1
 
 
 def test_starting_with_rabbitmq_down_connects_when_it_returns(scenario, caplog):

@@ -5,7 +5,8 @@ Se levanta con ``uv run audit-catalog-consumer`` (``make consume`` desde la raí
 Si RabbitMQ o MongoDB no responden, al arrancar o en marcha, registra
 ``events.consumer.unavailable`` y vuelve a conectar tras una espera que se duplica de 1 a 30
 segundos; cuando logra conectar, la espera vuelve a 1. El proceso no se cae y los mensajes sin
-ack siguen en la cola. Se detiene con Ctrl+C o SIGTERM al terminar el mensaje en curso.
+ack siguen en la cola. Si MongoDB cae con la conexión ya lista, se reintenta cada mensaje por
+separado (ver ``consumer``). Se detiene con Ctrl+C o SIGTERM al terminar el mensaje en curso.
 """
 
 import asyncio

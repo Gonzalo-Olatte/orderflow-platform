@@ -43,7 +43,8 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
 
 - **Caídas de la base y del broker** (`audit-catalog/tests/integration/test_consumer.py`): el
   consumidor se conecta a través de un proxy TCP que la prueba corta y restablece, al arrancar y en
-  marcha. Al volver el servicio, cada evento debe quedar registrado exactamente una vez.
+  marcha. Al volver el servicio, cada evento debe quedar registrado exactamente una vez; si MongoDB
+  no vuelve antes de agotar los reintentos, el evento debe quedar en la cola `.dead` con su causa.
 - **Contrato de eventos** (`audit-catalog/tests/unit/contracts/`): los tipos que registra
   audit-catalog son los que publica orders-inventory; agregar uno en un solo lado falla.
 
