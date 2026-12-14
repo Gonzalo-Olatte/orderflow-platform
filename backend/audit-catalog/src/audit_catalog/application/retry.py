@@ -12,8 +12,8 @@ class RetryPolicy:
     """Espera exponencial con tope.
 
     ``max_retries`` no cuenta el primer intento: con 30, un mensaje se intenta 31 veces. Los
-    valores por defecto esperan 1, 2, 4... 32 y luego 60 segundos: cubren al menos 25 minutos de caída,
-    y al volver MongoDB ningún mensaje espera más de un minuto.
+    valores por defecto esperan 1, 2, 4... 32 y luego 60 segundos: cubren al menos 25 minutos
+    de caída, y al volver MongoDB ningún mensaje espera más de un minuto.
     """
 
     max_retries: int = DEFAULT_MAX_RETRIES
