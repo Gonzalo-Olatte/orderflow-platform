@@ -74,6 +74,7 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make seed`             | Carga productos y stock de ejemplo (repetible; requiere `make migrate`). |
 | `make api`              | Levanta la API en <http://localhost:8000/docs> (requiere `make migrate`). |
 | `make audit-api`        | Levanta la API de audit-catalog en <http://localhost:8001/docs>.         |
+| `make consume`          | Registra en MongoDB los eventos que llegan a RabbitMQ, una sola vez cada uno. |
 | `make relay`            | Publica en RabbitMQ los eventos pendientes del outbox.                   |
 | `make expire`           | Vence las órdenes impagas y libera su stock (admite varias instancias).  |
 | `make lint`             | Ruff (lint y formato) y mypy en cada servicio.                           |
@@ -81,7 +82,7 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make test`             | Gate completo: unit + integración con cobertura 100% (requiere `make up`). |
 | `make test-unit`        | Solo pruebas unitarias en memoria.                                       |
 | `make test-integration` | Solo pruebas contra los servicios reales (requiere `make up`).           |
-| `make mutation`         | Mutation testing del dominio de orders-inventory; falla si sobrevive un mutante. |
+| `make mutation`         | Mutation testing del dominio de cada servicio; falla si sobrevive un mutante. |
 
 `make` sin argumentos muestra esta lista. Cada comando se detiene en el primer servicio que falla.
 
@@ -116,6 +117,13 @@ uv run --env-file ../../.env orders-inventory-seed           # make seed
 uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory  # make api
 uv run --env-file ../../.env orders-inventory-relay          # make relay
 uv run --env-file ../../.env orders-inventory-expirer        # make expire
+```
+
+Y desde `backend/audit-catalog`:
+
+```bash
+uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001  # make audit-api
+uv run --env-file ../../.env audit-catalog-consumer          # make consume
 ```
 
 Un valor con `#`, `$` o espacios va entre comillas simples en `.env`: `POSTGRES_PASSWORD='a#b$c'`.

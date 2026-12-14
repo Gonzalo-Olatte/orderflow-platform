@@ -27,7 +27,7 @@ def read_timeline() -> str:
 
 @pytest.fixture
 def app(json_logs) -> FastAPI:
-    app = create_app()
+    app = create_app({})
     configure_logging("DEBUG", json_logs.stream)  # create_app escribe a stdout; aquí se captura
 
     @app.get("/timeline")
@@ -62,7 +62,7 @@ def own_lines(logs: Lines) -> Lines:
 def test_health_answers_ok(client):
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "dependencies": {}}
 
 
 def test_request_start_and_end_are_logged_with_the_required_fields(client, json_logs):

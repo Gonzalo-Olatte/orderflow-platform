@@ -5,43 +5,57 @@ los valores por defecto coinciden con .env.example.
 """
 
 import os
+import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
 from pymongo import MongoClient
 from pymongo.database import Database
 
+from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings, rabbitmq_settings
+from audit_catalog.infrastructure.persistence.event_store import create_client
+from audit_catalog.infrastructure.persistence.settings import MongoSettings, mongo_settings
 
-def _env(name: str, default: str) -> str:
-    return os.environ.get(name, default)
+TEST_DATABASE = "audit_catalog_gate_test"
+
+
+def mongo_test_settings(**changes: Any) -> MongoSettings:
+    defaults = {
+        "MONGO_INITDB_ROOT_USERNAME": "orderflow",
+        "MONGO_INITDB_ROOT_PASSWORD": "orderflow",
+    }
+    # La base siempre es la de pruebas: nunca la de MONGO_DB.
+    return replace(mongo_settings({**defaults, **os.environ, "MONGO_DB": TEST_DATABASE}), **changes)
+
+
+def rabbitmq_test_settings(**changes: Any) -> RabbitMqSettings:
+    defaults = {"RABBITMQ_DEFAULT_USER": "orderflow", "RABBITMQ_DEFAULT_PASS": "orderflow"}
+    return replace(rabbitmq_settings({**defaults, **os.environ}), **changes)
 
 
 @pytest.fixture(scope="session")
 def mongo_client() -> Iterator[MongoClient[dict[str, Any]]]:
-    client: MongoClient[dict[str, Any]] = MongoClient(
-        host=_env("MONGO_HOST", "127.0.0.1"),
-        port=int(_env("MONGO_PORT", "27017")),
-        username=_env("MONGO_INITDB_ROOT_USERNAME", "orderflow"),
-        password=_env("MONGO_INITDB_ROOT_PASSWORD", "orderflow"),
-        serverSelectionTimeoutMS=5000,
-    )
-    yield client
-    client.close()
+    with create_client(mongo_test_settings()) as client:
+        yield client
 
 
 @pytest.fixture
 def test_db(mongo_client: MongoClient[dict[str, Any]]) -> Iterator[Database[dict[str, Any]]]:
-    name = "audit_catalog_gate_test"
-    mongo_client.drop_database(name)
-    yield mongo_client[name]
-    mongo_client.drop_database(name)
+    mongo_client.drop_database(TEST_DATABASE)
+    yield mongo_client[TEST_DATABASE]
+    mongo_client.drop_database(TEST_DATABASE)
 
 
 @pytest.fixture(scope="session")
 def rabbitmq_url() -> str:
-    user = _env("RABBITMQ_DEFAULT_USER", "orderflow")
-    password = _env("RABBITMQ_DEFAULT_PASS", "orderflow")
-    host = _env("RABBITMQ_HOST", "127.0.0.1")
-    port = _env("RABBITMQ_PORT", "5672")
-    return f"amqp://{user}:{password}@{host}:{port}/"
+    s = rabbitmq_test_settings()
+    return f"amqp://{s.login}:{s.password}@{s.host}:{s.port}/"
+
+
+@pytest.fixture
+def broker_settings() -> RabbitMqSettings:
+    """Exchange y cola propios de cada prueba: nunca los que usa el servicio."""
+    suffix = uuid.uuid4().hex[:8]
+    return rabbitmq_test_settings(exchange=f"test.events.{suffix}", queue=f"test.audit.{suffix}")
