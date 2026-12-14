@@ -201,8 +201,15 @@ function Find-Event($id) { docker compose exec mongodb mongosh --quiet -u orderf
    ```
 
 5. **RabbitMQ caído.** El consumidor no termina: registra `events.consumer.unavailable` con
-   `dependency: rabbitmq`, reintenta y vuelve a `events.consumer.ready`. Con la API levantada
-   (`make audit-api`), `/health` informa `degraded` durante la caída y `ok` después.
+   `dependency: rabbitmq`, reintenta y vuelve a `events.consumer.ready`. `/health` informa
+   `degraded` durante la caída y `ok` después. Antes hay que levantar la API en una **terminal 3**:
+
+   ```powershell
+   cd backend/audit-catalog
+   uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001
+   ```
+
+   Y en la terminal 2:
 
    ```powershell
    docker compose stop rabbitmq
