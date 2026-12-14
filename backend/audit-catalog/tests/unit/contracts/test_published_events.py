@@ -1,0 +1,38 @@
+"""Los tipos que audit-catalog registra son exactamente los que orders-inventory publica.
+
+Lee el archivo de eventos del otro servicio sin importarlo. Si alguien agrega un evento allá y
+no decide aquí a qué línea de tiempo pertenece, falla esta prueba y no la auditoría.
+"""
+
+import ast
+from pathlib import Path
+
+from audit_catalog.domain.events import ORDER_EVENTS, PRODUCT_EVENTS
+
+PUBLISHED = (
+    Path(__file__).resolve().parents[4] / "orders-inventory/src/orders_inventory/domain/events.py"
+)
+
+
+def published_events() -> dict[str, set[str]]:
+    """Cada evento publicado con los nombres de sus campos."""
+    tree = ast.parse(PUBLISHED.read_text(encoding="utf-8"))
+    return {
+        node.name: {
+            field.target.id
+            for field in node.body
+            if isinstance(field, ast.AnnAssign) and isinstance(field.target, ast.Name)
+        }
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and any(isinstance(base, ast.Name) and base.id == "DomainEvent" for base in node.bases)
+    }
+
+
+def test_every_published_event_is_known():
+    assert set(published_events()) == ORDER_EVENTS | PRODUCT_EVENTS
+
+
+def test_order_events_are_the_ones_that_carry_an_order():
+    carries_order = {name for name, fields in published_events().items() if "order_id" in fields}
+    assert carries_order == ORDER_EVENTS

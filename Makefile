@@ -9,7 +9,7 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api audit-api relay expire lint format test test-unit test-integration mutation
+.PHONY: help up down migrate seed api audit-api consume relay expire lint format test test-unit test-integration mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -31,6 +31,9 @@ api: ## Levanta la API de orders-inventory en http://localhost:8000/docs (Ctrl+C
 
 audit-api: ## Levanta la API de audit-catalog en http://localhost:8001/docs (Ctrl+C para detener)
 	cd backend/audit-catalog && uv run uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001
+
+consume: ## Registra en MongoDB los eventos que llegan a RabbitMQ (Ctrl+C para detener)
+	cd backend/audit-catalog && uv run audit-catalog-consumer
 
 relay: ## Publica en RabbitMQ los eventos del outbox de orders-inventory (Ctrl+C para detener)
 	cd backend/orders-inventory && uv run orders-inventory-relay
@@ -68,5 +71,8 @@ test-integration: ## Solo pruebas contra los servicios reales (requiere make up)
 		(cd $$svc && uv run pytest -m integration --no-cov); \
 	done
 
-mutation: ## Mutation testing del dominio de orders-inventory (falla si sobrevive un mutante)
-	bash scripts/check-mutation.sh backend/orders-inventory
+mutation: ## Mutation testing del dominio de cada servicio (falla si sobrevive un mutante)
+	@set -e; for svc in $(BACKEND); do \
+		echo "==> $$svc"; \
+		bash scripts/check-mutation.sh $$svc; \
+	done
