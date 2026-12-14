@@ -14,6 +14,7 @@ import pytest
 from pymongo import MongoClient
 from pymongo.database import Database
 
+from audit_catalog.application.retry import RetryPolicy
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings, rabbitmq_settings
 from audit_catalog.infrastructure.persistence.event_store import create_client
 from audit_catalog.infrastructure.persistence.settings import MongoSettings, mongo_settings
@@ -58,4 +59,8 @@ def rabbitmq_url() -> str:
 def broker_settings() -> RabbitMqSettings:
     """Exchange y cola propios de cada prueba: nunca los que usa el servicio."""
     suffix = uuid.uuid4().hex[:8]
-    return rabbitmq_test_settings(exchange=f"test.events.{suffix}", queue=f"test.audit.{suffix}")
+    return rabbitmq_test_settings(
+        exchange=f"test.events.{suffix}",
+        queue=f"test.audit.{suffix}",
+        retry=RetryPolicy(max_retries=40, first_delay=0.2, max_delay=0.4),
+    )

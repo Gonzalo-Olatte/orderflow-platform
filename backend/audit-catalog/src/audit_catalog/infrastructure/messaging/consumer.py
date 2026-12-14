@@ -6,15 +6,19 @@ Topología (la declara el consumidor en cada conexión; declararla de nuevo no c
 - Cola durable ``audit-catalog.events`` enlazada a ``orders-inventory.#``: recibe todos los tipos.
   Enlazar solo algunos detendría el relay, que publica con ``mandatory`` y no avanza si un evento
   no llega a ninguna cola.
-- Cola durable ``audit-catalog.events.dead``: los mensajes rechazados.
+- Colas ``audit-catalog.events.retry.<ms>`` y ``audit-catalog.events.dead``: ver ``redelivery``.
 
 Qué pasa con cada mensaje:
 
 - Registrado o repetido: ack, siempre después de que MongoDB confirmó.
-- Malformado, de tipo desconocido o imposible de guardar: se rechaza sin reencolar y RabbitMQ lo
-  pasa a la cola ``.dead``. No bloquea a los siguientes ni se pierde.
-- MongoDB no responde: no hay ack ni rechazo. Se cierra la conexión, RabbitMQ devuelve el mensaje
-  a la cola y el proceso vuelve a conectar más tarde.
+- Malformado, de tipo desconocido o imposible de guardar: pasa directo a la cola ``.dead`` con la
+  causa. Reintentarlo daría lo mismo.
+- MongoDB no responde: pasa a una cola de reintento y vuelve tras una espera que se duplica. Al
+  agotar los reintentos, pasa a ``.dead``. Mientras espera no bloquea a los siguientes, así que los
+  eventos pueden quedar registrados en otro orden. ``occurred_at`` no basta para reconstruirlo,
+  porque dos eventos de la misma orden pueden tener el mismo instante: el orden exacto es el de
+  ``outbox.position`` en orders-inventory, que todavía no viaja en el mensaje.
+- RabbitMQ se cae antes del ack: vuelve a entregar el mensaje cuando el proceso reconecta.
 """
 
 import asyncio
@@ -37,6 +41,13 @@ from audit_catalog.application.ports import EventStore, StoreUnavailableError
 from audit_catalog.application.use_cases.events import record_event
 from audit_catalog.domain.errors import DomainError
 from audit_catalog.infrastructure.messaging.envelope import MalformedMessageError, decode_event
+from audit_catalog.infrastructure.messaging.redelivery import (
+    RETRIES_EXHAUSTED,
+    UNPROCESSABLE,
+    Redelivery,
+    declare_redelivery_queues,
+    retries_done,
+)
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
 
 logger = logging.getLogger("audit_catalog.consumer")
@@ -76,13 +87,12 @@ async def declare_topology(channel: AbstractChannel, settings: RabbitMqSettings)
     exchange = await channel.declare_exchange(
         settings.exchange, aio_pika.ExchangeType.TOPIC, durable=True
     )
-    await channel.declare_queue(settings.dead_letter_queue, durable=True)
+    await declare_redelivery_queues(channel, settings)
     queue = await channel.declare_queue(
         settings.queue,
         durable=True,
         arguments={
-            # Clásica: una quorum descarta el mensaje tras 20 entregas, y una caída larga de
-            # MongoDB las supera.
+            # Declarada explícitamente: el tipo no se puede cambiar sin borrar y recrear la cola.
             "x-queue-type": "classic",
             "x-dead-letter-exchange": "",
             "x-dead-letter-routing-key": settings.dead_letter_queue,
@@ -92,14 +102,17 @@ async def declare_topology(channel: AbstractChannel, settings: RabbitMqSettings)
     return queue
 
 
-async def handle(message: AbstractIncomingMessage, store: EventStore) -> None:
-    """Registra un mensaje y lo confirma, con su ``correlation_id`` en todos los logs."""
+async def handle(
+    message: AbstractIncomingMessage, store: EventStore, redelivery: Redelivery
+) -> None:
+    """Registra un mensaje o lo aparta, con su ``correlation_id`` en todos los logs."""
     token = bind_request_id(message.correlation_id) if message.correlation_id else None
     fields = {
         "event_id": message.message_id,
         "event_type": message.type,
         "correlation_id": message.correlation_id,
         "redelivered": message.redelivered,
+        "retries": retries_done(message),
     }
     try:
         try:
@@ -108,16 +121,26 @@ async def handle(message: AbstractIncomingMessage, store: EventStore) -> None:
             fields |= {"event_id": str(command.event_id), "event_type": command.event_type}
             # En un hilo: el driver es síncrono y bloquearía los latidos de la conexión.
             is_new = await asyncio.to_thread(record_event, store, command)
-        except StoreUnavailableError:
-            raise
+        except StoreUnavailableError as error:
+            cause = {"error_type": type(error).__name__, "error": str(error)}
+            delay = await redelivery.retry_later(message)
+            if delay is not None:
+                logger.warning(
+                    "events.message.retry_scheduled",
+                    extra={**fields, **cause, "retry_in_seconds": delay},
+                )
+                return
+            await redelivery.dead_letter(message, RETRIES_EXHAUSTED, error)
+            logger.error("events.message.retries_exhausted", extra={**fields, **cause})
+            return
         except Exception as error:
+            await redelivery.dead_letter(message, UNPROCESSABLE, error)
             expected = isinstance(error, DomainError | MalformedMessageError)
             logger.error(
                 "events.message.rejected",
                 extra={**fields, "error_type": type(error).__name__, "error": str(error)},
                 exc_info=not expected,
             )
-            await message.reject(requeue=False)
             return
         await message.ack()
         logger.info("events.event.recorded" if is_new else "events.event.duplicate", extra=fields)
@@ -143,15 +166,16 @@ async def consume(
     stop: asyncio.Event,
     on_ready: Callable[[], None],
 ) -> None:
-    """Conecta y procesa mensajes, de a uno y en orden, hasta ``stop`` o hasta una falla.
+    """Conecta y procesa mensajes, de a uno, hasta ``stop`` o hasta una falla.
 
     La cola se declara antes de tocar MongoDB: aunque la base esté caída, los eventos que se
     publiquen mientras tanto quedan guardados en la cola.
     """
     async with await connect(settings) as connection:
-        channel = await connection.channel()
+        channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
         await channel.set_qos(prefetch_count=PREFETCH)
         queue = await declare_topology(channel, settings)
+        redelivery = Redelivery(channel, settings)
         # Si borran la cola, el broker cancela al consumidor sin cerrar la conexión, y el iterador
         # esperaría para siempre mensajes que no van a llegar.
         cancelled = asyncio.Event()
@@ -163,7 +187,7 @@ async def consume(
             closer = asyncio.create_task(_close_when_any(deliveries, stop, cancelled))
             try:
                 async for message in deliveries:
-                    await handle(message, store)
+                    await handle(message, store, redelivery)
             finally:
                 closer.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
