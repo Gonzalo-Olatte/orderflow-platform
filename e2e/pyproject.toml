@@ -1,0 +1,44 @@
+[project]
+name = "orderflow-e2e"
+version = "0.1.0"
+description = "Prueba de extremo a extremo de OrderFlow: orders-inventory, RabbitMQ y audit-catalog juntos."
+requires-python = ">=3.12"
+dependencies = []
+
+# Solo pruebas: no hay paquete que construir. Los servicios corren con sus propios entornos.
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "psycopg[binary]>=3.3.10",
+    "pymongo>=4.20.2",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+extend = "../ruff.toml"
+src = ["."]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["tests"]
+warn_unreachable = true
+pretty = true
+
+# Igual que en los servicios: los tests se tipan de forma opcional, pero mypy revisa su cuerpo.
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+markers = [
+    "e2e: levanta los procesos reales de ambos servicios sobre la infraestructura de docker compose",
+]

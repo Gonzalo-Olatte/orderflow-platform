@@ -9,7 +9,7 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api audit-api consume relay expire verify-catalog lint format test test-unit test-integration mutation
+.PHONY: help up down migrate seed api audit-api consume relay expire verify-catalog lint format test test-unit test-integration e2e mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -45,16 +45,16 @@ verify-catalog: ## Recorre el catálogo de audit-catalog: CRUD, tipos y MongoDB/
 	docker compose up -d --wait
 	cd backend/audit-catalog && uv run python -m scripts.verify_catalog
 
-lint: ## Ruff (lint y formato) y mypy en cada servicio
-	@set -e; for svc in $(BACKEND); do \
+lint: ## Ruff (lint y formato) y mypy en cada servicio y en las pruebas de extremo a extremo
+	@set -e; for svc in $(BACKEND) e2e; do \
 		echo "==> $$svc"; \
-		(cd $$svc && uv run ruff check . && uv run ruff format --check . && uv run mypy); \
+		(cd $$svc && uv run --no-env-file ruff check . && uv run --no-env-file ruff format --check . && uv run --no-env-file mypy); \
 	done
 
 format: ## Aplica las correcciones automáticas de Ruff y formatea el código
-	@set -e; for svc in $(BACKEND); do \
+	@set -e; for svc in $(BACKEND) e2e; do \
 		echo "==> $$svc"; \
-		(cd $$svc && uv run ruff check --fix . && uv run ruff format .); \
+		(cd $$svc && uv run --no-env-file ruff check --fix . && uv run --no-env-file ruff format .); \
 	done
 
 test: ## Gate completo: unit + integración con cobertura 100% (requiere make up)
@@ -74,6 +74,9 @@ test-integration: ## Solo pruebas contra los servicios reales (requiere make up)
 		echo "==> $$svc"; \
 		(cd $$svc && uv run pytest -m integration --no-cov); \
 	done
+
+e2e: ## Crear y cancelar una orden y ver su línea de tiempo en audit-catalog, con caídas (requiere make up)
+	cd e2e && $(if $(wildcard .env),UV_ENV_FILE=../.env) uv run pytest
 
 mutation: ## Mutation testing del dominio de cada servicio (falla si sobrevive un mutante)
 	@set -e; for svc in $(BACKEND); do \

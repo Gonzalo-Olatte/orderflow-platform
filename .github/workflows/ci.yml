@@ -106,10 +106,57 @@ jobs:
       - name: mutmut sobre el dominio (falla si sobrevive un mutante)
         run: bash scripts/check-mutation.sh backend/${{ matrix.service }}
 
+  e2e:
+    name: Extremo a extremo · orders-inventory → audit-catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
+      - name: Instalar dependencias (lockfiles de la prueba y de ambos servicios)
+        run: |
+          uv sync --locked
+          uv sync --locked --directory ../backend/orders-inventory
+          uv sync --locked --directory ../backend/audit-catalog
+
+      - name: Ruff lint
+        run: uv run ruff check . --output-format=github
+
+      - name: Ruff formato
+        run: uv run ruff format --check .
+
+      - name: mypy
+        run: uv run mypy
+
+      - name: Levantar PostgreSQL, MongoDB y RabbitMQ (docker-compose.yml)
+        working-directory: .
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait
+
+      - name: Pytest de extremo a extremo (API, relay, consumidor y API de auditoría reales)
+        run: |
+          set -a; . ../.env; set +a
+          uv run pytest
+
+      - name: Logs de la infraestructura
+        if: failure()
+        working-directory: .
+        run: docker compose logs --tail=100
+
   ci:
     name: CI
     if: always()
-    needs: [branch-flow, python, mutation]
+    needs: [branch-flow, python, mutation, e2e]
     runs-on: ubuntu-latest
     steps:
       - name: Resultado
@@ -118,12 +165,15 @@ jobs:
           BRANCH_FLOW: ${{ needs.branch-flow.result }}
           PYTHON: ${{ needs.python.result }}
           MUTATION: ${{ needs.mutation.result }}
+          E2E: ${{ needs.e2e.result }}
         run: |
           echo "flujo de ramas: $BRANCH_FLOW"
           echo "python: $PYTHON"
           echo "mutation testing: $MUTATION"
+          echo "extremo a extremo: $E2E"
           test "$PYTHON" = "success"
           test "$MUTATION" = "success"
+          test "$E2E" = "success"
           if [ "$EVENT" = "pull_request" ]; then
             test "$BRANCH_FLOW" = "success"
           else
