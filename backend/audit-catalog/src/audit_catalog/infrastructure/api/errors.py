@@ -6,7 +6,8 @@ Todo error de la petición responde ``{"error", "detail"}``: los de dominio (con
 que no existen). El mensaje de validación nombra el campo, pero nunca repite el valor recibido.
 
 Un almacén que no responde da 503. El detalle del driver puede nombrar hosts internos: queda en el
-log de la sección de la API que falló (según el tag de la ruta), no en la respuesta.
+log de la sección de la API que falló (según el tag de la ruta), no en la respuesta. Una ruta
+sin un tag conocido usa ``UNAVAILABLE_DEFAULT``.
 """
 
 import logging
@@ -53,6 +54,13 @@ UNAVAILABLE = {
         "El catálogo no está disponible; reintentar",
     ),
 }
+
+
+UNAVAILABLE_DEFAULT = (
+    logging.getLogger("audit_catalog.api"),
+    "api.store.unavailable",
+    "El servicio no está disponible; reintentar",
+)
 
 
 class ErrorResponse(BaseModel):
@@ -106,8 +114,11 @@ def http_error_handler(_: Request, error: Exception) -> JSONResponse:
 
 
 def unavailable_handler(request: Request, error: Exception) -> JSONResponse:
-    [tag] = request.scope["route"].tags
-    logger, message, detail = UNAVAILABLE[tag]
+    route = request.scope.get("route")
+    tags = getattr(route, "tags", None) or []
+    logger, message, detail = next(
+        (UNAVAILABLE[tag] for tag in tags if tag in UNAVAILABLE), UNAVAILABLE_DEFAULT
+    )
     logger.warning(message, extra={"error": str(error)})
     return _response(503, type(error).__name__, detail)
 

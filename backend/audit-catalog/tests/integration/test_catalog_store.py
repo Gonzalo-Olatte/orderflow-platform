@@ -1,5 +1,6 @@
 """El catálogo contra MongoDB real."""
 
+import re
 import threading
 from typing import Any
 
@@ -38,13 +39,15 @@ def test_the_document_keeps_the_attributes_without_a_schema(catalog, test_db):
         CatalogProduct(TenantId("default"), Sku("TSH-001"), {"tallas": ["S"], "garantia_meses": 12})
     )
 
-    assert test_db[CATALOG].find_one() == {
+    document = test_db[CATALOG].find_one()
+    assert document == {
         "_id": "default/TSH-001",
         "tenant_id": "default",
         "sku": "TSH-001",
-        "version": 1,
+        "revision": document["revision"],
         "attributes": {"garantia_meses": 12, "tallas": ["S"]},
     }
+    assert re.fullmatch(r"[0-9a-f]{32}", document["revision"])
 
 
 def test_uniqueness_needs_no_index_besides_the_id(catalog, test_db):
@@ -98,7 +101,7 @@ def test_two_simultaneous_writers_do_not_overwrite_each_other(catalog):
     assert sorted(product.attributes) == sorted(
         f"{prefix}{index}" for prefix in ("a", "b") for index in range(10)
     )
-    assert product.version == 21
+    assert product.revision is not None
 
 
 @pytest.mark.parametrize(

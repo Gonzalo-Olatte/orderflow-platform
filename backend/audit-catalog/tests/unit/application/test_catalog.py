@@ -154,7 +154,7 @@ def test_a_concurrent_change_is_read_again_and_kept(catalog):
     update_catalog_attributes(catalog, TENANT, "TSH-001", {"material": "algodón"}, pauses.append)
 
     assert stored(catalog) == {"color": "azul", "material": "algodón", "talla": "M"}
-    assert catalog.products[(TENANT, "TSH-001")][1] == 1 + MAX_ATTEMPTS
+    assert catalog.writes == 1 + MAX_ATTEMPTS
     assert pauses == list(range(1, MAX_ATTEMPTS))
 
 

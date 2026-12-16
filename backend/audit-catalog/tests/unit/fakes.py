@@ -41,31 +41,37 @@ class InMemoryCatalog:
 
     ``failures`` son las excepciones de las próximas operaciones. ``concurrent_writes`` simula
     que otro proceso guarda el mismo producto justo antes de cada uno de los próximos ``update``.
+    Las revisiones salen de un contador que nunca se reinicia, ni al borrar.
     """
 
     def __init__(self, *failures: Exception) -> None:
-        self.products: dict[tuple[str, str], tuple[dict[str, Any], int]] = {}
+        self.products: dict[tuple[str, str], tuple[dict[str, Any], str]] = {}
         self.concurrent_writes = 0
+        self.writes = 0
         self._failures = list(failures)
 
     def _fail(self) -> None:
         if self._failures:
             raise self._failures.pop(0)
 
+    def _revision(self) -> str:
+        self.writes += 1
+        return f"r{self.writes}"
+
     def get(self, tenant: TenantId, sku: Sku) -> CatalogProduct | None:
         self._fail()
         stored = self.products.get((str(tenant), str(sku)))
         if stored is None:
             return None
-        attributes, version = stored
-        return CatalogProduct(tenant, sku, attributes, version=version)
+        attributes, revision = stored
+        return CatalogProduct(tenant, sku, attributes, revision=revision)
 
     def add(self, product: CatalogProduct) -> bool:
         self._fail()
         key = (str(product.tenant), str(product.sku))
         if key in self.products:
             return False
-        self.products[key] = (dict(product.attributes), 1)
+        self.products[key] = (dict(product.attributes), self._revision())
         return True
 
     def update(self, product: CatalogProduct) -> bool:
@@ -73,12 +79,11 @@ class InMemoryCatalog:
         key = (str(product.tenant), str(product.sku))
         if self.concurrent_writes and key in self.products:
             self.concurrent_writes -= 1
-            attributes, version = self.products[key]
-            self.products[key] = (attributes, version + 1)
+            self.products[key] = (self.products[key][0], self._revision())
         stored = self.products.get(key)
-        if stored is None or stored[1] != product.version:
+        if stored is None or stored[1] != product.revision:
             return False
-        self.products[key] = (dict(product.attributes), product.version + 1)
+        self.products[key] = (dict(product.attributes), self._revision())
         return True
 
     def remove(self, tenant: TenantId, sku: Sku) -> bool:

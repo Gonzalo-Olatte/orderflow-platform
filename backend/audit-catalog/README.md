@@ -416,9 +416,10 @@ sobre la marcha, sin un esquema fijo ni migraciones. Las reglas viven en el domi
 | Regla | Detalle |
 |-------|---------|
 | Nombre | Minúsculas, dígitos y `_`, empieza con una letra, hasta 40 caracteres. Nunca trae `.`, `$` ni caracteres nulos, que MongoDB interpretaría como rutas u operadores. |
-| Reservados | `sku`, `price`, `currency` y `stock` los administra orders-inventory; el catálogo no guarda una segunda copia del precio ni de su moneda. |
-| Valor | Texto (1 a 500 caracteres, sin espacios a los extremos), entero (±9007199254740991, lo que JavaScript representa sin perder precisión), decimal finito, booleano o lista de 1 a 20 textos. Un booleano nunca se toma como número, y cada valor vuelve con su tipo: `true`, `1`, `1.5` y `"1"` son distintos. |
+| Reservados | El SKU, el nombre, el precio, la moneda y el stock los administra orders-inventory, y el catálogo no guarda una segunda copia: se rechazan `sku`, `name`/`nombre`, `price`/`precio`, `currency`/`moneda` y `stock`, sin distinguir mayúsculas, y todo nombre que empiece con `price_`, `precio_`, `currency_`, `moneda_` o `stock_` (`stock_actual`). Nombres que solo se parecen, como `stocks` o `sku_proveedor`, se admiten. |
+| Valor | Texto (1 a 500 caracteres, sin espacios a los extremos, Unicode válido), entero (±9007199254740991, lo que JavaScript representa sin perder precisión), decimal finito, booleano o lista de 1 a 20 textos. Un booleano nunca se toma como número, y cada valor vuelve con su tipo: `true`, `1`, `1.5` y `"1"` son distintos. |
 | Límite | Hasta 50 atributos por producto. |
+| Mensajes | El valor recibido se muestra recortado a 60 caracteres: un nombre enorme no vuelve entero en la respuesta. |
 | SKU | El mismo formato que orders-inventory (3 a 32 mayúsculas, dígitos o guiones); se acepta en minúsculas. |
 
 | Ruta | Qué hace | Errores |
@@ -433,7 +434,8 @@ sobre la marcha, sin un esquema fijo ni migraciones. Las reglas viven en el domi
 
 Todas responden 422 si algo no cumple las reglas o el esquema y 503 si MongoDB no responde (el
 detalle queda en el log `catalog.store.unavailable`, `WARNING`), con el mismo cuerpo
-`{"error", "detail"}` que el resto de la API. No usan RabbitMQ: con el broker caído el catálogo
+`{"error", "detail"}` que el resto de la API. Una ruta futura sin tag conocido también responde
+503, con el log `api.store.unavailable`. No usan RabbitMQ: con el broker caído el catálogo
 sigue funcionando.
 
 ```json
@@ -448,15 +450,17 @@ API usa siempre `default`. Lo resuelve una sola dependencia (`current_tenant` en
 **En MongoDB.** Colección `catalog`, un documento por producto, con `_id` = `<tenant>/<SKU>`:
 
 ```json
-{"_id": "default/TSH-001", "tenant_id": "default", "sku": "TSH-001", "version": 3,
- "attributes": {"color": "rojo", "tallas": ["S", "M", "L"]}}
+{"_id": "default/TSH-001", "tenant_id": "default", "sku": "TSH-001",
+ "revision": "5f0c9a…", "attributes": {"color": "rojo", "tallas": ["S", "M", "L"]}}
 ```
 
 - La unicidad por tenant y SKU la da el índice de `_id`, que MongoDB crea siempre: no depende de
   crear índices al arrancar, así que la API sigue arrancando con MongoDB caído.
 - Las páginas de un tenant se leen por el mismo índice, ya ordenadas por SKU.
 - **Cambios simultáneos:** cada cambio lee el producto, lo valida en el dominio y lo guarda solo si
-  `version` no cambió entretanto. Si cambió, espera un tiempo al azar, vuelve a leer y aplica el
+  `revision` no cambió entretanto. `revision` es un valor al azar que se renueva en cada escritura,
+  no un contador: así, si el producto se borra y se crea de nuevo mientras un cambio está en curso,
+  ese cambio no coincide con el producto nuevo y no lo pisa. Si cambió, espera un tiempo al azar, vuelve a leer y aplica el
   cambio sobre lo nuevo, hasta 10 veces; después responde 409 `CatalogUpdateConflictError` sin
   cambiar nada. Así ningún cambio pisa a otro y el tope de 50 atributos se cumple siempre.
 
@@ -480,7 +484,8 @@ cd backend/audit-catalog; uv run --env-file ../../.env python -m scripts.verify_
 La API se conecta a MongoDB y a RabbitMQ a través de dos proxys TCP que el recorrido corta y
 restablece: así simula cada caída sin detener los contenedores, que pueden estar en uso. Trabaja
 en su propia base, `audit_catalog_verificacion`, que borra al empezar y al terminar. Cada paso
-muestra la respuesta y si era la esperada; termina con `Todo como se esperaba.` o con código 1:
+muestra la respuesta y si era la esperada (al volver MongoDB compara también el cuerpo con el de
+antes de la caída); termina con `Todo como se esperaba.` o con código 1:
 
 ```text
 [OK ] Crear el producto con sus atributos: 201 (esperado 201)
@@ -489,7 +494,9 @@ muestra la respuesta y si era la esperada; termina con `Todo como se esperaba.` 
 [OK ] Quitar un atributo: 204 (esperado 204)
 [OK ] Leer el producto: 200 (esperado 200)
 [OK ] Listar el catálogo: 200 (esperado 200)
-[OK ] Atributo reservado (precio): 422 (esperado 422)
+[OK ] Atributo reservado (price): 422 (esperado 422)
+[OK ] Precio y moneda en español: 422 (esperado 422)
+[OK ] Prefijo reservado (stock_actual): 422 (esperado 422)
 [OK ] Objeto anidado: 422 (esperado 422)
 [OK ] Nombre con punto: 422 (esperado 422)
 [OK ] Entero fuera de rango: 422 (esperado 422)

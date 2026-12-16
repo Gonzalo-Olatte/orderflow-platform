@@ -65,10 +65,19 @@ class Run:
     def __init__(self) -> None:
         self.failures = 0
 
-    def step(self, title: str, expected: int, answer: Answer, seconds: float | None = None) -> None:
+    def step(
+        self,
+        title: str,
+        expected: int,
+        answer: Answer,
+        seconds: float | None = None,
+        body_expected: object = None,
+    ) -> None:
+        """Compara el estado y, si se indica ``body_expected``, también el cuerpo."""
         status, body = answer
-        mark = "OK " if status == expected else "MAL"
-        self.failures += status != expected
+        ok = status == expected and (body_expected is None or body == body_expected)
+        mark = "OK " if ok else "MAL"
+        self.failures += not ok
         timing = "" if seconds is None else f" en {seconds:.1f} s"
         print(f"[{mark}] {title}: {status} (esperado {expected}){timing}")
         if body is not None:
@@ -124,14 +133,25 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
         api.call("PATCH", f"{product}/attributes", {"attributes": changes}),
     )
     run.step("Quitar un atributo", 204, api.call("DELETE", f"{product}/attributes/peso_kg"))
-    run.step("Leer el producto", 200, api.call("GET", product))
+    before_outage = api.call("GET", product)
+    run.step("Leer el producto", 200, before_outage)
     run.step("Listar el catálogo", 200, api.call("GET", f"{products}?limit=10"))
 
     print("\n== Validación de tipos ==")
     run.step(
-        "Atributo reservado (precio)",
+        "Atributo reservado (price)",
         422,
         api.call("PATCH", f"{product}/attributes", {"attributes": {"price": 9990}}),
+    )
+    run.step(
+        "Precio y moneda en español",
+        422,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"precio": 1, "moneda": "USD"}}),
+    )
+    run.step(
+        "Prefijo reservado (stock_actual)",
+        422,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"stock_actual": 5}}),
     )
     run.step(
         "Objeto anidado",
@@ -146,7 +166,7 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
     run.step(
         "Entero fuera de rango",
         422,
-        api.call("PATCH", f"{product}/attributes", {"attributes": {"stock_minimo": 2**60}}),
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"umbral_minimo": 2**60}}),
     )
 
     print("\n== MongoDB caído y de vuelta ==")
@@ -161,7 +181,10 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
     run.step("Health con MongoDB caído", 200, api.call("GET", "/health"))
     mongo.up()
     run.step(
-        "Leer al volver MongoDB (nada cambió)", 200, until(lambda: api.call("GET", product), 200)
+        "Leer al volver MongoDB (nada cambió)",
+        200,
+        until(lambda: api.call("GET", product), 200),
+        body_expected=before_outage[1],
     )
 
     print("\n== RabbitMQ caído ==")

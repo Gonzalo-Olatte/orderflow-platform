@@ -7,15 +7,21 @@ devolver sin sorpresas.
 
 - **Nombre:** minúsculas, dígitos y ``_``, empieza con una letra, hasta ``MAX_NAME_LENGTH``. Así
   nunca trae ``.``, ``$`` ni caracteres nulos, que MongoDB interpretaría como rutas u operadores.
-- **Nombres reservados:** ``sku``, ``price``, ``currency`` y ``stock`` los administra
-  orders-inventory (dueño del SKU, del precio, de su moneda y del stock). El catálogo no los
-  duplica: una segunda copia del precio podría contradecir a la verdadera.
+- **Nombres reservados:** el SKU, el nombre, el precio, la moneda y el stock los administra
+  orders-inventory. El catálogo no los duplica, en inglés ni en español y sin distinguir
+  mayúsculas: una segunda copia del precio o de la moneda podría contradecir a la verdadera (un
+  producto nunca cambia de moneda). Se bloquean ``RESERVED_NAMES`` y todo nombre que empiece con
+  uno de ``RESERVED_PREFIXES`` (``stock_actual``, ``precio_oferta``).
 - **Valor:** texto, entero, decimal, booleano o lista de textos. Un booleano nunca se toma como
   entero, los enteros quedan dentro de lo que JavaScript representa sin perder precisión y los
-  decimales deben ser finitos. Los textos se guardan sin espacios a los extremos. Cada valor
+  decimales deben ser finitos. Los textos se guardan sin espacios a los extremos y deben ser
+  Unicode válido (sin mitades sueltas de un par sustituto, que no se pueden guardar). Cada valor
   queda con su tipo exacto (un ``Int64`` del driver vuelve como ``int``).
 - **Límites:** hasta ``MAX_ATTRIBUTES`` atributos por producto, textos de hasta
   ``MAX_TEXT_LENGTH`` caracteres y listas de 1 a ``MAX_LIST_ITEMS`` textos.
+
+Los mensajes de error muestran el valor recibido recortado a ``MAX_SHOWN`` caracteres: un nombre
+de cien mil caracteres no vuelve entero en la respuesta.
 """
 
 import math
@@ -35,14 +41,26 @@ MAX_TEXT_LENGTH = 500
 MAX_LIST_ITEMS = 20
 # El mayor entero que JavaScript (el frontend) representa sin perder precisión.
 MAX_SAFE_INTEGER = 2**53 - 1
-RESERVED_NAMES = frozenset({"sku", "price", "currency", "stock"})
+MAX_SHOWN = 60
+RESERVED_NAMES = frozenset(
+    {"sku", "name", "nombre", "price", "precio", "currency", "moneda", "stock"}
+)
+RESERVED_PREFIXES = ("price_", "precio_", "currency_", "moneda_", "stock_")
 
 _TENANT_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
 # El mismo formato de SKU que orders-inventory, que es quien los crea.
 _SKU_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
+# Mitades de un par sustituto de UTF-16: solas no son caracteres y no se pueden codificar.
+_SURROGATES_START, _SURROGATES_END = 0xD800, 0xDFFF
 _NAME_PATTERN = re.compile(rf"^[a-z][a-z0-9_]{{0,{MAX_NAME_LENGTH - 1}}}$")
 
 type AttributeValue = str | bool | int | float | tuple[str, ...]
+
+
+def shown(raw: object) -> str:
+    """``repr`` del valor recibido, recortado a ``MAX_SHOWN`` caracteres para los mensajes."""
+    text = repr(raw)
+    return text if len(text) <= MAX_SHOWN else f"{text[: MAX_SHOWN - 1]}…"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +71,7 @@ class TenantId:
 
     def __post_init__(self) -> None:
         if not isinstance(self.value, str) or not _TENANT_PATTERN.fullmatch(self.value):
-            raise InvalidCatalogProductError(f"Tenant inválido: {self.value!r}")
+            raise InvalidCatalogProductError(f"Tenant inválido: {shown(self.value)}")
 
     def __str__(self) -> str:
         return self.value
@@ -67,10 +85,10 @@ class Sku:
 
     def __post_init__(self) -> None:
         if not isinstance(self.value, str):
-            raise InvalidCatalogProductError(f"El SKU debe ser texto: {self.value!r}")
+            raise InvalidCatalogProductError(f"El SKU debe ser texto: {shown(self.value)}")
         normalized = self.value.strip().upper()
         if not _SKU_PATTERN.fullmatch(normalized):
-            raise InvalidCatalogProductError(f"SKU inválido: {self.value!r}")
+            raise InvalidCatalogProductError(f"SKU inválido: {shown(self.value)}")
         object.__setattr__(self, "value", normalized)
 
     def __str__(self) -> str:
@@ -79,16 +97,21 @@ class Sku:
 
 def attribute_name(raw: object) -> str:
     """El nombre tal cual, si cumple las reglas del módulo."""
+    if isinstance(raw, str) and _is_reserved(raw):
+        raise InvalidCatalogProductError(
+            f"El atributo {shown(raw)} lo administra orders-inventory, no el catálogo"
+        )
     if not isinstance(raw, str) or not _NAME_PATTERN.fullmatch(raw):
         raise InvalidCatalogProductError(
-            f"Nombre de atributo inválido: {raw!r} (minúsculas, dígitos y _, empieza con una "
-            f"letra, hasta {MAX_NAME_LENGTH} caracteres)"
-        )
-    if raw in RESERVED_NAMES:
-        raise InvalidCatalogProductError(
-            f"El atributo {raw!r} lo administra orders-inventory, no el catálogo"
+            f"Nombre de atributo inválido: {shown(raw)} (minúsculas, dígitos y _, empieza con "
+            f"una letra, hasta {MAX_NAME_LENGTH} caracteres)"
         )
     return raw
+
+
+def _is_reserved(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in RESERVED_NAMES or lowered.startswith(RESERVED_PREFIXES)
 
 
 def _text(raw: str, name: str) -> str:
@@ -99,6 +122,8 @@ def _text(raw: str, name: str) -> str:
         raise InvalidCatalogProductError(
             f"El atributo {name!r} supera los {MAX_TEXT_LENGTH} caracteres"
         )
+    if any(_SURROGATES_START <= ord(char) <= _SURROGATES_END for char in text):
+        raise InvalidCatalogProductError(f"El atributo {name!r} no es Unicode válido")
     return text
 
 
@@ -149,8 +174,9 @@ def _within_limit(attributes: Mapping[str, AttributeValue]) -> None:
 class CatalogProduct:
     """Un producto en el catálogo de un tenant, con sus atributos dinámicos.
 
-    ``version`` cuenta las veces que se guardó: el repositorio la usa para que dos cambios
-    simultáneos no se pisen. Un producto que todavía no se guarda tiene versión 0.
+    ``revision`` identifica lo que se leyó del repositorio, que la renueva en cada escritura (y
+    al volver a crear un producto borrado) y la usa para que dos cambios simultáneos no se pisen.
+    Es ``None`` en un producto que todavía no se guarda.
     """
 
     def __init__(
@@ -158,16 +184,14 @@ class CatalogProduct:
         tenant: TenantId,
         sku: Sku,
         attributes: Mapping[str, object] | None = None,
-        version: int = 0,
+        revision: str | None = None,
     ) -> None:
         validated = _validated(attributes or {})
         _within_limit(validated)
-        if isinstance(version, bool) or not isinstance(version, int) or version < 0:
-            raise InvalidCatalogProductError(f"Versión inválida: {version!r}")
         self._tenant = tenant
         self._sku = sku
         self._attributes = validated
-        self._version = version
+        self._revision = revision
 
     @property
     def tenant(self) -> TenantId:
@@ -183,8 +207,8 @@ class CatalogProduct:
         return MappingProxyType(dict(sorted(self._attributes.items())))
 
     @property
-    def version(self) -> int:
-        return self._version
+    def revision(self) -> str | None:
+        return self._revision
 
     def replace_attributes(self, attributes: Mapping[str, object]) -> None:
         """Deja exactamente estos atributos; si alguno es inválido, nada cambia."""

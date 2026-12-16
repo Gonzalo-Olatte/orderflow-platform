@@ -41,17 +41,19 @@ class CatalogRepository(Protocol):
     """
 
     def get(self, tenant: TenantId, sku: Sku) -> CatalogProduct | None:
-        """El producto con su ``version`` guardada, o ``None`` si no está."""
+        """El producto con su ``revision`` guardada, o ``None`` si no está."""
         ...
 
     def add(self, product: CatalogProduct) -> bool:
-        """Lo guarda con versión 1; ``False`` si el tenant ya tiene ese SKU."""
+        """Lo guarda con una ``revision`` nueva; ``False`` si el tenant ya tiene ese SKU."""
         ...
 
     def update(self, product: CatalogProduct) -> bool:
-        """Guarda sus atributos si la versión guardada sigue siendo ``product.version``.
+        """Guarda sus atributos si la revisión guardada sigue siendo ``product.revision``.
 
-        ``False`` si otro cambio se guardó antes o el producto ya no está: nada cambia.
+        Cada escritura deja una revisión que nunca se repite, tampoco si el producto se borra y se
+        crea de nuevo. ``False`` si otro cambio se guardó antes o el producto ya no es el que se
+        leyó: nada cambia.
         """
         ...
 

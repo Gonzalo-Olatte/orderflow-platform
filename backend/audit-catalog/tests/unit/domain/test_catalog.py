@@ -9,13 +9,16 @@ from audit_catalog.domain.catalog import (
     MAX_LIST_ITEMS,
     MAX_NAME_LENGTH,
     MAX_SAFE_INTEGER,
+    MAX_SHOWN,
     MAX_TEXT_LENGTH,
     RESERVED_NAMES,
+    RESERVED_PREFIXES,
     CatalogProduct,
     Sku,
     TenantId,
     attribute_name,
     attribute_value,
+    shown,
 )
 from audit_catalog.domain.errors import (
     CatalogAttributeNotFoundError,
@@ -47,7 +50,18 @@ def test_the_catalog_errors_are_domain_errors():
 def test_the_limits_are_the_documented_ones():
     assert (MAX_ATTRIBUTES, MAX_NAME_LENGTH, MAX_TEXT_LENGTH, MAX_LIST_ITEMS) == (50, 40, 500, 20)
     assert MAX_SAFE_INTEGER == 9007199254740991
-    assert {"sku", "price", "currency", "stock"} == RESERVED_NAMES
+    assert {
+        "sku",
+        "name",
+        "nombre",
+        "price",
+        "precio",
+        "currency",
+        "moneda",
+        "stock",
+    } == RESERVED_NAMES
+    assert RESERVED_PREFIXES == ("price_", "precio_", "currency_", "moneda_", "stock_")
+    assert MAX_SHOWN == 60
 
 
 # --- Tenant -------------------------------------------------------------------------------
@@ -134,6 +148,72 @@ def test_orders_inventory_owns_the_reserved_names(name):
         attribute_name(name)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Precio",
+        "PRICE",
+        "Moneda",
+        "Name",
+        "NOMBRE",
+        "Stock",
+        "SKU",
+        "stock_actual",
+        "Stock_Minimo",
+        "precio_oferta",
+        "price_list",
+        "currency_code",
+        "moneda_local",
+        "stock_",
+    ],
+)
+def test_reserved_names_in_any_case_and_with_reserved_prefixes(name):
+    with invalid(f"El atributo {name!r} lo administra orders-inventory, no el catálogo"):
+        attribute_name(name)
+
+
+@pytest.mark.parametrize(
+    "name", ["stocks", "pricey", "nombre_corto", "sku_proveedor", "monedero", "precios", "a_stock"]
+)
+def test_names_that_only_resemble_a_reserved_one_are_free(name):
+    assert attribute_name(name) == name
+
+
+def test_a_price_and_a_currency_in_spanish_are_rejected():
+    with invalid("El atributo 'precio' lo administra orders-inventory, no el catálogo"):
+        product(precio=1, moneda="USD")
+
+
+def test_a_long_received_value_is_shown_cut():
+    assert shown("x" * (MAX_SHOWN - 2)) == "'" + "x" * (MAX_SHOWN - 2) + "'"
+    assert shown("x" * (MAX_SHOWN - 1)) == "'" + "x" * (MAX_SHOWN - 2) + "…"
+    assert shown(7) == "7"
+
+
+def test_an_enormous_name_does_not_come_back_whole():
+    name = "Z" * 100_000
+
+    with pytest.raises(InvalidCatalogProductError) as raised:
+        attribute_name(name)
+
+    assert str(raised.value) == f"Nombre de atributo inválido: '{'Z' * 58}… {NAME_RULE}"
+
+
+@pytest.mark.parametrize(
+    ("make", "raw"),
+    [
+        (lambda raw: TenantId(raw), "t" * 100),
+        (lambda raw: Sku(raw), "S" * 100),
+        (lambda raw: Sku(raw), 10**100),
+    ],
+)
+def test_tenants_and_skus_also_show_the_value_cut(make, raw):
+    with pytest.raises(InvalidCatalogProductError) as raised:
+        make(raw)
+    assert shown(raw) in str(raised.value)
+    assert len(str(raised.value)) < 100
+
+
 # --- Valores de atributo ------------------------------------------------------------------
 
 
@@ -186,6 +266,22 @@ def test_subclasses_are_stored_with_the_exact_type(raw, kind):
     assert (type(value), value) == (kind, raw)
 
 
+@pytest.mark.parametrize("raw", ["\ud800", "a\udfffb", "\udbff\udc00"])
+def test_a_text_must_be_valid_unicode(raw):
+    with invalid("El atributo 'color' no es Unicode válido"):
+        attribute_value("color", raw)
+
+
+def test_every_item_of_a_list_must_be_valid_unicode():
+    with invalid("El atributo 'tallas' no es Unicode válido"):
+        attribute_value("tallas", ["S", "\ud83d"])
+
+
+@pytest.mark.parametrize("raw", ["\ud7ff", "\ue000", "ñandú 😀"])
+def test_characters_next_to_the_surrogates_are_valid(raw):
+    assert attribute_value("color", raw) == raw
+
+
 @pytest.mark.parametrize("raw", ["", "   ", "\n"])
 def test_a_text_cannot_be_empty(raw):
     with invalid("El atributo 'color' no puede ser un texto vacío"):
@@ -204,9 +300,9 @@ def test_the_length_is_measured_without_surrounding_spaces():
 @pytest.mark.parametrize("raw", [MAX_SAFE_INTEGER + 1, -MAX_SAFE_INTEGER - 1, 2**64, -(2**70)])
 def test_integers_must_fit_in_javascript(raw):
     with invalid(
-        f"El atributo 'stock_min' debe estar entre {-MAX_SAFE_INTEGER} y {MAX_SAFE_INTEGER}"
+        f"El atributo 'umbral_min' debe estar entre {-MAX_SAFE_INTEGER} y {MAX_SAFE_INTEGER}"
     ):
-        attribute_value("stock_min", raw)
+        attribute_value("umbral_min", raw)
 
 
 @pytest.mark.parametrize("raw", [math.nan, math.inf, -math.inf])
@@ -251,7 +347,7 @@ def test_a_new_product_keeps_its_tenant_sku_and_attributes():
     assert created.tenant == TenantId("tienda")
     assert created.sku == Sku("TSH-001")
     assert dict(created.attributes) == {"color": "azul", "talla": ("S",)}
-    assert created.version == 0
+    assert created.revision is None
 
 
 def test_a_product_may_start_without_attributes():
@@ -266,14 +362,8 @@ def test_the_attributes_are_listed_by_name_and_read_only():
         attributes["alfa"] = 5  # type: ignore[index]
 
 
-def test_a_stored_product_keeps_its_version():
-    assert CatalogProduct(TenantId("t"), Sku("ABC"), {}, version=7).version == 7
-
-
-@pytest.mark.parametrize("version", [-1, True, 1.0, "1"])
-def test_the_version_is_a_non_negative_integer(version):
-    with invalid(f"Versión inválida: {version!r}"):
-        CatalogProduct(TenantId("t"), Sku("ABC"), {}, version=version)
+def test_a_stored_product_keeps_its_revision():
+    assert CatalogProduct(TenantId("t"), Sku("ABC"), {}, revision="r7").revision == "r7"
 
 
 def test_a_product_validates_its_attributes():

@@ -46,7 +46,8 @@ class CatalogRepositoryContract:
 
         stored = catalog.get(TENANT, SKU)
 
-        assert (stored.tenant, stored.sku, stored.version) == (TENANT, SKU, 1)
+        assert (stored.tenant, stored.sku) == (TENANT, SKU)
+        assert isinstance(stored.revision, str)
         assert typed(stored.attributes) == typed(CatalogProduct(TENANT, SKU, ATTRIBUTES).attributes)
         assert stored.attributes["tallas"] == ("S", "M")
 
@@ -65,7 +66,7 @@ class CatalogRepositoryContract:
         assert catalog.remove(OTHER_TENANT, SKU) is True
         assert catalog.get(TENANT, SKU) is not None
 
-    def test_an_update_saves_the_attributes_and_increases_the_version(self, catalog):
+    def test_an_update_saves_the_attributes_and_renews_the_revision(self, catalog):
         catalog.add(new(color="azul"))
         product = catalog.get(TENANT, SKU)
         product.update_attributes({"talla": "M"})
@@ -74,9 +75,10 @@ class CatalogRepositoryContract:
 
         stored = catalog.get(TENANT, SKU)
         assert dict(stored.attributes) == {"color": "azul", "talla": "M"}
-        assert stored.version == 2
+        assert isinstance(stored.revision, str)
+        assert stored.revision != product.revision
 
-    def test_an_update_over_a_newer_version_changes_nothing(self, catalog):
+    def test_an_update_over_a_newer_revision_changes_nothing(self, catalog):
         catalog.add(new(color="azul"))
         first, second = catalog.get(TENANT, SKU), catalog.get(TENANT, SKU)
         first.update_attributes({"color": "rojo"})
@@ -85,8 +87,7 @@ class CatalogRepositoryContract:
         assert catalog.update(first) is True
         assert catalog.update(second) is False
 
-        stored = catalog.get(TENANT, SKU)
-        assert (dict(stored.attributes), stored.version) == ({"color": "rojo"}, 2)
+        assert dict(catalog.get(TENANT, SKU).attributes) == {"color": "rojo"}
 
     def test_an_update_of_a_removed_product_changes_nothing(self, catalog):
         catalog.add(new(color="azul"))
@@ -95,6 +96,17 @@ class CatalogRepositoryContract:
 
         assert catalog.update(product) is False
         assert catalog.get(TENANT, SKU) is None
+
+    def test_an_update_never_overwrites_a_product_created_again(self, catalog):
+        """Se lee, se borra y se crea de nuevo: el cambio de lo leído no pisa al producto nuevo."""
+        catalog.add(new(color="azul"))
+        stale = catalog.get(TENANT, SKU)
+        catalog.remove(TENANT, SKU)
+        catalog.add(new(talla="M"))
+        stale.update_attributes({"color": "rojo"})
+
+        assert catalog.update(stale) is False
+        assert dict(catalog.get(TENANT, SKU).attributes) == {"talla": "M"}
 
     def test_removing(self, catalog):
         catalog.add(new())
@@ -111,7 +123,7 @@ class CatalogRepositoryContract:
 
         assert [str(p.sku) for p in page] == ["BAG-005", "CAP-004", "MUG-002", "TSH-001"]
         assert page[0].attributes["color"] == "bag-005"
-        assert [p.version for p in page] == [1, 1, 1, 1]
+        assert all(isinstance(p.revision, str) for p in page)
 
     def test_pages_continue_after_the_last_sku(self, catalog):
         for sku in ["AAA", "BBB", "CCC", "DDD", "EEE"]:

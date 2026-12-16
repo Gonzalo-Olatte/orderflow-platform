@@ -306,3 +306,63 @@ def test_openapi_documents_the_catalog(client):
         (f"{PRODUCTS}/{{sku}}/attributes", "patch"): {"200", "404", "409", "422", "503"},
         (f"{PRODUCTS}/{{sku}}/attributes/{{name}}", "delete"): {"204", "404", "409", "422", "503"},
     }
+
+
+def test_a_text_with_invalid_unicode_answers_422(catalog):
+    """``\\ud800`` es JSON válido, pero no se puede guardar ni volver a escribir como JSON."""
+    response = api(catalog).post(
+        PRODUCTS,
+        content=b'{"sku": "TSH-001", "attributes": {"color": "\\ud800"}}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert (response.status_code, response.json()) == (
+        422,
+        {
+            "error": "InvalidCatalogProductError",
+            "detail": "El atributo 'color' no es Unicode válido",
+        },
+    )
+    assert catalog.products == {}
+
+
+def test_a_price_and_a_currency_in_spanish_answer_422(client):
+    response = client.patch(
+        f"{PRODUCTS}/TSH-001/attributes", json={"attributes": {"precio": 1, "moneda": "USD"}}
+    )
+
+    assert (response.status_code, response.json()) == (
+        422,
+        {
+            "error": "InvalidCatalogProductError",
+            "detail": "El atributo 'precio' lo administra orders-inventory, no el catálogo",
+        },
+    )
+    assert client.get(f"{PRODUCTS}/TSH-001").json()["attributes"] == {"color": "azul"}
+
+
+def test_an_enormous_name_does_not_come_back_in_the_response(client):
+    response = client.patch(
+        f"{PRODUCTS}/TSH-001/attributes", json={"attributes": {"Z" * 100_000: 1}}
+    )
+
+    assert response.status_code == 422
+    assert len(response.content) < 300
+
+
+def test_a_route_without_a_known_tag_also_answers_503(json_logs):
+    app = create_app({"mongodb": answers}, InMemoryEventStore(), InMemoryCatalog())
+    configure_logging("DEBUG", json_logs.stream)
+
+    @app.get("/sin-tag")
+    def untagged() -> None:
+        raise StoreUnavailableError("mongo-interno no responde")
+
+    response = TestClient(app).get("/sin-tag")
+
+    assert (response.status_code, response.json()) == (
+        503,
+        {"error": "StoreUnavailableError", "detail": "El servicio no está disponible; reintentar"},
+    )
+    [line] = [line for line in json_logs() if line["logger"] == "audit_catalog.api"]
+    assert (line["level"], line["message"]) == ("WARNING", "api.store.unavailable")
