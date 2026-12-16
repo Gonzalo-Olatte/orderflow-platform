@@ -162,7 +162,7 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
     run.step(
         "Objeto anidado",
         422,
-        api.call("PATCH", f"{product}/attributes", {"attributes": {"medidas": {"alto": 10}}}),
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"medida": {"alto": 10}}}),
     )
     run.step(
         "Nombre con punto",

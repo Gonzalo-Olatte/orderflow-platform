@@ -90,8 +90,8 @@ def test_creating_an_existing_sku_conflicts(client):
             "textos; se recibió NoneType",
         ),
         (
-            {"medidas": {"alto": 1}},
-            "El atributo 'medidas' debe ser texto, número, booleano o "
+            {"medida": {"alto": 1}},
+            "El atributo 'medida' debe ser texto, número, booleano o "
             "lista de textos; se recibió dict",
         ),
         (

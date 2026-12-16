@@ -217,7 +217,7 @@ def test_names_that_only_resemble_a_reserved_one_are_free(name):
 
 
 @pytest.mark.parametrize("name", sorted(RESERVED_NAMES))
-def test_every_reserved_name_is_rejected_also_as_a_prefix(name):
+def test_each_reserved_name_and_whether_it_also_works_as_a_prefix(name):
     with invalid(
         f"El atributo {name!r} está reservado: lo administra orders-inventory, no el catálogo"
     ):
@@ -227,6 +227,8 @@ def test_every_reserved_name_is_rejected_also_as_a_prefix(name):
             f"El atributo '{name}_x' está reservado: lo administra orders-inventory, no el catálogo"
         ):
             attribute_name(f"{name}_x")
+    else:  # sku y name/nombre se bloquean solo con el nombre exacto
+        assert attribute_name(f"{name}_x") == f"{name}_x"
 
 
 def test_a_price_and_a_currency_in_spanish_are_rejected():
