@@ -351,10 +351,10 @@ class Order(AggregateRoot):
         estado no cambia y se pide su reembolso, con el motivo de por qué no se aplicó:
 
         - ``DUPLICATE_PAYMENT``: la orden ya tenía otro pago.
-        - ``LATE_PAYMENT``: llegó con el plazo vencido (``now >= pay_until``) o la orden ya se
-          había vencido (``PAYMENT_EXPIRED``; el reloj de quien la venció pudo ir adelantado).
-        - ``ORDER_CANCELLED``: llegó a tiempo, pero la orden ya estaba cancelada por otra razón
-          (el cliente, la tienda o un pago rechazado).
+        - ``ORDER_CANCELLED``: la orden ya estaba cancelada por el cliente, la tienda o un pago
+          rechazado, a cualquier hora: el pago no se iba a aplicar aunque llegara a tiempo.
+        - ``LATE_PAYMENT``: la orden se venció (``PAYMENT_EXPIRED``), o sigue pendiente y el pago
+          llegó con el plazo vencido (``now >= pay_until``).
 
         Una orden pendiente con el plazo vencido debe vencerse antes (``services.expire_order``),
         como hace la capa de aplicación, para que el reembolso quede después de la cancelación y
@@ -379,10 +379,12 @@ class Order(AggregateRoot):
             return PaymentOutcome.ACCEPTED
         if self._payment_ref is not None:
             reason = "DUPLICATE_PAYMENT"
-        elif self.payment_expired(now) or self._cancel_reason is CancelReason.PAYMENT_EXPIRED:
-            reason = "LATE_PAYMENT"
-        else:
+        elif self._status is OrderStatus.CANCELLED and (
+            self._cancel_reason is not CancelReason.PAYMENT_EXPIRED
+        ):
             reason = "ORDER_CANCELLED"
+        else:
+            reason = "LATE_PAYMENT"
         self._request_refund(ref, reason)
         return PaymentOutcome.REFUND_REQUESTED
 

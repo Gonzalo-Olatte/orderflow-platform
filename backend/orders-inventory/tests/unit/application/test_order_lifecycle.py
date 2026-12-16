@@ -210,12 +210,17 @@ def test_an_approval_after_a_rejection_is_refunded_as_cancelled(uow, store, gate
     assert refunds(store) == ["ORDER_CANCELLED"]
 
 
-def test_a_late_payment_for_a_cancelled_order_is_refunded_as_late(uow, store, gateway, order_id):
+def test_a_late_payment_for_an_order_the_store_cancelled_keeps_its_reason(
+    uow, store, gateway, order_id
+):
     cancel_order(uow, CancelOrder(order_id=order_id, reason="STORE"))
 
-    pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id), NOW + POLICY.payment_window)
+    view = pay(
+        uow, gateway, order_id, gateway.approve("tbk-ok", order_id), NOW + POLICY.payment_window
+    )
 
-    assert refunds(store) == ["LATE_PAYMENT"]
+    assert (view.order.status, view.order.cancel_reason) == ("CANCELLED", "STORE")
+    assert refunds(store) == ["ORDER_CANCELLED"]
 
 
 def test_a_rejected_payment_cancels_the_order_and_releases_stock(uow, store, gateway, order_id):

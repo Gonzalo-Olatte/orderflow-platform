@@ -445,13 +445,23 @@ class TestConfirmPayment:
         assert isinstance(event, RefundRequested)
         assert refund_fields(event) == refund(order, PAYMENT_REF, "LATE_PAYMENT")
 
-    def test_payment_after_the_deadline_for_a_cancelled_order_is_refunded_as_late(self):
-        order = order_in(OrderStatus.CANCELLED)
-        order.confirm_payment(PAYMENT_REF, PAY_UNTIL)
+    @pytest.mark.parametrize(
+        "reason", [CancelReason.CUSTOMER, CancelReason.STORE, CancelReason.PAYMENT_REJECTED]
+    )
+    def test_payment_after_the_deadline_keeps_the_reason_of_the_cancellation(self, reason):
+        """Quien canceló decide el motivo: no se culpa al cliente de un atraso que no importó."""
+        order = new_order()
+        if reason is CancelReason.PAYMENT_REJECTED:
+            order.reject_payment()
+        else:
+            order.cancel(reason)
+        order.pull_events()
+
+        order.confirm_payment(PAYMENT_REF, PAY_UNTIL + timedelta(days=1))
 
         (event,) = order.pull_events()
         assert isinstance(event, RefundRequested)
-        assert refund_fields(event) == refund(order, PAYMENT_REF, "LATE_PAYMENT")
+        assert refund_fields(event) == refund(order, PAYMENT_REF, "ORDER_CANCELLED")
 
     @pytest.mark.parametrize("status", PAID_STATUSES)
     def test_a_second_payment_on_a_paid_order_is_refunded(self, status):

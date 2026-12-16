@@ -305,10 +305,11 @@ cliente) y el instante actual llega como parámetro, siempre con zona horaria.
 | `CANCELLED`         | Pago rechazado o vencido, cliente o tienda   | Liberado             |
 
 - **Pago:** se acepta mientras la orden espera el pago y antes de `pay_until`. Si no, pide su
-  reembolso (`RefundRequested`) con el motivo de por qué no se aplicó: `LATE_PAYMENT` si llegó
-  con el plazo vencido (o la orden ya se había vencido), `ORDER_CANCELLED` si llegó a tiempo a
-  una orden cancelada por otra razón y `DUPLICATE_PAYMENT` si la orden ya tenía otro pago. Repetir la confirmación del pago ya aplicado no hace nada; descartar
-  reintentos de un pago devuelto le corresponde a la capa de aplicación (por referencia de pago).
+  reembolso (`RefundRequested`) con el motivo de por qué no se aplicó: `DUPLICATE_PAYMENT` si la
+  orden ya tenía otro pago, `ORDER_CANCELLED` si el cliente, la tienda o un pago rechazado ya la
+  habían cancelado (a cualquier hora) y `LATE_PAYMENT` si se venció el plazo de pago. Repetir la
+  confirmación del pago ya aplicado no hace nada; descartar reintentos de un pago devuelto le
+  corresponde a la capa de aplicación (por referencia de pago).
 - **Cancelación:** desde `PENDING_PAYMENT` o `AWAITING_DISPATCH`; si la orden estaba pagada,
   también pide el reembolso.
 - **Retracto:** 10 días corridos por defecto (Ley 19.496, art. 3 bis), contados como los plazos
