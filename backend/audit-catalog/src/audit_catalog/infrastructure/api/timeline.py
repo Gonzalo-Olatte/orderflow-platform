@@ -1,30 +1,20 @@
 """``GET /orders/{order_id}/timeline``: la línea de tiempo de auditoría de una orden.
 
-Los errores responden con el mismo cuerpo que orders-inventory, ``{"error", "detail"}``: 404 si
-no hay eventos de la orden y 503 si MongoDB no responde dentro del tope de tiempo del cliente.
+Los errores (``errors.py``) responden con el mismo cuerpo que orders-inventory,
+``{"error", "detail"}``: 404 si no hay eventos de la orden y 503 si MongoDB no responde dentro del
+tope de tiempo del cliente.
 """
 
-import logging
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, FastAPI
 from pydantic import BaseModel, Field
 
-from audit_catalog.application.ports import OrderEventReader, StoreUnavailableError
+from audit_catalog.application.ports import OrderEventReader
 from audit_catalog.application.use_cases.timeline import get_order_timeline
-from audit_catalog.domain.errors import OrderTimelineNotFoundError
 from audit_catalog.domain.events import RecordedEvent, canonical_order_id
-
-logger = logging.getLogger("audit_catalog.timeline")
-
-
-class ErrorResponse(BaseModel):
-    """Cuerpo de toda respuesta a una petición que no se pudo cumplir."""
-
-    error: str = Field(description="Tipo del error", examples=["OrderTimelineNotFoundError"])
-    detail: str = Field(description="Mensaje para el cliente")
+from audit_catalog.infrastructure.api.errors import TIMELINE_TAG, ErrorResponse
 
 
 class TimelineEvent(BaseModel):
@@ -59,22 +49,8 @@ def to_timeline_event(recorded: RecordedEvent) -> TimelineEvent:
     )
 
 
-def not_found_handler(_: Request, error: Exception) -> JSONResponse:
-    body = ErrorResponse(error=type(error).__name__, detail=str(error))
-    return JSONResponse(status_code=404, content=body.model_dump())
-
-
-def unavailable_handler(_: Request, error: Exception) -> JSONResponse:
-    # El detalle del driver puede nombrar hosts internos: queda en el log, no en la respuesta.
-    logger.warning("timeline.store.unavailable", extra={"error": str(error)})
-    body = ErrorResponse(
-        error=type(error).__name__, detail="La auditoría no está disponible; reintentar"
-    )
-    return JSONResponse(status_code=503, content=body.model_dump())
-
-
 def timeline_router(reader: OrderEventReader) -> APIRouter:
-    router = APIRouter(tags=["auditoría"])
+    router = APIRouter(tags=[TIMELINE_TAG])
 
     @router.get(
         "/orders/{order_id}/timeline",
@@ -100,5 +76,3 @@ def timeline_router(reader: OrderEventReader) -> APIRouter:
 
 def register_timeline(app: FastAPI, reader: OrderEventReader) -> None:
     app.include_router(timeline_router(reader))
-    app.add_exception_handler(OrderTimelineNotFoundError, not_found_handler)
-    app.add_exception_handler(StoreUnavailableError, unavailable_handler)

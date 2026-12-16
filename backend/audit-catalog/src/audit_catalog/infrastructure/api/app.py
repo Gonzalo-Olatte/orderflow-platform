@@ -10,7 +10,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from audit_catalog import __version__
-from audit_catalog.application.ports import OrderEventReader
+from audit_catalog.application.ports import CatalogRepository, OrderEventReader
+from audit_catalog.infrastructure.api.catalog import register_catalog
+from audit_catalog.infrastructure.api.errors import register_error_handlers
 from audit_catalog.infrastructure.api.health import (
     CHECK_TIMEOUT_SECONDS,
     Check,
@@ -23,6 +25,7 @@ from audit_catalog.infrastructure.api.timeline import register_timeline
 from audit_catalog.infrastructure.messaging.settings import rabbitmq_settings
 from audit_catalog.infrastructure.observability.json_logging import configure_logging
 from audit_catalog.infrastructure.observability.request_logging import RequestLoggingMiddleware
+from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore, create_client
 from audit_catalog.infrastructure.persistence.settings import mongo_settings
 
@@ -33,17 +36,20 @@ atributos dinámicos por SKU. Los datos llegan como eventos de dominio desde Rab
 
 
 def create_app(
-    checks: Mapping[str, Check] | None = None, events: OrderEventReader | None = None
+    checks: Mapping[str, Check] | None = None,
+    events: OrderEventReader | None = None,
+    catalog: CatalogRepository | None = None,
 ) -> FastAPI:
     """Arma la aplicación con logs JSON y el registro de cada petición HTTP.
 
     Arrancar no abre conexiones a MongoDB ni a RabbitMQ: la API arranca aunque estén caídos. Las
-    variables de conexión sí son obligatorias, salvo que se entreguen otras ``checks`` y otro
-    lector de ``events``. Ninguna lectura de MongoDB espera más de ``CHECK_TIMEOUT_SECONDS``.
+    variables de conexión sí son obligatorias, salvo que se entreguen otras ``checks``, otro
+    lector de ``events`` y otro ``catalog``. Ninguna operación de MongoDB espera más de
+    ``CHECK_TIMEOUT_SECONDS``.
     """
     configure_logging()
     client = None
-    if checks is None or events is None:
+    if checks is None or events is None or catalog is None:
         settings = mongo_settings()
         client = create_client(settings, timeout=CHECK_TIMEOUT_SECONDS)
         if checks is None:
@@ -53,6 +59,8 @@ def create_app(
             }
         if events is None:
             events = MongoEventStore(client, settings.database)
+        if catalog is None:
+            catalog = MongoCatalogRepository(client, settings.database)
     dependencies = checks
 
     @asynccontextmanager
@@ -68,7 +76,9 @@ def create_app(
         lifespan=lifespan,
     )
     app.add_middleware(RequestLoggingMiddleware)
+    register_error_handlers(app)
     register_timeline(app, events)
+    register_catalog(app, catalog)
 
     @app.get("/health", tags=["operación"])
     async def health() -> Health:
