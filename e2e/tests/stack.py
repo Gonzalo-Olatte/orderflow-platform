@@ -261,10 +261,19 @@ class Stack:
         if dead:
             raise AssertionError(f"Procesos caídos: {', '.join(dead)}\n{self.diagnostics()}")
 
-    def log(self, name: str) -> str:
-        """Lo que el proceso escribió hasta ahora (logs JSON, una línea por evento)."""
+    def log_mark(self, name: str) -> int:
+        """Hasta dónde escribió el proceso: para leer después solo lo nuevo con ``log``."""
         path = self.processes[name].log
-        return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+        return path.stat().st_size if path.exists() else 0
+
+    def log(self, name: str, since: int = 0) -> str:
+        """Lo que el proceso escribió desde ``since`` (logs JSON, una línea por evento)."""
+        path = self.processes[name].log
+        if not path.exists():
+            return ""
+        with path.open("rb") as file:
+            file.seek(since)
+            return file.read().decode("utf-8", errors="replace")
 
     def diagnostics(self) -> str:
         return "\n".join(process.tail() for process in self.processes.values())
@@ -295,5 +304,7 @@ class Stack:
         return int(reply.body.get("consumers", 0)) if reply.status == 200 else 0
 
     def queue_messages(self, queue: str) -> int:
+        """Mensajes de una cola que debe existir; cualquier otra respuesta es un error."""
         reply = self.rabbitmq("GET", self.queue_path(queue))
-        return int(reply.body.get("messages", 0)) if reply.status == 200 else 0
+        assert reply.status == 200, f"RabbitMQ no informó la cola {queue}: {reply.status}"
+        return int(reply.body["messages"])

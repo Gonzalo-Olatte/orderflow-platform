@@ -8,6 +8,7 @@ desordenado o alterado en el camino.
 """
 
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
@@ -38,6 +39,15 @@ def created_orders(conninfo: str) -> int:
     with psycopg.connect(conninfo) as connection:
         row = connection.execute(
             "SELECT count(*) FROM outbox WHERE event_type = 'OrderCreated'"
+        ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def pending_events(conninfo: str) -> int:
+    with psycopg.connect(conninfo) as connection:
+        row = connection.execute(
+            "SELECT count(*) FROM outbox WHERE published_at IS NULL"
         ).fetchone()
     assert row is not None
     return int(row[0])
@@ -176,65 +186,122 @@ def test_create_and_cancel_produce_the_full_audit_timeline(
         assert created_orders(orders_db) == 1  # el reintento con la misma clave no creó otra
 
 
+def logged(stack: Stack, process: str, since: int, *messages: str) -> Callable[[], bool | None]:
+    """Sonda para ``wait_for``: el proceso registró alguno de ``messages`` después de ``since``."""
+
+    def probe() -> bool | None:
+        stack.assert_alive()
+        text = stack.log(process, since)
+        return True if any(f'"message": "{message}"' in text for message in messages) else None
+
+    return probe
+
+
 def test_timeline_completes_after_postgresql_rabbitmq_and_mongodb_outages(
     make_stack: StackFactory, orders_db: str, infra: dict[str, str]
 ) -> None:
     """Cada dependencia cae y vuelve; ningún proceso se cae y la línea de tiempo se completa.
 
-    1. El relay pierde PostgreSQL y RabbitMQ cae: la API igual crea y cancela la orden (escribe
-       directo en PostgreSQL) y sus eventos esperan en el outbox.
+    0. La API pierde PostgreSQL: responde 500 sin crear nada y vuelve a atender cuando la base
+       vuelve.
+    1. El relay pierde PostgreSQL y RabbitMQ cae: la API igual crea y cancela la orden (su
+       conexión no pasa por ese proxy) y los eventos esperan en el outbox.
     2. PostgreSQL vuelve, RabbitMQ no: el relay lee el outbox pero no logra publicar.
-    3. RabbitMQ vuelve y MongoDB cae: el relay publica, la auditoría responde 503.
+    3. RabbitMQ vuelve y MongoDB cae: el relay publica, el consumidor no puede guardar y la
+       auditoría responde 503.
     4. MongoDB vuelve: el consumidor registra lo que quedó en la cola, sin pérdidas ni duplicados.
+
+    Cada fase lee solo lo que los logs escribieron después de su corte.
     """
     run = uuid.uuid4().hex[:8]
     sku = f"E2E-{run.upper()}"
-    postgres = TcpProxy(infra["POSTGRES_HOST"], int(infra["POSTGRES_PORT"]))
+    api_postgres = TcpProxy(infra["POSTGRES_HOST"], int(infra["POSTGRES_PORT"]))
+    relay_postgres = TcpProxy(infra["POSTGRES_HOST"], int(infra["POSTGRES_PORT"]))
     rabbitmq = TcpProxy(infra["RABBITMQ_HOST"], int(infra["RABBITMQ_PORT"]))
     mongodb = TcpProxy(infra["MONGO_HOST"], int(infra["MONGO_PORT"]))
     with (
-        postgres,
+        api_postgres,
+        relay_postgres,
         rabbitmq,
         mongodb,
-        make_stack(rabbitmq.port, mongodb.port, relay_postgres_port=postgres.port) as stack,
+        make_stack(
+            rabbitmq.port,
+            mongodb.port,
+            api_postgres_port=api_postgres.port,
+            relay_postgres_port=relay_postgres.port,
+        ) as stack,
     ):
         create_product(stack, sku)
+        # El StockAdjusted del alta sale antes de los cortes: no se confunde con los de la orden.
+        wait_for(
+            "el relay publica el alta del producto",
+            lambda: True if pending_events(orders_db) == 0 else None,
+            TIMELINE_SECONDS,
+            stack.diagnostics,
+        )
 
         def published(order_id: str) -> list[bool]:
             return [row["published_at"] is not None for row in outbox_events(orders_db, order_id)]
 
+        # 0.
+        api_postgres.down()
+        refused = create_order(stack, sku, f"e2e-{run}", f"e2e-down-{run}")
+        assert refused.status == 500, refused.body
+        assert refused.headers.get("x-request-id") == f"e2e-down-{run}"
+        stack.assert_alive()
+        api_postgres.up()
+
         # 1.
-        postgres.down()
+        relay, consumer = stack.log_mark("relay"), stack.log_mark("consumer")
+        relay_postgres.down()
         rabbitmq.down()
         order_id = create_and_cancel(stack, sku, run)
         wait_for(
             "el relay reporta que perdió su base",
-            lambda: True if "outbox.relay.database_unavailable" in stack.log("relay") else None,
+            logged(stack, "relay", relay, "outbox.relay.database_unavailable"),
             TIMELINE_SECONDS,
             stack.diagnostics,
         )
-        stack.assert_alive()
+        wait_for(
+            "el consumidor reporta que perdió RabbitMQ",
+            logged(stack, "consumer", consumer, "events.consumer.unavailable"),
+            TIMELINE_SECONDS,
+            stack.diagnostics,
+        )
         assert published(order_id) == [False, False]
         assert timeline(stack, order_id).status == 404
 
         # 2.
-        postgres.up()
+        relay = stack.log_mark("relay")
+        relay_postgres.up()
         wait_for(
-            "el relay intenta publicar sin broker",
-            lambda: True if "outbox.event.publish_failed" in stack.log("relay") else None,
+            "el relay lee el outbox e intenta publicar sin broker",
+            logged(stack, "relay", relay, "outbox.event.publish_failed"),
             TIMELINE_SECONDS,
             stack.diagnostics,
         )
-        stack.assert_alive()
         assert published(order_id) == [False, False]
         assert timeline(stack, order_id).status == 404
 
         # 3.
+        consumer = stack.log_mark("consumer")
         mongodb.down()
         rabbitmq.up()
         wait_for(
             "el relay publica los eventos pendientes",
             lambda: True if all(published(order_id)) else None,
+            TIMELINE_SECONDS,
+            stack.diagnostics,
+        )
+        wait_for(
+            "el consumidor no logra guardar en MongoDB",
+            logged(
+                stack,
+                "consumer",
+                consumer,
+                "events.message.retry_scheduled",
+                "events.consumer.unavailable",
+            ),
             TIMELINE_SECONDS,
             stack.diagnostics,
         )
@@ -247,5 +314,5 @@ def test_timeline_completes_after_postgresql_rabbitmq_and_mongodb_outages(
         events = complete_timeline(stack, orders_db, order_id)
         assert [event["event_type"] for event in events] == ["OrderCreated", "OrderCancelled"]
         assert stack.queue_messages(f"{stack.resources.queue}.dead") == 0
+        assert created_orders(orders_db) == 1  # el 500 de la fase 0 no creó nada
         stack.assert_alive()
-        assert "events.consumer.unavailable" in stack.log("consumer")

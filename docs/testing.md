@@ -57,9 +57,10 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
   los borra al terminar. Crea y cancela una orden por HTTP y espera que la línea de tiempo de
   audit-catalog sea exactamente lo que orders-inventory dejó en su outbox para esa orden (ids, tipos,
   orden, `correlation_id` y payload), sin duplicados aunque el cliente reintente con la misma
-  `Idempotency-Key`. Una segunda prueba corta RabbitMQ y luego MongoDB con un proxy TCP: la orden se
-  crea y cancela igual, la auditoría responde 503 mientras MongoDB no está, y al volver todo la línea
-  de tiempo se completa sin pérdidas ni duplicados. No mide cobertura: no tiene código propio.
+  `Idempotency-Key`. Una segunda prueba corta, con proxies TCP, PostgreSQL de la API (responde 500 sin
+  crear nada), PostgreSQL del relay, RabbitMQ y MongoDB: la orden se crea y cancela igual, los
+  eventos esperan en el outbox, la auditoría responde 503 mientras MongoDB no está, y al volver todo
+  la línea de tiempo se completa sin pérdidas ni duplicados y sin que se caiga ningún proceso. No mide cobertura: no tiene código propio.
 
 Más adelante se suma, dentro del marcador `integration`:
 

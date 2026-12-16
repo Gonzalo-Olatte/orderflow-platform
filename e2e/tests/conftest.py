@@ -101,13 +101,16 @@ def orders_db(
     with psycopg.connect(admin, autocommit=True) as connection:
         connection.execute(f'CREATE DATABASE "{name}"')
     try:
-        subprocess.run(
+        migration = subprocess.run(
             [pythons[0], "-m", "alembic", "upgrade", "head"],
             cwd=ORDERS_ROOT,
             env={**infra, "POSTGRES_DB": name},
             capture_output=True,
-            check=True,
+            text=True,
+            check=False,
         )
+        if migration.returncode != 0:
+            raise RuntimeError(f"Alembic no pudo migrar {name}:\n{migration.stderr}")
         yield postgres_conninfo(infra, name)
     finally:
         with psycopg.connect(admin, autocommit=True) as connection:
@@ -141,8 +144,8 @@ def make_stack(
 ) -> Iterator[StackFactory]:
     """Arma el stack; los puertos permiten pasar por un proxy.
 
-    ``rabbitmq_port`` y ``mongo_port`` valen para todos los procesos; ``relay_postgres_port`` solo
-    para el relay, así la API sigue atendiendo mientras el relay pierde su base.
+    ``rabbitmq_port`` y ``mongo_port`` valen para todos los procesos. ``api_postgres_port`` y
+    ``relay_postgres_port`` separan la base de la API y la del relay, para cortar una sin la otra.
     """
     stacks: list[Stack] = []
     management = f"http://{infra['RABBITMQ_HOST']}:{infra['RABBITMQ_MANAGEMENT_PORT']}"
@@ -150,6 +153,7 @@ def make_stack(
     def build(
         rabbitmq_port: int | None = None,
         mongo_port: int | None = None,
+        api_postgres_port: int | None = None,
         relay_postgres_port: int | None = None,
     ) -> Stack:
         env = {
@@ -171,10 +175,13 @@ def make_stack(
             audit_python=pythons[1],
             logs=tmp_path,
             rabbitmq_management=management,
-            overrides={}
-            if relay_postgres_port is None
-            else {
-                "relay": {"POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": str(relay_postgres_port)}
+            overrides={
+                name: {"POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": str(port)}
+                for name, port in (
+                    ("orders-api", api_postgres_port),
+                    ("relay", relay_postgres_port),
+                )
+                if port is not None
             },
         )
         stacks.append(stack)
@@ -187,12 +194,6 @@ def make_stack(
             stack.stop_all()
         if stacks:
             _delete_rabbitmq_resources(stacks[0])
-
-
-def relay_overrides(postgres_port: int | None) -> dict[str, dict[str, str]]:
-    if postgres_port is None:
-        return {}
-    return {"relay": {"POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": str(postgres_port)}}
 
 
 def _delete_rabbitmq_resources(stack: Stack) -> None:
