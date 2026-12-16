@@ -70,6 +70,12 @@ jobs:
         working-directory: .
         run: |
           cp .env.example .env
+          # Docker Hub limita las descargas anónimas (429): se reintenta con espera creciente.
+          for attempt in 1 2 3 4 5; do
+            docker compose pull --quiet && break
+            echo "Descarga de imágenes rechazada (intento $attempt); reintento en $((attempt * 20)) s"
+            sleep $((attempt * 20))
+          done
           docker compose up -d --wait
 
       - name: Pytest unitario + integración (cobertura 100% de líneas y ramas)
@@ -141,6 +147,12 @@ jobs:
         working-directory: .
         run: |
           cp .env.example .env
+          # Docker Hub limita las descargas anónimas (429): se reintenta con espera creciente.
+          for attempt in 1 2 3 4 5; do
+            docker compose pull --quiet && break
+            echo "Descarga de imágenes rechazada (intento $attempt); reintento en $((attempt * 20)) s"
+            sleep $((attempt * 20))
+          done
           docker compose up -d --wait
 
       - name: Pytest de extremo a extremo (API, relay, consumidor y API de auditoría reales)
