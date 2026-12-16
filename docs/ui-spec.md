@@ -25,34 +25,72 @@ Versiones vigentes al 16-12-2026; la 4.1 fija las exactas en `package.json`.
 | Pruebas | Vitest para `ng test` (cobertura 100 %), Playwright para recorridos |
 | Estilos | CSS con variables de los tokens de marca (§3.1); íconos SVG en línea |
 
-### 1.1 Micro frontends: evaluación
+### 1.1 Arquitectura: micro frontends con Native Federation
 
-El panel se divide por los mismos dominios que el backend: catálogo y stock, carrito, órdenes y
-auditoría. Hay dos formas de llevar esa división al código; las dos comparten el diseño de esta
-especificación, así que las pantallas no cambian según la que se elija.
+**Decisión (Gonzalo, 16-12-2026):** el panel se construye como micro frontends. Debe demostrar
+despliegue independiente y aislamiento de fallos por dominio, y servir de base para seguir
+creciendo. La alternativa evaluada, una sola app modular, cuesta menos en CI, pero no demuestra
+ninguna de las dos cosas.
 
-| | A. Micro frontends con Native Federation | B. Una aplicación modular |
-|---|---|---|
-| Piezas | Un *shell* (barra lateral, marca del tenant, conexión en vivo, sesión) y un remoto por dominio: `mf-catalogo`, `mf-carrito`, `mf-ordenes`, `mf-auditoria` | Una sola app con una librería por dominio y límites verificados en CI |
-| Carga | El shell lee `federation.manifest.json` y carga cada remoto con `loadRemoteModule` al entrar a su ruta | `loadComponent` con `@defer` por ruta |
-| Compartido | Angular, RxJS, la librería de diseño (tokens, componentes base) y el cliente de la API, como *singleton* en la federación; versiones alineadas obligatorias | Igual, sin federación |
-| Despliegue | Cada remoto es una imagen propia y se despliega por separado; el shell sigue funcionando si un remoto no carga (muestra el estado de error de §5) | Una imagen |
-| Pruebas | `ng test` por remoto + recorridos Playwright sobre el shell con los remotos reales | `ng test` + Playwright |
-| Costo | Más CI (5 builds), un manifiesto por entorno, compatibilidad de versiones entre remotos | El menor |
-| Herramienta | `@angular-architects/native-federation` sobre el builder ESBuild de Angular | CLI de Angular |
+**Herramienta:** `@angular-architects/native-federation` sobre el builder ESBuild de Angular, con
+módulos ES nativos y *import maps*. Se descarta Module Federation de webpack porque Angular ya no
+construye con webpack por defecto.
 
-Reglas comunes a ambas opciones:
+**Piezas** (un workspace Angular en `frontend/`):
 
-- Un dominio nunca importa el interior de otro; solo la librería compartida (`ui`, `api`, `live`).
-- La marca del tenant, el WebSocket y la sesión viven en el shell (o en la raíz de la app) y se
-  exponen a los dominios como servicios con signals; un dominio no abre su propia conexión.
-- Cada dominio funciona con su API caída sin romper a los demás (estados de error de §5).
+| Proyecto | Tipo | Contenido | Puerto local |
+|---|---|---|---|
+| `shell` | host | Barra lateral, barra superior, marca del tenant, conexión en vivo, sesión (4.11), rutas de primer nivel, página de error por remoto | 4200 |
+| `mf-catalogo` | remoto | Catálogo y stock (§5.1) | 4201 |
+| `mf-carrito` | remoto | Carrito (§5.2) | 4202 |
+| `mf-ordenes` | remoto | Lista, creación y detalle de órdenes (§5.3 a §5.5) | 4203 |
+| `mf-auditoria` | remoto | Línea de tiempo (§5.6) | 4204 |
+| `libs/ui` | librería | Tokens de marca como variables CSS, componentes base (botón, insignia, tabla, estados vacío/error, toast) | — |
+| `libs/api` | librería | Clientes tipados de orders-inventory y audit-catalog, interceptores de `Idempotency-Key` y de errores `{error, detail}` | — |
+| `libs/live` | librería | Servicio WebSocket con signals (estados de §6) y suscripciones por canal | — |
 
-**Recomendación:** la opción A demuestra en el portafolio despliegue independiente y aislamiento
-de fallos, pero con un solo equipo su costo no se recupera. Propuesta: empezar con B en la 4.1 con
-los límites ya trazados por dominio y que la migración a A sea una tarea aparte, medible (un remoto
-caído no tumba el panel). Si Gonzalo elige A desde el inicio, la 4.1 crea el shell y los cuatro
-remotos y la 4.5 agrega una imagen por remoto.
+**Contrato entre el shell y los remotos:**
+
+- Cada remoto expone una sola entrada, `./routes`, con sus rutas hijas. El shell monta
+  `/catalogo`, `/carrito`, `/ordenes` y `/ordenes/:id/auditoria` con `loadRemoteModule`.
+- Las URLs de los remotos salen de `federation.manifest.json`, que se sirve aparte por entorno
+  (local, CI, nube). Cambiar un remoto de versión no exige recompilar el shell.
+- Angular, RxJS, `libs/ui`, `libs/api` y `libs/live` se comparten como *singleton*. El workspace
+  tiene un solo `package.json`, así que todos los proyectos usan las mismas versiones; un remoto
+  desplegado aparte que quedara desalineado se detecta en CI comparando las versiones que declara
+  cada `remoteEntry.json` con las del shell.
+- Los remotos no se importan entre sí ni se comunican directamente. Lo compartido pasa por
+  servicios de las librerías: la marca y la sesión (las provee el shell), la conexión en vivo (una
+  sola por pestaña, la abre el shell) y el resumen del carrito (`CartSummary`: cantidad de
+  productos para la insignia de la barra lateral, publicado por `mf-carrito`).
+- Navegar de un dominio a otro se hace con rutas (por ejemplo, "Ver auditoría" navega a
+  `/ordenes/:id/auditoria`), nunca cargando componentes de otro remoto.
+
+**Aislamiento de fallos:**
+
+- Si un remoto no carga (imagen caída, manifiesto apuntando mal, error al iniciar), el shell muestra
+  en el área de contenido el estado de error de §4 con "Reintentar". La barra lateral, la marca, la
+  conexión en vivo y los demás remotos siguen funcionando.
+- Un error al cargar el remoto se captura en la ruta del shell (`loadRemoteModule` con manejo de
+  error). Un error en ejecución dentro de un remoto lo registra el `ErrorHandler` global y muestra
+  un toast, sin desmontar la barra lateral ni los demás remotos.
+- Prueba obligatoria (Playwright, en CI): con `mf-carrito` caído, el catálogo, las órdenes y la
+  auditoría funcionan y el carrito muestra su error.
+
+**Desarrollo, CI y despliegue:**
+
+- `npm run dev` levanta el shell y los cuatro remotos a la vez; `make up` los incluye en Docker
+  Compose (4.5).
+- CI construye y prueba cada proyecto por separado (`ng test` con cobertura 100 % por remoto y por
+  librería) y luego corre los recorridos Playwright sobre el shell con los remotos reales.
+- Cada remoto y el shell son una imagen propia (servidor estático); el manifiesto de cada entorno
+  apunta a ellas. Un remoto se puede desplegar solo, sin tocar los demás.
+- Las reglas de límites se verifican en CI: un remoto solo importa de `libs/*`.
+
+**Impacto en el backlog:** la 4.1 crea el workspace, el shell, los cuatro remotos vacíos, las tres
+librerías, el manifiesto y la prueba de aislamiento. Las 4.2 a 4.4 y la 4.9 construyen cada una su
+remoto. La 4.5 agrega una imagen por remoto y el manifiesto por entorno. La 4.6 suma un ADR de micro
+frontends.
 
 ## 2. Alcance
 
