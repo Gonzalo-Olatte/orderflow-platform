@@ -32,7 +32,7 @@ DEFAULT_TENANT = "default"
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
 
-_ATTRIBUTES_EXAMPLE = {"color": "azul", "tallas": ["S", "M", "L"], "garantia_meses": 12}
+_ATTRIBUTES_EXAMPLE = {"color": "azul", "talla": ["S", "M", "L"], "garantia_meses": 12}
 
 
 def current_tenant() -> str:

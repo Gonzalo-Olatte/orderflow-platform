@@ -415,8 +415,8 @@ sobre la marcha, sin un esquema fijo ni migraciones. Las reglas viven en el domi
 
 | Regla | Detalle |
 |-------|---------|
-| Nombre | Minúsculas, dígitos y `_`, empieza con una letra, hasta 40 caracteres. Nunca trae `.`, `$` ni caracteres nulos, que MongoDB interpretaría como rutas u operadores. |
-| Reservados | El SKU, el nombre, el precio, la moneda y el stock los administra orders-inventory, y el catálogo no guarda una segunda copia: se rechazan `sku`, `name`/`nombre`, `price`/`precio`, `currency`/`moneda` y `stock`, sin distinguir mayúsculas, y todo nombre que empiece con `price_`, `precio_`, `currency_`, `moneda_` o `stock_` (`stock_actual`). Nombres que solo se parecen, como `stocks` o `sku_proveedor`, se admiten. |
+| Nombre | En singular (`talla`, no `tallas`). Minúsculas, dígitos y `_`, empieza con una letra, hasta 40 caracteres. Nunca trae `.`, `$` ni caracteres nulos, que MongoDB interpretaría como rutas u operadores. |
+| Reservados | El SKU, el nombre, el precio, la moneda y el stock los administra orders-inventory, y el catálogo no guarda una segunda copia: se rechazan `sku`, `name`/`nombre`, `price`/`precio`, `currency`/`moneda` y `stock`, en singular y en plural (`precios`, `currencies`, `stocks`…) y sin distinguir mayúsculas, y todo nombre que empiece con uno de ellos seguido de `_` (`stock_actual`, `precios_oferta`; para `sku` y `name`/`nombre` solo el nombre exacto). Los atributos se nombran siempre en singular, así que el plural de un nombre reservado es el mismo dato. Nombres que solo se parecen, como `sku_proveedor`, `nombre_corto` o `preciosa`, se admiten. |
 | Valor | Texto (1 a 500 caracteres, sin espacios a los extremos, Unicode válido), entero (±9007199254740991, lo que JavaScript representa sin perder precisión), decimal finito, booleano o lista de 1 a 20 textos. Un booleano nunca se toma como número, y cada valor vuelve con su tipo: `true`, `1`, `1.5` y `"1"` son distintos. |
 | Límite | Hasta 50 atributos por producto. |
 | Mensajes | El valor recibido se muestra recortado a 60 caracteres: un nombre enorme no vuelve entero en la respuesta. |
@@ -439,7 +439,7 @@ detalle queda en el log `catalog.store.unavailable`, `WARNING`), con el mismo cu
 sigue funcionando.
 
 ```json
-{"sku": "TSH-001", "attributes": {"apto_lavadora": true, "color": "rojo", "tallas": ["S", "M", "L"]}}
+{"sku": "TSH-001", "attributes": {"apto_lavadora": true, "color": "rojo", "talla": ["S", "M", "L"]}}
 ```
 
 **Tenant.** Cada tenant tiene su propio catálogo: el mismo SKU puede estar en dos tenants con
@@ -451,7 +451,7 @@ API usa siempre `default`. Lo resuelve una sola dependencia (`current_tenant` en
 
 ```json
 {"_id": "default/TSH-001", "tenant_id": "default", "sku": "TSH-001",
- "revision": "5f0c9a…", "attributes": {"color": "rojo", "tallas": ["S", "M", "L"]}}
+ "revision": "5f0c9a…", "attributes": {"color": "rojo", "talla": ["S", "M", "L"]}}
 ```
 
 - La unicidad por tenant y SKU la da el índice de `_id`, que MongoDB crea siempre: no depende de
@@ -496,6 +496,7 @@ antes de la caída); termina con `Todo como se esperaba.` o con código 1:
 [OK ] Listar el catálogo: 200 (esperado 200)
 [OK ] Atributo reservado (price): 422 (esperado 422)
 [OK ] Precio y moneda en español: 422 (esperado 422)
+[OK ] Plural reservado (precios): 422 (esperado 422)
 [OK ] Prefijo reservado (stock_actual): 422 (esperado 422)
 [OK ] Objeto anidado: 422 (esperado 422)
 [OK ] Nombre con punto: 422 (esperado 422)

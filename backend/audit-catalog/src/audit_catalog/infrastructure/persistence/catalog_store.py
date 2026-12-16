@@ -3,7 +3,7 @@
 Cada documento es un producto de un tenant y sus atributos van en un subdocumento, sin esquema:
 
 ``{"_id": "default/TSH-001", "tenant_id": "default", "sku": "TSH-001",
-"revision": "5f0c…", "attributes": {"color": "azul", "tallas": ["S", "M"], "garantia_meses": 12}}``
+"revision": "5f0c…", "attributes": {"color": "azul", "talla": ["S", "M"], "garantia_meses": 12}}``
 
 - **Unicidad sin preparar nada:** la clave ``<tenant>/<SKU>`` es el ``_id``, cuyo índice único
   MongoDB crea siempre. Agregar un producto repetido falla con ``DuplicateKeyError`` aunque la

@@ -36,7 +36,7 @@ def catalog(mongo_client: MongoClient[dict[str, Any]], test_db: Db) -> MongoCata
 
 def test_the_document_keeps_the_attributes_without_a_schema(catalog, test_db):
     catalog.add(
-        CatalogProduct(TenantId("default"), Sku("TSH-001"), {"tallas": ["S"], "garantia_meses": 12})
+        CatalogProduct(TenantId("default"), Sku("TSH-001"), {"talla": ["S"], "garantia_meses": 12})
     )
 
     document = test_db[CATALOG].find_one()
@@ -45,7 +45,7 @@ def test_the_document_keeps_the_attributes_without_a_schema(catalog, test_db):
         "tenant_id": "default",
         "sku": "TSH-001",
         "revision": document["revision"],
-        "attributes": {"garantia_meses": 12, "tallas": ["S"]},
+        "attributes": {"garantia_meses": 12, "talla": ["S"]},
     }
     assert re.fullmatch(r"[0-9a-f]{32}", document["revision"])
 

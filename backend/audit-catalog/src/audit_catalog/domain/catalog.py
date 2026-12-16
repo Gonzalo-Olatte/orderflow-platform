@@ -8,10 +8,11 @@ devolver sin sorpresas.
 - **Nombre:** minúsculas, dígitos y ``_``, empieza con una letra, hasta ``MAX_NAME_LENGTH``. Así
   nunca trae ``.``, ``$`` ni caracteres nulos, que MongoDB interpretaría como rutas u operadores.
 - **Nombres reservados:** el SKU, el nombre, el precio, la moneda y el stock los administra
-  orders-inventory. El catálogo no los duplica, en inglés ni en español y sin distinguir
-  mayúsculas: una segunda copia del precio o de la moneda podría contradecir a la verdadera (un
-  producto nunca cambia de moneda). Se bloquean ``RESERVED_NAMES`` y todo nombre que empiece con
-  uno de ``RESERVED_PREFIXES`` (``stock_actual``, ``precio_oferta``).
+  orders-inventory. El catálogo no los duplica, en inglés ni en español, en singular ni en plural
+  y sin distinguir mayúsculas: una segunda copia del precio o de la moneda podría contradecir a la
+  verdadera (un producto nunca cambia de moneda). Los atributos se nombran en singular, así que un
+  plural de un nombre reservado es el mismo dato. Se bloquean ``RESERVED_NAMES`` y todo nombre que
+  empiece con uno de ``RESERVED_PREFIXES`` (``stock_actual``, ``precios_oferta``).
 - **Valor:** texto, entero, decimal, booleano o lista de textos. Un booleano nunca se toma como
   entero, los enteros quedan dentro de lo que JavaScript representa sin perder precisión y los
   decimales deben ser finitos. Los textos se guardan sin espacios a los extremos y deben ser
@@ -43,9 +44,37 @@ MAX_LIST_ITEMS = 20
 MAX_SAFE_INTEGER = 2**53 - 1
 MAX_SHOWN = 60
 RESERVED_NAMES = frozenset(
-    {"sku", "name", "nombre", "price", "precio", "currency", "moneda", "stock"}
+    {
+        "sku",
+        "skus",
+        "name",
+        "names",
+        "nombre",
+        "nombres",
+        "price",
+        "prices",
+        "precio",
+        "precios",
+        "currency",
+        "currencies",
+        "moneda",
+        "monedas",
+        "stock",
+        "stocks",
+    }
 )
-RESERVED_PREFIXES = ("price_", "precio_", "currency_", "moneda_", "stock_")
+RESERVED_PREFIXES = (
+    "price_",
+    "prices_",
+    "precio_",
+    "precios_",
+    "currency_",
+    "currencies_",
+    "moneda_",
+    "monedas_",
+    "stock_",
+    "stocks_",
+)
 
 _TENANT_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
 # El mismo formato de SKU que orders-inventory, que es quien los crea.
@@ -102,7 +131,8 @@ def attribute_name(raw: object) -> str:
     """El nombre tal cual, si cumple las reglas del módulo."""
     if isinstance(raw, str) and _is_reserved(raw):
         raise InvalidCatalogProductError(
-            f"El atributo {shown(raw)} lo administra orders-inventory, no el catálogo"
+            f"El atributo {shown(raw)} está reservado: lo administra orders-inventory, no el "
+            "catálogo"
         )
     if not isinstance(raw, str) or not _NAME_PATTERN.fullmatch(raw):
         raise InvalidCatalogProductError(

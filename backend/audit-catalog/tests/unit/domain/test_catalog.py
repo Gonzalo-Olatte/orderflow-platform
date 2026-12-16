@@ -52,15 +52,34 @@ def test_the_limits_are_the_documented_ones():
     assert MAX_SAFE_INTEGER == 9007199254740991
     assert {
         "sku",
+        "skus",
         "name",
+        "names",
         "nombre",
+        "nombres",
         "price",
+        "prices",
         "precio",
+        "precios",
         "currency",
+        "currencies",
         "moneda",
+        "monedas",
         "stock",
+        "stocks",
     } == RESERVED_NAMES
-    assert RESERVED_PREFIXES == ("price_", "precio_", "currency_", "moneda_", "stock_")
+    assert RESERVED_PREFIXES == (
+        "price_",
+        "prices_",
+        "precio_",
+        "precios_",
+        "currency_",
+        "currencies_",
+        "moneda_",
+        "monedas_",
+        "stock_",
+        "stocks_",
+    )
     assert MAX_SHOWN == 60
 
 
@@ -144,7 +163,9 @@ def test_invalid_attribute_names(name):
 
 @pytest.mark.parametrize("name", sorted(RESERVED_NAMES))
 def test_orders_inventory_owns_the_reserved_names(name):
-    with invalid(f"El atributo {name!r} lo administra orders-inventory, no el catálogo"):
+    with invalid(
+        f"El atributo {name!r} está reservado: lo administra orders-inventory, no el catálogo"
+    ):
         attribute_name(name)
 
 
@@ -165,22 +186,53 @@ def test_orders_inventory_owns_the_reserved_names(name):
         "currency_code",
         "moneda_local",
         "stock_",
+        "Precios",
+        "PRICES",
+        "monedas",
+        "Currencies",
+        "names",
+        "Nombres",
+        "STOCKS",
+        "skus",
+        "precios_oferta",
+        "prices_list",
+        "monedas_aceptadas",
+        "currencies_code",
+        "Stocks_Bodega",
     ],
 )
 def test_reserved_names_in_any_case_and_with_reserved_prefixes(name):
-    with invalid(f"El atributo {name!r} lo administra orders-inventory, no el catálogo"):
+    with invalid(
+        f"El atributo {name!r} está reservado: lo administra orders-inventory, no el catálogo"
+    ):
         attribute_name(name)
 
 
 @pytest.mark.parametrize(
-    "name", ["stocks", "pricey", "nombre_corto", "sku_proveedor", "monedero", "precios", "a_stock"]
+    "name",
+    ["pricey", "nombre_corto", "sku_proveedor", "monedero", "a_stock", "preciosa", "stockista"],
 )
 def test_names_that_only_resemble_a_reserved_one_are_free(name):
     assert attribute_name(name) == name
 
 
+@pytest.mark.parametrize("name", sorted(RESERVED_NAMES))
+def test_every_reserved_name_is_rejected_also_as_a_prefix(name):
+    with invalid(
+        f"El atributo {name!r} está reservado: lo administra orders-inventory, no el catálogo"
+    ):
+        attribute_name(name)
+    if f"{name}_" in RESERVED_PREFIXES:
+        with invalid(
+            f"El atributo '{name}_x' está reservado: lo administra orders-inventory, no el catálogo"
+        ):
+            attribute_name(f"{name}_x")
+
+
 def test_a_price_and_a_currency_in_spanish_are_rejected():
-    with invalid("El atributo 'precio' lo administra orders-inventory, no el catálogo"):
+    with invalid(
+        "El atributo 'precio' está reservado: lo administra orders-inventory, no el catálogo"
+    ):
         product(precio=1, moneda="USD")
 
 
@@ -278,8 +330,8 @@ def test_a_text_must_be_valid_unicode(raw):
 
 
 def test_every_item_of_a_list_must_be_valid_unicode():
-    with invalid("El atributo 'tallas' no es Unicode válido"):
-        attribute_value("tallas", ["S", "\ud83d"])
+    with invalid("El atributo 'talla' no es Unicode válido"):
+        attribute_value("talla", ["S", "\ud83d"])
 
 
 @pytest.mark.parametrize("raw", ["\ud7ff", "\ue000", "ñandú 😀"])
@@ -318,19 +370,19 @@ def test_decimals_must_be_finite(raw):
 
 @pytest.mark.parametrize("raw", [[], ["x"] * (MAX_LIST_ITEMS + 1)])
 def test_a_list_has_between_1_and_20_items(raw):
-    with invalid(f"El atributo 'tallas' debe tener entre 1 y {MAX_LIST_ITEMS} elementos"):
-        attribute_value("tallas", raw)
+    with invalid(f"El atributo 'talla' debe tener entre 1 y {MAX_LIST_ITEMS} elementos"):
+        attribute_value("talla", raw)
 
 
 @pytest.mark.parametrize("raw", [["S", 1], [True], [["S"]], [None]])
 def test_a_list_only_holds_texts(raw):
-    with invalid("El atributo 'tallas' solo admite listas de textos"):
-        attribute_value("tallas", raw)
+    with invalid("El atributo 'talla' solo admite listas de textos"):
+        attribute_value("talla", raw)
 
 
 def test_every_item_of_a_list_follows_the_text_rules():
-    with invalid("El atributo 'tallas' no puede ser un texto vacío"):
-        attribute_value("tallas", ["S", " "])
+    with invalid("El atributo 'talla' no puede ser un texto vacío"):
+        attribute_value("talla", ["S", " "])
 
 
 @pytest.mark.parametrize(

@@ -39,14 +39,14 @@ def test_creating_a_product_returns_it_normalized(catalog):
         PRODUCTS,
         json={
             "sku": "mug-002",
-            "attributes": {"tallas": [" S", "M"], "apto_microondas": True, "capacidad_ml": 350},
+            "attributes": {"talla": [" S", "M"], "apto_microondas": True, "capacidad_ml": 350},
         },
     )
 
     assert response.status_code == 201
     assert response.json() == {
         "sku": "MUG-002",
-        "attributes": {"apto_microondas": True, "capacidad_ml": 350, "tallas": ["S", "M"]},
+        "attributes": {"apto_microondas": True, "capacidad_ml": 350, "talla": ["S", "M"]},
     }
 
 
@@ -80,7 +80,10 @@ def test_creating_an_existing_sku_conflicts(client):
 @pytest.mark.parametrize(
     ("attributes", "detail"),
     [
-        ({"price": 9990}, "El atributo 'price' lo administra orders-inventory, no el catálogo"),
+        (
+            {"price": 9990},
+            "El atributo 'price' está reservado: lo administra orders-inventory, no el catálogo",
+        ),
         (
             {"color": None},
             "El atributo 'color' debe ser texto, número, booleano o lista de "
@@ -335,7 +338,8 @@ def test_a_price_and_a_currency_in_spanish_answer_422(client):
         422,
         {
             "error": "InvalidCatalogProductError",
-            "detail": "El atributo 'precio' lo administra orders-inventory, no el catálogo",
+            "detail": "El atributo 'precio' está reservado: lo administra orders-inventory, no el "
+            "catálogo",
         },
     )
     assert client.get(f"{PRODUCTS}/TSH-001").json()["attributes"] == {"color": "azul"}
@@ -366,3 +370,16 @@ def test_a_route_without_a_known_tag_also_answers_503(json_logs):
     )
     [line] = [line for line in json_logs() if line["logger"] == "audit_catalog.api"]
     assert (line["level"], line["message"]) == ("WARNING", "api.store.unavailable")
+
+
+def test_a_plural_of_a_reserved_name_answers_422(client):
+    response = client.patch(f"{PRODUCTS}/TSH-001/attributes", json={"attributes": {"precios": [1]}})
+
+    assert (response.status_code, response.json()) == (
+        422,
+        {
+            "error": "InvalidCatalogProductError",
+            "detail": "El atributo 'precios' está reservado: lo administra orders-inventory, no el "
+            "catálogo",
+        },
+    )

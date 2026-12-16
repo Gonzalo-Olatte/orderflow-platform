@@ -121,7 +121,7 @@ def serving(port: int) -> Iterator[None]:
 def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
     run = Run()
     products, product = "/catalog/products", f"/catalog/products/{SKU}"
-    attributes = {"color": "azul", "tallas": ["S", "M", "L"], "garantia_meses": 12}
+    attributes = {"color": "azul", "talla": ["S", "M", "L"], "garantia_meses": 12}
 
     print("\n== CRUD de atributos libres ==")
     created = api.call("POST", products, {"sku": SKU.lower(), "attributes": attributes})
@@ -148,6 +148,11 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
         "Precio y moneda en español",
         422,
         api.call("PATCH", f"{product}/attributes", {"attributes": {"precio": 1, "moneda": "USD"}}),
+    )
+    run.step(
+        "Plural reservado (precios)",
+        422,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"precios": [9990]}}),
     )
     run.step(
         "Prefijo reservado (stock_actual)",

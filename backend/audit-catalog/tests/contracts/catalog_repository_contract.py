@@ -19,7 +19,7 @@ ATTRIBUTES = {
     "entero": 1,
     "decimal": 1.0,
     "texto": "1",
-    "tallas": ["S", "M"],
+    "talla": ["S", "M"],
     "grande": 2**53 - 1,
     "negativo": -2.5,
 }
@@ -49,7 +49,7 @@ class CatalogRepositoryContract:
         assert (stored.tenant, stored.sku) == (TENANT, SKU)
         assert isinstance(stored.revision, str)
         assert typed(stored.attributes) == typed(CatalogProduct(TENANT, SKU, ATTRIBUTES).attributes)
-        assert stored.attributes["tallas"] == ("S", "M")
+        assert stored.attributes["talla"] == ("S", "M")
 
     def test_the_same_sku_cannot_be_added_twice_to_a_tenant(self, catalog):
         catalog.add(new(color="azul"))
