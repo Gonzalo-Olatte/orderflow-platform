@@ -413,6 +413,12 @@ Cada producto del catálogo guarda atributos libres (color, talla, garantía…)
 sobre la marcha, sin un esquema fijo ni migraciones. Las reglas viven en el dominio
 (`domain/catalog.py`):
 
+> **El catálogo nunca es fuente de precio ni de stock.** El precio, la moneda y el stock de un
+> producto se leen siempre de orders-inventory. Los atributos del catálogo son texto descriptivo
+> que escribe quien carga el producto. Por eso las etiquetas son libres y solo se bloquean los
+> nombres reservados de abajo: un sinónimo como `existencias` o `costo` no se rechaza, pero
+> tampoco reemplaza al dato real.
+
 | Regla | Detalle |
 |-------|---------|
 | Nombre | En singular (`talla`, no `tallas`). Minúsculas, dígitos y `_`, empieza con una letra, hasta 40 caracteres. Nunca trae `.`, `$` ni caracteres nulos, que MongoDB interpretaría como rutas u operadores. |
