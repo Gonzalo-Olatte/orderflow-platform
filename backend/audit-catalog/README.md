@@ -242,15 +242,17 @@ y `RefundRequested`. Los eventos de producto no aparecen. Cada evento trae `even
 
 ```json
 {"order_id": "5f877441-…", "events": [
-  {"position": 49, "event_type": "OrderCancelled", "occurred_at": "2026-12-16T12:31:08.979Z", "...": "..."},
-  {"position": 50, "event_type": "RefundRequested", "occurred_at": "2026-12-16T12:31:08.979Z", "...": "..."}
+  {"position": 49, "event_type": "OrderCancelled", "occurred_at": "2026-12-16T12:31:08.979000Z", "...": "..."},
+  {"position": 50, "event_type": "RefundRequested", "occurred_at": "2026-12-16T12:31:08.979000Z", "...": "..."}
 ]}
 ```
 
 **Cómo se ordena.** orders-inventory publica en cada mensaje la `position` de su outbox. Los eventos
 de una orden se guardan con la orden bloqueada, así que su `position` sigue el orden en que
 ocurrieron. `occurred_at` no basta: al cancelar una orden pagada, `OrderCancelled` y
-`RefundRequested` llevan el mismo instante. `recorded_at` tampoco: un evento que esperó un
+`RefundRequested` toman el instante uno tras otro en la misma transacción y pueden quedar con el
+mismo, porque MongoDB lo guarda en milisegundos y el reloj puede repetirse o retroceder.
+`recorded_at` tampoco: un evento que esperó un
 reintento se registra después que los siguientes. La regla vive en el dominio
 (`domain/events.py`, `chronological`):
 
@@ -261,11 +263,20 @@ reintento se registra después que los siguientes. La regla vive en el dominio
    resultado, pero no asegura cuál ocurrió primero.
 2. Después los demás, por `position`.
 
+**Orden de despliegue.** La regla 1 supone que ningún evento que trae `position` quedó guardado sin
+ella. Por eso el consumidor de audit-catalog se despliega antes que el relay de orders-inventory (o
+junto con él), y nunca se vuelve el relay a una versión que no publique `position`. Un consumidor
+anterior a esta versión ignora el campo: si recibiera mensajes nuevos, esos eventos quedarían como
+antiguos y podrían salir antes que otros anteriores de la misma orden.
+
 | Respuesta | Cuándo |
 |-----------|--------|
 | 200 | Hay al menos un evento de la orden. |
 | 404 `OrderTimelineNotFoundError` | No hay ninguno. La auditoría no distingue una orden que no existe de una cuyos eventos todavía no llegan. |
-| 503 `StoreUnavailableError` | MongoDB no responde. Ninguna lectura espera más de 2 segundos de MongoDB; el detalle de la falla queda en el log `timeline.store.unavailable`, no en la respuesta. |
+| 503 `StoreUnavailableError` | MongoDB falla o no responde (el cliente corta cada operación a los 2 segundos). El detalle queda en el log `timeline.store.unavailable` (`WARNING`), no en la respuesta. |
+
+El `order_id` se acepta como lo escribe orders-inventory (UUID en minúsculas con guiones), en
+mayúsculas o sin guiones: se normaliza antes de buscar y la respuesta lo devuelve normalizado.
 
 Los errores tienen el mismo cuerpo que en orders-inventory: `{"error": "...", "detail": "..."}`. La
 lectura no usa RabbitMQ: con el broker caído la línea de tiempo sigue respondiendo.
@@ -319,8 +330,8 @@ function Show-Timeline($id) {
 }
 ```
 
-1. **Cancelar una orden pagada.** `OrderCancelled` y `RefundRequested` tienen el mismo
-   `occurred_at` y salen en orden de `position`.
+1. **Cancelar una orden pagada.** En el ejemplo, `OrderCancelled` y `RefundRequested` quedaron con
+   el mismo `occurred_at` y salen en orden de `position`.
 
    ```powershell
    $cancelled = New-PaidOrder "CAP-004"

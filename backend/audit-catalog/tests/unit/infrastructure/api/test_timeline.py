@@ -71,6 +71,17 @@ def test_the_timeline_lists_the_events_in_the_order_they_happened():
     }
 
 
+def test_an_order_id_in_capitals_reads_the_same_timeline():
+    store = InMemoryEventStore()
+    store.add(event("OrderCreated", 10, 1), AT)
+
+    response = api(store).get(f"/orders/{ORDER.upper()}/timeline")
+
+    assert response.status_code == 200
+    assert response.json()["order_id"] == ORDER
+    assert [e["event_type"] for e in response.json()["events"]] == ["OrderCreated"]
+
+
 def test_an_order_without_events_is_not_found():
     response = api(InMemoryEventStore()).get("/orders/desconocida/timeline")
     assert response.status_code == 404

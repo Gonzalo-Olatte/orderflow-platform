@@ -7,8 +7,9 @@ tiempo pertenece.
 
 ``position`` es la posición del evento en el outbox de orders-inventory. Los eventos de una orden
 se guardan con la orden bloqueada, así que su ``position`` sigue el orden en que ocurrieron;
-``occurred_at`` no basta, porque dos eventos de la misma transacción (cancelación y reembolso)
-llevan el mismo instante. Los eventos publicados antes de que el mensaje trajera ``position`` no
+``occurred_at`` no basta: dos eventos de la misma transacción (cancelación y reembolso) pueden
+llevar el mismo instante (MongoDB lo guarda en milisegundos y el reloj puede repetirse o
+retroceder). Los eventos publicados antes de que el mensaje trajera ``position`` no
 la tienen.
 """
 
@@ -72,6 +73,17 @@ class RecordedEvent:
 
     event: AuditEvent
     recorded_at: datetime
+
+
+def canonical_order_id(raw: str) -> str:
+    """El identificador como lo escribe orders-inventory: un UUID en minúsculas con guiones.
+
+    Lo que no es un UUID se devuelve tal cual; simplemente no tendrá eventos.
+    """
+    try:
+        return str(uuid.UUID(raw))
+    except ValueError:
+        return raw
 
 
 def chronological(events: Iterable[RecordedEvent]) -> list[RecordedEvent]:

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from audit_catalog.application.ports import OrderEventReader, StoreUnavailableError
 from audit_catalog.application.use_cases.timeline import get_order_timeline
 from audit_catalog.domain.errors import OrderTimelineNotFoundError
-from audit_catalog.domain.events import RecordedEvent
+from audit_catalog.domain.events import RecordedEvent, canonical_order_id
 
 logger = logging.getLogger("audit_catalog.timeline")
 
@@ -91,7 +91,8 @@ def timeline_router(reader: OrderEventReader) -> APIRouter:
         """
         events = get_order_timeline(reader, order_id)
         return OrderTimeline(
-            order_id=order_id, events=[to_timeline_event(event) for event in events]
+            order_id=canonical_order_id(order_id),
+            events=[to_timeline_event(event) for event in events],
         )
 
     return router

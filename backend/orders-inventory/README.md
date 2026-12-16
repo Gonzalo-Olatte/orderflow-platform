@@ -191,8 +191,9 @@ en una cola. La entrega es *al menos una vez*: el consumidor descarta repetidos 
 El cuerpo del mensaje lleva `event_id`, `event_type`, `event_version`, `aggregate_id`,
 `occurred_at`, `position` y `payload`. `position` es la del outbox: los eventos de una orden se
 guardan con la orden bloqueada, así que su `position` sigue el orden en que ocurrieron, aun cuando
-`occurred_at` empata (al cancelar una orden pagada, `OrderCancelled` y `RefundRequested` llevan el
-mismo instante). audit-catalog ordena con ella la línea de tiempo de cada orden.
+`occurred_at` empata (al cancelar una orden pagada, `OrderCancelled` y `RefundRequested` pueden
+quedar con el mismo instante). audit-catalog ordena con ella la línea de tiempo de cada orden. Al
+desplegar, el consumidor de audit-catalog va antes que este relay (ver su README).
 
 | Falla                                   | Qué hace el relay                                        |
 |-----------------------------------------|----------------------------------------------------------|

@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from audit_catalog.domain.events import AuditEvent, RecordedEvent, chronological
+from audit_catalog.domain.events import AuditEvent, RecordedEvent, canonical_order_id, chronological
 
 AT = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 
@@ -61,3 +61,14 @@ def test_events_without_position_follow_their_instant_then_their_id():
 
 def test_nothing_to_order_is_an_empty_timeline():
     assert chronological([]) == []
+
+
+def test_an_order_id_is_written_as_orders_inventory_writes_it():
+    canonical = "9b2f7c1e-0000-4000-8000-000000000042"
+    assert canonical_order_id(canonical) == canonical
+    assert canonical_order_id(canonical.upper()) == canonical
+    assert canonical_order_id(canonical.replace("-", "")) == canonical
+
+
+def test_what_is_not_a_uuid_is_kept_as_is():
+    assert canonical_order_id("no-existe") == "no-existe"

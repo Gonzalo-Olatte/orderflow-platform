@@ -3,6 +3,7 @@ from typing import Any
 import pytest
 
 from audit_catalog.application.correlation import bind_request_id, unbind_request_id
+from audit_catalog.application.ports import StoreUnavailableError
 from audit_catalog.application.use_case_logging import logged_use_case
 from audit_catalog.domain.errors import DomainError
 
@@ -63,6 +64,17 @@ def test_unexpected_error_is_logged_as_error_and_reraised(json_logs):
     assert failed["outcome"] == "unexpected_error"
     assert failed["error_type"] == "RuntimeError"
     assert not by_message(logs, "use_case.succeeded")
+
+
+def test_an_unavailable_store_is_logged_as_warning_and_reraised(json_logs):
+    """Es una caída conocida (reintento o 503), no una falla del código."""
+    with pytest.raises(StoreUnavailableError, match="sin respuesta"):
+        record_event("SKU-1", "secreto", fail_with=StoreUnavailableError("sin respuesta"))
+
+    [failed] = by_message(json_logs(), "use_case.failed")
+    assert failed["level"] == "WARNING"
+    assert failed["outcome"] == "store_unavailable"
+    assert failed["error_type"] == "StoreUnavailableError"
 
 
 def test_arguments_are_never_logged(json_logs):

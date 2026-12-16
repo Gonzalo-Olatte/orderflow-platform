@@ -10,7 +10,7 @@ Contrato del mensaje (lo consume audit-catalog, 3.2):
 - Cuerpo JSON: ``event_id``, ``event_type``, ``event_version``, ``aggregate_id``,
   ``occurred_at`` (ISO 8601), ``position`` y ``payload`` (los campos propios del evento).
   ``position`` es la del outbox: crece con cada evento guardado y da el orden en que ocurrieron
-  los eventos de una orden, aun cuando ``occurred_at`` empata (cancelación y reembolso).
+  los eventos de una orden, aun cuando ``occurred_at`` puede empatar (cancelación y reembolso).
 
 Se publica con ``mandatory``: si ninguna cola está enlazada a la routing key, el broker
 devuelve el mensaje y se trata como falla. Así un evento nunca se marca publicado sin que
