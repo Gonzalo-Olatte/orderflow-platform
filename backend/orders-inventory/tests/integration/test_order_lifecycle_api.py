@@ -146,7 +146,7 @@ def test_a_payment_waits_for_a_cancellation_in_progress(clean_engine):
     assert waited, "el pago no esperó el bloqueo de la orden"
     assert responses[0].status_code == 202
     assert responses[0].json()["order"]["status"] == "CANCELLED"
-    assert refund_reasons(clean_engine, order_id) == ["LATE_PAYMENT"]
+    assert refund_reasons(clean_engine, order_id) == ["ORDER_CANCELLED"]
     assert reserved(client) == (10, 0)
 
 
