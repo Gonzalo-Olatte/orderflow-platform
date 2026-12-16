@@ -190,6 +190,11 @@ def test_a_long_received_value_is_shown_cut():
     assert shown(7) == "7"
 
 
+def test_an_integer_too_long_to_show_is_named_by_its_type():
+    with invalid("El SKU debe ser texto: <int demasiado largo>"):
+        Sku(10**5000)  # type: ignore[arg-type]
+
+
 def test_an_enormous_name_does_not_come_back_whole():
     name = "Z" * 100_000
 

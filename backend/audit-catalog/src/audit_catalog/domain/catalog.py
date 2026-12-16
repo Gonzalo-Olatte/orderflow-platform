@@ -59,7 +59,10 @@ type AttributeValue = str | bool | int | float | tuple[str, ...]
 
 def shown(raw: object) -> str:
     """``repr`` del valor recibido, recortado a ``MAX_SHOWN`` caracteres para los mensajes."""
-    text = repr(raw)
+    try:
+        text = repr(raw)
+    except ValueError:  # un entero de miles de dígitos supera el tope de conversión de Python
+        text = f"<{type(raw).__name__} demasiado largo>"
     return text if len(text) <= MAX_SHOWN else f"{text[: MAX_SHOWN - 1]}…"
 
 

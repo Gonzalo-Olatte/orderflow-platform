@@ -3,7 +3,7 @@
 Reciben valores primitivos (tal como llegan por HTTP) y los convierten en objetos de dominio, así
 que un tenant, un SKU o un atributo inválido termina en ``InvalidCatalogProductError``.
 
-Los cambios siguen un ciclo leer-cambiar-guardar con control de versión: si otro cambio al mismo
+Los cambios siguen un ciclo leer-cambiar-guardar con control de revisión: si otro cambio al mismo
 producto se guardó entre la lectura y la escritura, se vuelve a leer y se aplica otra vez sobre
 lo nuevo, hasta ``MAX_ATTEMPTS`` veces. Ningún cambio pisa a otro y el tope de atributos se
 cumple siempre sobre lo que realmente quedó guardado. Entre un intento y el siguiente se espera

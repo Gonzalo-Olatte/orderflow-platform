@@ -79,7 +79,8 @@ class Run:
         mark = "OK " if ok else "MAL"
         self.failures += not ok
         timing = "" if seconds is None else f" en {seconds:.1f} s"
-        print(f"[{mark}] {title}: {status} (esperado {expected}){timing}")
+        differs = " (el cuerpo cambió)" if status == expected and not ok else ""
+        print(f"[{mark}] {title}: {status} (esperado {expected}){timing}{differs}")
         if body is not None:
             print(f"      {json.dumps(body, ensure_ascii=False)}")
 
