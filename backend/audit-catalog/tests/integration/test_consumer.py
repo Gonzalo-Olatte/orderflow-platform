@@ -19,6 +19,7 @@ from aio_pika.message import IncomingMessage
 from pymongo import MongoClient
 
 from audit_catalog.application.retry import RetryPolicy
+from audit_catalog.application.use_cases.timeline import get_order_timeline
 from audit_catalog.infrastructure.api.health import check_health, mongodb_check, rabbitmq_check
 from audit_catalog.infrastructure.messaging.consumer import connect, consume
 from audit_catalog.infrastructure.messaging.process import run
@@ -152,6 +153,7 @@ class Scenario:
         broker_proxy: TcpProxy,
     ) -> None:
         self._events = mongo[TEST_DATABASE][EVENTS]
+        self.store = MongoEventStore(mongo, TEST_DATABASE)
         self.broker = broker
         self.mongo_proxy = mongo_proxy
         self.broker_proxy = broker_proxy
@@ -205,8 +207,8 @@ RETRY = "events.message.retry_scheduled"
 EXHAUSTED = "events.message.retries_exhausted"
 
 
-def order_event(event_type: str = "OrderCreated") -> dict[str, Any]:
-    return envelope(event_id=str(uuid.uuid4()), event_type=event_type)
+def order_event(event_type: str = "OrderCreated", position: int = 1) -> dict[str, Any]:
+    return envelope(event_id=str(uuid.uuid4()), event_type=event_type, position=position)
 
 
 def stock_event() -> dict[str, Any]:
@@ -278,7 +280,8 @@ def test_starting_with_mongodb_down_queues_the_events_until_it_returns(scenario,
 def test_mongodb_failing_while_running_loses_nothing(scenario, caplog):
     scenario.consumer.start()
     eventually(lambda: seen(caplog, READY) == 1)
-    before, during, after = order_event(), order_event("OrderPaid"), order_event("OrderCancelled")
+    before = order_event("OrderCreated", position=1)
+    during, after = order_event("OrderPaid", position=2), order_event("OrderCancelled", position=3)
     scenario.broker.publish(before)
     eventually(lambda: scenario.stored() == ids(before))
 
@@ -295,6 +298,9 @@ def test_mongodb_failing_while_running_loses_nothing(scenario, caplog):
     assert seen(caplog, UNAVAILABLE) == 0
     assert seen(caplog, EXHAUSTED) == 0
     assert scenario.broker.count(scenario.broker.settings.dead_letter_queue) == 0
+    # Aunque ``during`` se haya registrado al final, la línea de tiempo sigue la posición.
+    timeline = get_order_timeline(scenario.store, "order-1")
+    assert [str(recorded.event.event_id) for recorded in timeline] == ids(before, during, after)
 
 
 def with_retries(scenario: Scenario, policy: RetryPolicy) -> None:

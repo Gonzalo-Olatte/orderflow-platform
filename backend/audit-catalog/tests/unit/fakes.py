@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from audit_catalog.domain.events import AuditEvent
+from audit_catalog.domain.events import AuditEvent, RecordedEvent
 
 EVENT_ID = "12345678-1234-5678-1234-567812345678"
 
@@ -25,6 +25,15 @@ class InMemoryEventStore:
         self.events[event.event_id] = (event, recorded_at)
         return True
 
+    def events_of_order(self, order_id: str) -> list[RecordedEvent]:
+        if self._failures:
+            raise self._failures.pop(0)
+        return [
+            RecordedEvent(event=event, recorded_at=recorded_at)
+            for event, recorded_at in self.events.values()
+            if event.order_id == order_id
+        ]
+
 
 def envelope(**changes: Any) -> dict[str, Any]:
     """Sobre tal como lo publica orders-inventory."""
@@ -34,6 +43,7 @@ def envelope(**changes: Any) -> dict[str, Any]:
         "event_version": 1,
         "aggregate_id": "order-1",
         "occurred_at": "2026-12-14T15:00:00.123456+00:00",
+        "position": 41,
         "payload": {"order_id": "order-1", "total": "9990", "currency": "CLP"},
         **changes,
     }

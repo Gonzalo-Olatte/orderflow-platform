@@ -21,6 +21,7 @@ class RecordEvent:
     event_version: int
     aggregate_id: str
     occurred_at: datetime
+    position: int | None
     payload: Mapping[str, object]
     correlation_id: str | None
 
@@ -40,6 +41,7 @@ def record_event(
         event_version=command.event_version,
         aggregate_id=command.aggregate_id,
         occurred_at=command.occurred_at,
+        position=command.position,
         payload=command.payload,
         correlation_id=command.correlation_id,
     )

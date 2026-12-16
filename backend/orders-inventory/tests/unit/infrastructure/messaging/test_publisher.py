@@ -43,6 +43,7 @@ def test_the_message_carries_the_event_envelope():
         "event_version": 1,
         "aggregate_id": MESSAGE.aggregate_id,
         "occurred_at": "2026-12-11T12:00:30+00:00",
+        "position": 7,
         "payload": {"total": "19980", "currency": "CLP"},
     }
     assert (amqp.message_id, amqp.correlation_id, amqp.type, amqp.app_id) == (

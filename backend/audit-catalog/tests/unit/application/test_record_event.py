@@ -17,6 +17,7 @@ def command(event_type: str = "OrderCreated") -> RecordEvent:
         event_version=1,
         aggregate_id="order-1",
         occurred_at=NOW - timedelta(seconds=1),
+        position=7,
         payload={"order_id": "order-1"},
         correlation_id="req-1",
     )
@@ -35,6 +36,7 @@ def test_a_new_event_is_recorded_with_its_instant():
         1,
     )
     assert (event.order_id, event.occurred_at) == ("order-1", NOW - timedelta(seconds=1))
+    assert event.position == 7
     assert (event.payload, event.correlation_id) == ({"order_id": "order-1"}, "req-1")
 
 
