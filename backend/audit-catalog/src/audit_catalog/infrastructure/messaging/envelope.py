@@ -1,8 +1,10 @@
 """Lectura del sobre JSON que publica orders-inventory.
 
 El cuerpo trae ``event_id``, ``event_type``, ``event_version``, ``aggregate_id``,
-``occurred_at`` (ISO 8601) y ``payload``; ``correlation_id`` viaja solo en las propiedades del
-mensaje. Aquí se comprueba la forma del sobre; las reglas del evento son del dominio.
+``occurred_at`` (ISO 8601), ``position`` y ``payload``; ``correlation_id`` viaja solo en las
+propiedades del mensaje. ``position`` puede faltar: los mensajes publicados antes de que se
+agregara (en la cola, en espera de reintento o en ``.dead``) no la traen.
+Aquí se comprueba la forma del sobre; las reglas del evento son del dominio.
 """
 
 import json
@@ -38,6 +40,12 @@ def _field[T](envelope: dict[str, object], name: str, kind: type[T]) -> T:
     return value
 
 
+def _position(envelope: dict[str, object]) -> int | None:
+    if envelope.get("position") is None:
+        return None
+    return _field(envelope, "position", int)
+
+
 def decode_event(body: bytes, correlation_id: str | None) -> RecordEvent:
     envelope = _load(body)
     event_id = _field(envelope, "event_id", str)
@@ -52,6 +60,7 @@ def decode_event(body: bytes, correlation_id: str | None) -> RecordEvent:
         event_version=_field(envelope, "event_version", int),
         aggregate_id=_field(envelope, "aggregate_id", str),
         occurred_at=parsed_at,
+        position=_position(envelope),
         payload=_field(envelope, "payload", dict),
         correlation_id=correlation_id,
     )

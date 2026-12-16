@@ -8,7 +8,9 @@ Contrato del mensaje (lo consume audit-catalog, 3.2):
 - Propiedades: ``message_id`` = ``event_id``, ``correlation_id``, ``type`` = ``event_type``,
   ``timestamp`` = ``occurred_at``, ``content_type`` JSON y entrega persistente.
 - Cuerpo JSON: ``event_id``, ``event_type``, ``event_version``, ``aggregate_id``,
-  ``occurred_at`` (ISO 8601) y ``payload`` (los campos propios del evento).
+  ``occurred_at`` (ISO 8601), ``position`` y ``payload`` (los campos propios del evento).
+  ``position`` es la del outbox: crece con cada evento guardado y da el orden en que ocurrieron
+  los eventos de una orden, aun cuando ``occurred_at`` empata (cancelación y reembolso).
 
 Se publica con ``mandatory``: si ninguna cola está enlazada a la routing key, el broker
 devuelve el mensaje y se trata como falla. Así un evento nunca se marca publicado sin que
@@ -42,6 +44,7 @@ def to_amqp(message: OutboxMessage) -> aio_pika.Message:
         "event_version": message.event_version,
         "aggregate_id": message.aggregate_id,
         "occurred_at": message.occurred_at.isoformat(),
+        "position": message.position,
         "payload": dict(message.payload),
     }
     return aio_pika.Message(

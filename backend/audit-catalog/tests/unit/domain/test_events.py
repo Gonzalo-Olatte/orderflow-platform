@@ -19,6 +19,7 @@ def event(**changes: Any) -> AuditEvent:
         "event_version": 1,
         "aggregate_id": "order-1",
         "occurred_at": datetime(2026, 12, 14, 15, 0, tzinfo=UTC),
+        "position": 1,
         "payload": {"order_id": "order-1", "total": "9990"},
         "correlation_id": "req-1",
     }
@@ -51,6 +52,8 @@ def test_an_event_cannot_change():
             {"occurred_at": datetime(2026, 12, 14, 15, 0)},
             "El instante del evento debe tener zona horaria",
         ),
+        ({"position": 0}, "La posición del evento debe ser positiva: 0"),
+        ({"position": -3}, "La posición del evento debe ser positiva: -3"),
     ],
 )
 def test_an_invalid_event_is_rejected(changes, message):
@@ -61,3 +64,8 @@ def test_an_invalid_event_is_rejected(changes, message):
 
 def test_later_versions_are_accepted():
     assert event(event_version=2).event_version == 2
+
+
+def test_the_position_is_optional_and_starts_at_one():
+    assert event(position=None).position is None
+    assert event(position=1).position == 1

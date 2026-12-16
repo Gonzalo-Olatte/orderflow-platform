@@ -4,10 +4,16 @@
 orden. ``PRODUCT_EVENTS`` pertenecen a un producto (su agregado es el SKU) y se auditan sin
 orden. Un tipo fuera de ambas listas no se registra: alguien debe decidir antes a qué línea de
 tiempo pertenece.
+
+``position`` es la posición del evento en el outbox de orders-inventory. Los eventos de una orden
+se guardan con la orden bloqueada, así que su ``position`` sigue el orden en que ocurrieron;
+``occurred_at`` no basta, porque dos eventos de la misma transacción (cancelación y reembolso)
+llevan el mismo instante. Los eventos publicados antes de que el mensaje trajera ``position`` no
+la tienen.
 """
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -36,6 +42,7 @@ class AuditEvent:
     event_version: int
     aggregate_id: str
     occurred_at: datetime
+    position: int | None
     payload: Mapping[str, object]
     correlation_id: str | None
 
@@ -50,8 +57,37 @@ class AuditEvent:
             raise InvalidEventError("El evento debe indicar su agregado")
         if self.occurred_at.utcoffset() is None:
             raise InvalidEventError("El instante del evento debe tener zona horaria")
+        if self.position is not None and self.position < 1:
+            raise InvalidEventError(f"La posición del evento debe ser positiva: {self.position}")
 
     @property
     def order_id(self) -> str | None:
         """La orden a cuya línea de tiempo pertenece, o ``None`` si es de un producto."""
         return self.aggregate_id if self.event_type in ORDER_EVENTS else None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RecordedEvent:
+    """Un evento tal como quedó registrado: ``recorded_at`` es cuándo lo guardó la auditoría."""
+
+    event: AuditEvent
+    recorded_at: datetime
+
+
+def chronological(events: Iterable[RecordedEvent]) -> list[RecordedEvent]:
+    """Los eventos en el orden en que ocurrieron.
+
+    Primero los que no traen ``position`` (se publicaron antes de que existiera, así que son
+    anteriores a todos los que sí la traen), por ``occurred_at``; después los demás por
+    ``position``. ``event_id`` desempata a los antiguos con el mismo instante: el resultado
+    siempre es el mismo, aunque en ese caso no se puede saber cuál ocurrió primero.
+    ``recorded_at`` no sirve para ordenar: un evento que esperó un reintento se registra
+    después que los siguientes.
+    """
+
+    def key(recorded: RecordedEvent) -> tuple[int, datetime, str]:
+        event = recorded.event
+        # Sin posición cuenta como 0: las posiciones del outbox empiezan en 1.
+        return (event.position or 0, event.occurred_at, str(event.event_id))
+
+    return sorted(events, key=key)

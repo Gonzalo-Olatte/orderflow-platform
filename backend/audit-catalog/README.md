@@ -74,9 +74,10 @@ acumulan en ella aunque la base esté caída. Si se corta la conexión entre gua
 RabbitMQ vuelve a entregar el mensaje y el índice único evita el segundo registro.
 
 Cada documento guarda el sobre del evento (`event_id`, `event_type`, `event_version`,
-`aggregate_id`, `occurred_at`, `payload`), su `correlation_id`, `recorded_at` y `order_id`, que es
-`null` en los eventos de producto (`StockAdjusted`, `ProductPriceChanged`). MongoDB guarda los
-instantes con precisión de milisegundos.
+`aggregate_id`, `occurred_at`, `position`, `payload`), su `correlation_id`, `recorded_at` y
+`order_id`, que es `null` en los eventos de producto (`StockAdjusted`, `ProductPriceChanged`).
+MongoDB guarda los instantes con precisión de milisegundos. Al arrancar, el consumidor crea los
+índices `uq_events_event_id` (único) y `ix_events_order_id_position`.
 
 Todos los logs de un mensaje llevan `event_id`, `correlation_id` (el mismo identificador que registró
 orders-inventory al publicar) y `retries`, los reintentos que ya lleva: `events.event.recorded`,
@@ -110,10 +111,8 @@ flowchart LR
   confirmación del broker, y después se hace el ack del original. Un corte entre los dos pasos
   entrega el evento dos veces, y el índice único por `event_id` descarta el segundo.
 - **Orden:** un evento que espera su reintento no detiene a los siguientes, así que pueden quedar
-  registrados antes que él. `occurred_at` no basta para reconstruir el orden: al cancelar una orden
-  pagada, `OrderCancelled` y `RefundRequested` pueden tener el mismo instante. El orden exacto es el
-  de `outbox.position` en orders-inventory, que todavía no viaja en el mensaje; la línea de tiempo
-  de auditoría la necesita.
+  registrados antes que él. Por eso la línea de tiempo no se ordena por `recorded_at` sino por
+  `position` (ver [Línea de tiempo de auditoría](#línea-de-tiempo-de-auditoría)).
 - **Causa en `.dead`:** headers `x-audit-dead-reason` (`retries_exhausted` o `unprocessable`),
   `x-audit-dead-error-type`, `x-audit-dead-error` y `x-audit-dead-retries`.
 - **Cambiar las esperas** no choca con las colas existentes, porque la espera va en el nombre. Las
@@ -232,6 +231,167 @@ function Find-Event($id) { docker compose exec mongodb mongosh --quiet -u orderf
    Start-Sleep 3
    Find-Event $after
    ```
+
+## Línea de tiempo de auditoría
+
+`GET /orders/{order_id}/timeline` devuelve los eventos de una orden en el orden en que ocurrieron:
+`OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`, `OrderDelivered`, `OrderReturned`
+y `RefundRequested`. Los eventos de producto no aparecen. Cada evento trae `event_id`,
+`event_type`, `event_version`, `position`, `occurred_at`, `recorded_at`, `correlation_id` y
+`payload`.
+
+```json
+{"order_id": "5f877441-…", "events": [
+  {"position": 49, "event_type": "OrderCancelled", "occurred_at": "2026-12-16T12:31:08.979Z", "...": "..."},
+  {"position": 50, "event_type": "RefundRequested", "occurred_at": "2026-12-16T12:31:08.979Z", "...": "..."}
+]}
+```
+
+**Cómo se ordena.** orders-inventory publica en cada mensaje la `position` de su outbox. Los eventos
+de una orden se guardan con la orden bloqueada, así que su `position` sigue el orden en que
+ocurrieron. `occurred_at` no basta: al cancelar una orden pagada, `OrderCancelled` y
+`RefundRequested` llevan el mismo instante. `recorded_at` tampoco: un evento que esperó un
+reintento se registra después que los siguientes. La regla vive en el dominio
+(`domain/events.py`, `chronological`):
+
+1. Primero los eventos sin `position`, por `occurred_at` y luego por `event_id`. Son los que se
+   publicaron antes de que el mensaje la trajera (siguen pudiendo llegar desde `.dead` o una cola de
+   reintento). El relay publica en orden de `position`, así que son anteriores a todos los que sí la
+   traen. Si dos de ellos empatan en `occurred_at`, el desempate por `event_id` da siempre el mismo
+   resultado, pero no asegura cuál ocurrió primero.
+2. Después los demás, por `position`.
+
+| Respuesta | Cuándo |
+|-----------|--------|
+| 200 | Hay al menos un evento de la orden. |
+| 404 `OrderTimelineNotFoundError` | No hay ninguno. La auditoría no distingue una orden que no existe de una cuyos eventos todavía no llegan. |
+| 503 `StoreUnavailableError` | MongoDB no responde. Ninguna lectura espera más de 2 segundos de MongoDB; el detalle de la falla queda en el log `timeline.store.unavailable`, no en la respuesta. |
+
+Los errores tienen el mismo cuerpo que en orders-inventory: `{"error": "...", "detail": "..."}`. La
+lectura no usa RabbitMQ: con el broker caído la línea de tiempo sigue respondiendo.
+
+### Cómo verificar
+
+En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. Cada proceso va
+en su propia terminal y queda corriendo:
+
+```powershell
+# Terminal 1: infraestructura, esquema, catálogo de ejemplo y API de orders-inventory (puerto 8000)
+docker compose up -d --wait
+cd backend/orders-inventory
+uv run --env-file ../../.env alembic upgrade head
+uv run --env-file ../../.env orders-inventory-seed
+uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory
+```
+
+```powershell
+# Terminal 2: relay del outbox
+cd backend/orders-inventory
+uv run --env-file ../../.env orders-inventory-relay
+```
+
+```powershell
+# Terminal 3: consumidor de auditoría
+cd backend/audit-catalog
+uv run --env-file ../../.env audit-catalog-consumer
+```
+
+```powershell
+# Terminal 4: API de audit-catalog (puerto 8001)
+cd backend/audit-catalog
+uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001
+```
+
+**Terminal 5.** Una función que crea una orden y la paga:
+
+```powershell
+function New-PaidOrder($sku) {
+    $body = @{ items = @(@{ sku = $sku; quantity = 1 }) } | ConvertTo-Json -Depth 3
+    $order = Invoke-RestMethod http://localhost:8000/orders -Method Post -ContentType "application/json" `
+        -Headers @{ "Idempotency-Key" = [guid]::NewGuid().ToString() } -Body $body
+    $id = $order.order_id
+    Invoke-RestMethod "http://localhost:8000/orders/$id/payment" -Method Post -ContentType "application/json" `
+        -Body (@{ token = $id } | ConvertTo-Json) | Out-Null
+    $id
+}
+function Show-Timeline($id) {
+    (Invoke-RestMethod "http://localhost:8001/orders/$id/timeline").events | Format-Table position, event_type, occurred_at
+}
+```
+
+1. **Cancelar una orden pagada.** `OrderCancelled` y `RefundRequested` tienen el mismo
+   `occurred_at` y salen en orden de `position`.
+
+   ```powershell
+   $cancelled = New-PaidOrder "CAP-004"
+   Invoke-RestMethod "http://localhost:8000/orders/$cancelled/cancellation" -Method Post `
+       -ContentType "application/json" -Body '{"reason": "CUSTOMER"}' | Out-Null
+   Start-Sleep 5
+   Show-Timeline $cancelled
+   ```
+
+   ```text
+   position event_type      occurred_at
+   -------- ----------      -----------
+         47 OrderCreated    2026-12-16T12:31:08.862000Z
+         48 OrderPaid       2026-12-16T12:31:08.955000Z
+         49 OrderCancelled  2026-12-16T12:31:08.979000Z
+         50 RefundRequested 2026-12-16T12:31:08.979000Z
+   ```
+
+2. **Despachar, entregar y retractar.** Las posiciones que faltan (53 y 56 en el ejemplo) son
+   `StockAdjusted` del producto, que no forman parte de la línea de tiempo.
+
+   ```powershell
+   $returned = New-PaidOrder "BAG-005"
+   Invoke-RestMethod "http://localhost:8000/orders/$returned/dispatch" -Method Post -ContentType "application/json" `
+       -Body '{"courier": "Chilexpress", "tracking_number": "CX-123"}' | Out-Null
+   Invoke-RestMethod "http://localhost:8000/orders/$returned/deliver" -Method Post | Out-Null
+   Invoke-RestMethod "http://localhost:8000/orders/$returned/retract" -Method Post | Out-Null
+   Start-Sleep 5
+   Show-Timeline $returned
+   ```
+
+   ```text
+   position event_type      occurred_at
+   -------- ----------      -----------
+         51 OrderCreated    2026-12-16T12:31:24.623000Z
+         52 OrderPaid       2026-12-16T12:31:24.688000Z
+         54 OrderDispatched 2026-12-16T12:31:24.707000Z
+         55 OrderDelivered  2026-12-16T12:31:24.724000Z
+         57 OrderReturned   2026-12-16T12:31:24.738000Z
+         58 RefundRequested 2026-12-16T12:31:24.738000Z
+   ```
+
+3. **Orden sin eventos:** 404.
+
+   ```powershell
+   curl.exe -s http://localhost:8001/orders/no-existe/timeline
+   ```
+
+4. **MongoDB caído:** 503 en unos segundos; al volver, la línea de tiempo responde otra vez.
+
+   ```powershell
+   docker compose stop mongodb
+   curl.exe -s -w " %{http_code}`n" "http://localhost:8001/orders/$cancelled/timeline"
+   docker compose up -d --wait mongodb
+   Show-Timeline $cancelled
+   ```
+
+5. **RabbitMQ caído:** la línea de tiempo sigue respondiendo.
+
+   ```powershell
+   docker compose stop rabbitmq
+   Show-Timeline $cancelled
+   docker compose up -d --wait rabbitmq
+   ```
+
+Las pruebas que cubren lo mismo: `tests/contracts/event_reader_contract.py` (el mismo contrato
+contra el doble en memoria y contra MongoDB, con eventos registrados al revés y eventos sin
+`position`), `tests/unit/domain/test_timeline.py`, `tests/integration/test_order_timeline.py`
+(documentos antiguos sin el campo y uso del índice), `tests/integration/test_api_outage.py`
+(MongoDB y RabbitMQ caídos) y `test_mongodb_failing_while_running_loses_nothing` en
+`tests/integration/test_consumer.py` (un evento que espera su reintento queda en su lugar).
 
 ## Calidad
 
