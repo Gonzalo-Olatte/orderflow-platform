@@ -352,6 +352,37 @@ def test_a_rejected_payment_releases_the_stock(clean_engine):
     assert reserved(client) == (10, 0)
 
 
+def test_different_late_payments_at_once_expire_the_order_once(clean_engine):
+    """Tres pagos tardíos distintos a la vez: uno vence la orden y cada uno pide su reembolso."""
+    client = shop(clean_engine)
+    order_id = due_order(clean_engine)
+
+    payments = together(
+        [
+            partial(
+                confirm_payment,
+                SqlAlchemyUnitOfWork(clean_engine),
+                SimulatedWebpay(),
+                ConfirmPayment(order_id=order_id, token=f"{order_id}-tarde-{n}"),
+                lambda: PAY_UNTIL,
+            )
+            for n in range(3)
+        ]
+    )
+
+    assert {payment.result for payment in payments} == {"REFUND_REQUESTED"}
+    assert order_events(clean_engine, order_id) == [
+        "OrderCreated",
+        "OrderCancelled",
+        "RefundRequested",
+        "RefundRequested",
+        "RefundRequested",
+    ]
+    assert refund_reasons(clean_engine, order_id) == ["LATE_PAYMENT"] * 3
+    assert payment_rows(clean_engine) == 3
+    assert reserved(client) == (10, 0)
+
+
 def test_a_late_payment_racing_the_expirer_cancels_the_order_once(clean_engine):
     """Pago tardío contra el job a la vez: los dos quieren vencer la orden.
 

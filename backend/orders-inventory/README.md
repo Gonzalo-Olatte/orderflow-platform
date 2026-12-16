@@ -365,10 +365,12 @@ orden (uno se aplica, cinco piden reembolso), seis veces la misma confirmación 
 pago que espera una cancelación en curso y un pago contra el job de vencimiento, que termina en
 orden pagada o cancelada, nunca en una mezcla.
 
-`tests/integration/test_late_payment_outage.py` repite el pago tardío sin PostgreSQL (falla sin
-dejar nada a medias y el mismo pago se reintenta) y sin RabbitMQ (los eventos esperan en el outbox
-y salen en orden, la cancelación antes que el reembolso). En
-`tests/integration/test_order_lifecycle_api.py`, un pago tardío compite con el job de vencimiento:
+`tests/integration/test_late_payment_outage.py` repite el pago tardío sin PostgreSQL y con la
+conexión cortada al confirmar la transacción (no queda nada a medias y el mismo pago se
+reintenta), y sin RabbitMQ (los eventos esperan en el outbox y salen en orden, la cancelación
+antes que el reembolso). En `tests/integration/test_order_lifecycle_api.py`, tres pagos tardíos
+distintos a la vez vencen la orden una sola vez y piden un reembolso cada uno, y un pago tardío
+compite con el job de vencimiento:
 gane quien gane, la orden se cancela una sola vez y el pago se devuelve una vez.
 
 ### Cómo verificar el pago tardío y el motivo del reembolso

@@ -1,11 +1,12 @@
 """Pago tardío con PostgreSQL o RabbitMQ caídos.
 
-El pago tardío vence la orden y pide el reembolso en la misma transacción. Sin base no queda
-nada a medias y el mismo pago se puede reintentar; sin broker los dos eventos esperan en el
-outbox y salen en su orden cuando el broker vuelve.
+El pago tardío vence la orden y pide el reembolso en la misma transacción. Si la base se cae
+antes o al confirmar esa transacción no queda nada a medias y el mismo pago se puede reintentar;
+sin broker los dos eventos esperan en el outbox y salen en su orden cuando el broker vuelve.
 """
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 from sqlalchemy import create_engine
@@ -47,6 +48,41 @@ def test_a_late_payment_without_database_leaves_nothing_and_can_be_retried(clean
 
     assert (view.result, view.order.status) == ("REFUND_REQUESTED", "CANCELLED")
     assert refund_reasons(clean_engine, order_id) == ["LATE_PAYMENT"]
+    assert reserved_units(clean_engine) == 0
+
+
+class CommitFails(SqlAlchemyUnitOfWork):
+    """La conexión se corta justo al confirmar: todo lo hecho en la transacción se revierte."""
+
+    def commit(self) -> None:
+        raise OperationalError("COMMIT", {}, ConnectionError("server closed the connection"))
+
+
+def payment_order(engine: Any, order_id: str) -> tuple[str, str | None]:
+    order = get_order(SqlAlchemyUnitOfWork(engine), order_id)
+    return order.status, order.cancel_reason
+
+
+def test_a_late_payment_whose_commit_fails_leaves_nothing_and_can_be_retried(clean_engine):
+    """La pasarela ya cobró y la transacción que vence la orden se pierde al confirmar."""
+    order_id = due_order(clean_engine)
+    payment = ConfirmPayment(order_id=order_id, token=f"{order_id}-tarde")
+
+    with pytest.raises(OperationalError):
+        confirm_payment(CommitFails(clean_engine), SimulatedWebpay(), payment, lambda: PAY_UNTIL)
+
+    assert payment_order(clean_engine, order_id) == ("PENDING_PAYMENT", None)
+    assert order_events(clean_engine, order_id) == ["OrderCreated"]
+    assert reserved_units(clean_engine) == 1
+
+    view = pay_late(clean_engine, order_id)
+
+    assert (view.result, view.order.cancel_reason) == ("REFUND_REQUESTED", "PAYMENT_EXPIRED")
+    assert order_events(clean_engine, order_id) == [
+        "OrderCreated",
+        "OrderCancelled",
+        "RefundRequested",
+    ]
     assert reserved_units(clean_engine) == 0
 
 

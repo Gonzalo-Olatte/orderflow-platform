@@ -165,7 +165,7 @@ def test_a_late_payment_expires_the_order_and_asks_for_a_refund_once(uow, store,
     assert stock(store, MUG) == (3, 0)
 
 
-def test_a_payment_in_time_leaves_the_order_waiting_for_it(uow, store, gateway, order_id):
+def test_a_payment_one_second_before_the_deadline_is_accepted(uow, store, gateway, order_id):
     """Un segundo antes del plazo se acepta: el vencimiento empieza justo en ``pay_until``."""
     just_in_time = NOW + POLICY.payment_window - timedelta(seconds=1)
 
