@@ -15,6 +15,7 @@ orderflow-platform/
 ├── backend/                Servicios del backend (uno por proyecto Python)
 │   ├── orders-inventory/   Núcleo transaccional · FastAPI + PostgreSQL
 │   └── audit-catalog/      Auditoría y catálogo · FastAPI + MongoDB
+├── e2e/                    Prueba de extremo a extremo de los dos servicios juntos
 ├── frontend/               Panel web · Angular + TypeScript
 ├── docs/
 │   └── adr/                Decisiones de arquitectura
@@ -77,11 +78,12 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make consume`          | Registra en MongoDB los eventos que llegan a RabbitMQ, una sola vez cada uno. |
 | `make relay`            | Publica en RabbitMQ los eventos pendientes del outbox.                   |
 | `make expire`           | Vence las órdenes impagas y libera su stock (admite varias instancias).  |
-| `make lint`             | Ruff (lint y formato) y mypy en cada servicio.                           |
+| `make lint`             | Ruff (lint y formato) y mypy en cada servicio y en `e2e/`.               |
 | `make format`           | Aplica las correcciones automáticas de Ruff y formatea el código.        |
 | `make test`             | Gate completo: unit + integración con cobertura 100% (requiere `make up`). |
 | `make test-unit`        | Solo pruebas unitarias en memoria.                                       |
 | `make test-integration` | Solo pruebas contra los servicios reales (requiere `make up`).           |
+| `make e2e`              | Crea y cancela una orden con los procesos reales de ambos servicios y verifica su línea de tiempo, también con PostgreSQL, RabbitMQ y MongoDB caídos (requiere `make up`). |
 | `make mutation`         | Mutation testing del dominio de cada servicio; falla si sobrevive un mutante. |
 
 `make` sin argumentos muestra esta lista. Cada comando se detiene en el primer servicio que falla.
@@ -124,6 +126,12 @@ Y desde `backend/audit-catalog`:
 ```bash
 uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001  # make audit-api
 uv run --env-file ../../.env audit-catalog-consumer          # make consume
+```
+
+Y desde `e2e/` (levanta por su cuenta los procesos de ambos servicios):
+
+```bash
+uv run --env-file ../.env pytest                             # make e2e
 ```
 
 Un valor con `#`, `$` o espacios va entre comillas simples en `.env`: `POSTGRES_PASSWORD='a#b$c'`.

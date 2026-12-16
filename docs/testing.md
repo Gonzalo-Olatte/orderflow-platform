@@ -16,6 +16,7 @@ Ningún cambio entra a `development`, ni se promueve `development` → `QA` → 
 | Pytest unitario + integración          | Todas las pruebas en verde contra servicios reales.                 |
 | Cobertura                              | **100%** de líneas y ramas (`--cov-branch`, `fail_under = 100`).    |
 | Mutation testing del dominio           | Ningún mutante del dominio de los dos servicios sobrevive.          |
+| Extremo a extremo                      | Las pruebas de `e2e/` en verde con los procesos reales de ambos servicios. |
 | Frontend (cuando exista)               | `ng test` headless con 100% de cobertura y `ng build`.              |
 
 El check agregador `CI` falla si falla cualquier job; es el que exige la protección de ramas.
@@ -26,6 +27,7 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
 |---------------|----------------------|---------------------------------------------------------------------|
 | `unit`        | `tests/unit/`        | En memoria, sin red ni base de datos. Dominio y casos de uso.       |
 | `integration` | `tests/integration/` | Contra PostgreSQL, MongoDB y RabbitMQ reales (adaptadores, API).    |
+| `e2e`         | `e2e/tests/`         | Los dos servicios juntos, cada uno en sus procesos reales.          |
 
 - El marcador se asigna solo según la carpeta (`tests/conftest.py`). Un test fuera de esas dos
   carpetas detiene la ejecución.
@@ -47,6 +49,18 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
   no vuelve antes de agotar los reintentos, el evento debe quedar en la cola `.dead` con su causa.
 - **Contrato de eventos** (`audit-catalog/tests/unit/contracts/`): los tipos que registra
   audit-catalog son los que publica orders-inventory; agregar uno en un solo lado falla.
+
+- **Extremo a extremo** (`e2e/`, `make e2e`): proyecto uv aparte que levanta los cuatro procesos
+  reales (API y relay de orders-inventory, consumidor y API de audit-catalog) sobre la
+  infraestructura de `docker-compose.yml`, cada uno con el intérprete de su servicio. Cada prueba usa
+  su propia base de PostgreSQL (migrada con Alembic), su base de MongoDB, su exchange y su cola, y
+  los borra al terminar. Crea y cancela una orden por HTTP y espera que la línea de tiempo de
+  audit-catalog sea exactamente lo que orders-inventory dejó en su outbox para esa orden (ids, tipos,
+  orden, `correlation_id` y payload), sin duplicados aunque el cliente reintente con la misma
+  `Idempotency-Key`. Una segunda prueba corta, con proxies TCP, PostgreSQL de la API (responde 500 sin
+  crear nada), PostgreSQL del relay, RabbitMQ y MongoDB: la orden se crea y cancela igual, los
+  eventos esperan en el outbox, la auditoría responde 503 mientras MongoDB no está, y al volver todo
+  la línea de tiempo se completa sin pérdidas ni duplicados y sin que se caiga ningún proceso. No mide cobertura: no tiene código propio.
 
 Más adelante se suma, dentro del marcador `integration`:
 
