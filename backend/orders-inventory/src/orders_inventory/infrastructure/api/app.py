@@ -31,8 +31,9 @@ Toda petición que no se puede cumplir responde `{"error": tipo, "detail": mensa
 Comprar un carrito con precios desactualizados responde 409 con la lista de cambios en `changes`.
 
 El pago usa una pasarela simulada con la forma del *commit* de Webpay, solo para desarrollo
-y demostración. Un pago tardío o duplicado responde 202: la orden no cambia y se pide devolver
-ese pago (`RefundRequested`).
+y demostración. Un pago que no se puede aplicar (tardío, sobre una orden
+cancelada o duplicado) responde 202 y se pide devolverlo (`RefundRequested`); si llegó tarde a una
+orden que esperaba el pago, además la vence y libera su reserva.
 """
 
 

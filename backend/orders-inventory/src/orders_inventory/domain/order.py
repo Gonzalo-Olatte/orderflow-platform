@@ -155,8 +155,8 @@ class PaymentOutcome(StrEnum):
     """Qué pasó con una confirmación de pago recibida desde la pasarela.
 
     ACCEPTED: la orden quedó pagada. ALREADY_APPLIED: la misma confirmación llegó otra vez y
-    no cambia nada. REFUND_REQUESTED: el pago no se puede aplicar (llegó tarde o la orden ya
-    estaba pagada con otro) y se pide devolverlo.
+    no cambia nada. REFUND_REQUESTED: el pago no se puede aplicar (llegó tarde, la orden ya
+    estaba cancelada o pagada con otro) y se pide devolverlo.
     """
 
     ACCEPTED = "ACCEPTED"

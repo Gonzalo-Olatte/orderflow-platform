@@ -304,9 +304,10 @@ cliente) y el instante actual llega como parámetro, siempre con zona horaria.
 | `RETURNED`          | Devuelta por derecho a retracto              | Reingresado          |
 | `CANCELLED`         | Pago rechazado o vencido, cliente o tienda   | Liberado             |
 
-- **Pago:** se acepta mientras la orden espera el pago y antes de `pay_until`. Un pago que llega
-  tarde, o un segundo pago sobre una orden ya pagada, no cambia el estado y pide su reembolso
-  (`RefundRequested`). Repetir la confirmación del pago ya aplicado no hace nada; descartar
+- **Pago:** se acepta mientras la orden espera el pago y antes de `pay_until`. Si no, pide su
+  reembolso (`RefundRequested`) con el motivo de por qué no se aplicó: `LATE_PAYMENT` si llegó
+  con el plazo vencido (o la orden ya se había vencido), `ORDER_CANCELLED` si llegó a tiempo a
+  una orden cancelada por otra razón y `DUPLICATE_PAYMENT` si la orden ya tenía otro pago. Repetir la confirmación del pago ya aplicado no hace nada; descartar
   reintentos de un pago devuelto le corresponde a la capa de aplicación (por referencia de pago).
 - **Cancelación:** desde `PENDING_PAYMENT` o `AWAITING_DISPATCH`; si la orden estaba pagada,
   también pide el reembolso.
@@ -339,8 +340,13 @@ toma la referencia (bloqueo de asesoría, como la `Idempotency-Key`), bloquea la
 la confirmación en `payments`:
 
 - aprobado a tiempo: 200 `ACCEPTED`, la orden queda `AWAITING_DISPATCH` (`OrderPaid`);
-- aprobado tarde, o sobre una orden ya pagada con otra referencia: 202 `REFUND_REQUESTED`, la
-  orden no cambia y se registra `RefundRequested`;
+- aprobado tarde sobre una orden que esperaba el pago: 202 `REFUND_REQUESTED`. Igual que un
+  rechazo tardío, la orden se vence en la misma transacción (`CANCELLED`, `PAYMENT_EXPIRED`) y
+  libera su reserva sin esperar al job; después se registra `RefundRequested(LATE_PAYMENT)`, así
+  la línea de tiempo muestra la cancelación antes que el reembolso;
+- aprobado sobre una orden ya cancelada, o ya pagada con otra referencia: 202
+  `REFUND_REQUESTED`, la orden no cambia y se registra `RefundRequested` (`LATE_PAYMENT`,
+  `ORDER_CANCELLED` o `DUPLICATE_PAYMENT`, como en las reglas del dominio);
 - rechazado: 200 `REJECTED`, registrado con monto 0. Si la orden esperaba el pago, se cancela y
   libera su reserva (`PAYMENT_REJECTED`, o `PAYMENT_EXPIRED` si el plazo ya había pasado); otro
   intento de pago requiere una orden nueva;
@@ -357,6 +363,80 @@ de esta tarea.
 orden (uno se aplica, cinco piden reembolso), seis veces la misma confirmación (un solo pago), un
 pago que espera una cancelación en curso y un pago contra el job de vencimiento, que termina en
 orden pagada o cancelada, nunca en una mezcla.
+
+`tests/integration/test_late_payment_outage.py` repite el pago tardío sin PostgreSQL (falla sin
+dejar nada a medias y el mismo pago se reintenta) y sin RabbitMQ (los eventos esperan en el outbox
+y salen en orden, la cancelación antes que el reembolso). En
+`tests/integration/test_order_lifecycle_api.py`, un pago tardío compite con el job de vencimiento:
+gane quien gane, la orden se cancela una sola vez y el pago se devuelve una vez.
+
+### Cómo verificar el pago tardío y el motivo del reembolso
+
+En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. El plazo de pago
+baja a 1 minuto y el job de vencimiento (`orders-inventory-expirer`) **no** debe estar corriendo,
+así se ve que es el pago el que vence la orden.
+
+**Terminal 1**, la API en el puerto 8000:
+
+```powershell
+docker compose up -d --wait postgres rabbitmq
+cd backend/orders-inventory
+uv run --env-file ../../.env alembic upgrade head
+uv run --env-file ../../.env orders-inventory-seed
+$env:ORDER_PAYMENT_WINDOW_MINUTES = "1"
+uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory
+```
+
+**Terminal 2**, funciones para crear una orden, pagarla y leer sus eventos del outbox:
+
+```powershell
+$api = "http://localhost:8000"
+function New-Order {
+    $body = @{ items = @(@{ sku = "MUG-003"; quantity = 2 }) } | ConvertTo-Json -Depth 3
+    (Invoke-RestMethod "$api/orders" -Method Post -ContentType "application/json" -Headers @{ "Idempotency-Key" = [guid]::NewGuid() } -Body $body).order_id
+}
+function Send-Payment($id) {
+    Invoke-RestMethod "$api/orders/$id/payment" -Method Post -ContentType "application/json" -Body (@{ token = "$id-tbk" } | ConvertTo-Json)
+}
+function Show-Events($id) {
+    docker compose exec postgres psql -U orderflow -d orders_inventory -c "SELECT position, event_type, payload->>'reason' AS reason FROM outbox WHERE aggregate_id = '$id' ORDER BY position"
+}
+function Show-Mugs { Invoke-RestMethod "$api/products/MUG-003" | Select-Object sku, on_hand, reserved }
+```
+
+1. **Pago aprobado después del plazo.** Responde `REFUND_REQUESTED` con la orden ya `CANCELLED`
+   por `PAYMENT_EXPIRED`, las 2 tazas vuelven a estar disponibles y el outbox muestra
+   `OrderCreated`, `OrderCancelled` (`PAYMENT_EXPIRED`) y `RefundRequested` (`LATE_PAYMENT`), en ese
+   orden.
+
+   ```powershell
+   $late = New-Order
+   Show-Mugs
+   Start-Sleep 65
+   $payment = Send-Payment $late
+   $payment.result; $payment.order.status; $payment.order.cancel_reason
+   Show-Mugs
+   Show-Events $late
+   ```
+
+2. **Pago a tiempo sobre una orden cancelada por el cliente.** Responde `REFUND_REQUESTED`, la
+   orden sigue cancelada por `CUSTOMER` y el reembolso dice `ORDER_CANCELLED`, no `LATE_PAYMENT`.
+
+   ```powershell
+   $cancelled = New-Order
+   $cancel = Invoke-RestMethod "$api/orders/$cancelled/cancellation" -Method Post -ContentType "application/json" -Body '{"reason": "CUSTOMER"}'
+   $cancel.status; $cancel.cancel_reason
+   (Send-Payment $cancelled).result
+   Show-Events $cancelled
+   ```
+
+3. **El mismo pago otra vez** devuelve lo registrado sin pedir otro reembolso: `Show-Events` sigue
+   con un solo `RefundRequested`.
+
+   ```powershell
+   (Send-Payment $late).result
+   Show-Events $late
+   ```
 
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,
 `OrderDelivered`, `OrderReturned`, `RefundRequested` y `StockAdjusted` (cada cambio de existencias:
