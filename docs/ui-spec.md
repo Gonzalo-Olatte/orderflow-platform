@@ -207,7 +207,7 @@ Reglas del contrato:
 - **Indicadores** arriba de cada lista: el catálogo muestra unidades disponibles, reservadas,
   productos con pocas unidades y sin stock.
 - **Contenido:** ancho máximo 1200 px; en pantallas de menos de 760 px las tablas pasan a tarjetas
-  apiladas y la navegación a un menú.
+  apiladas.
 - **Avisos breves (toast):** abajo a la derecha, 5 s, para confirmaciones ("Stock ajustado") y
   errores que no bloquean la vista.
 - **Diálogos:** para confirmar acciones irreversibles (cancelar, retracto) y para formularios cortos
@@ -354,7 +354,7 @@ se mantiene.
 - **409 `PaymentConflictError`** (la referencia de pago ya se registró o es de otra orden): "Este
   pago no corresponde a la orden o ya fue registrado" y recarga del detalle.
 
-### 5.6 Línea de tiempo de auditoría (`/ordenes/:id/auditoria`)
+### 5.6 Línea de tiempo de auditoría (`/auditoria` y `/ordenes/:id/auditoria`)
 
 - `/auditoria` (entrada "Auditoría" de la barra lateral) muestra un buscador por número de orden y
   las últimas órdenes vistas en esta sesión; elegir una navega a `/ordenes/:id/auditoria`.
