@@ -9,7 +9,7 @@ from audit_catalog.application.ports import StoreUnavailableError
 from audit_catalog.domain.events import AuditEvent
 from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.observability.json_logging import configure_logging
-from tests.unit.fakes import InMemoryEventStore
+from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore
 
 ORDER = "9b2f7c1e-0000-4000-8000-000000000042"
 AT = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
@@ -20,7 +20,7 @@ async def answers() -> None:
 
 
 def api(store: InMemoryEventStore) -> TestClient:
-    return TestClient(create_app({"mongodb": answers}, store))
+    return TestClient(create_app({"mongodb": answers}, store, InMemoryCatalog()))
 
 
 def event(event_type: str, position: int | None, event_id: int) -> AuditEvent:

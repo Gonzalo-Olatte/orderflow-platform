@@ -3,6 +3,7 @@
 from datetime import datetime
 from typing import Protocol
 
+from audit_catalog.domain.catalog import CatalogProduct, Sku, TenantId
 from audit_catalog.domain.events import AuditEvent, RecordedEvent
 
 
@@ -30,4 +31,36 @@ class OrderEventReader(Protocol):
 
         Lanza ``StoreUnavailableError`` si el almacén no responde.
         """
+        ...
+
+
+class CatalogRepository(Protocol):
+    """Productos del catálogo, únicos por tenant y SKU.
+
+    Todos los métodos lanzan ``StoreUnavailableError`` si el almacén no responde.
+    """
+
+    def get(self, tenant: TenantId, sku: Sku) -> CatalogProduct | None:
+        """El producto con su ``revision`` guardada, o ``None`` si no está."""
+        ...
+
+    def add(self, product: CatalogProduct) -> bool:
+        """Lo guarda con una ``revision`` nueva; ``False`` si el tenant ya tiene ese SKU."""
+        ...
+
+    def update(self, product: CatalogProduct) -> bool:
+        """Guarda sus atributos si la revisión guardada sigue siendo ``product.revision``.
+
+        Cada escritura deja una revisión que nunca se repite, tampoco si el producto se borra y se
+        crea de nuevo. ``False`` si otro cambio se guardó antes o el producto ya no es el que se
+        leyó: nada cambia.
+        """
+        ...
+
+    def remove(self, tenant: TenantId, sku: Sku) -> bool:
+        """Lo quita del catálogo; ``False`` si no estaba."""
+        ...
+
+    def page(self, tenant: TenantId, after: Sku | None, limit: int) -> list[CatalogProduct]:
+        """Hasta ``limit`` productos del tenant por orden de SKU, los siguientes a ``after``."""
         ...

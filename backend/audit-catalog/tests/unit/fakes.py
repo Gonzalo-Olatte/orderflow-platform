@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from audit_catalog.domain.catalog import CatalogProduct, Sku, TenantId
 from audit_catalog.domain.events import AuditEvent, RecordedEvent
 
 EVENT_ID = "12345678-1234-5678-1234-567812345678"
@@ -33,6 +34,70 @@ class InMemoryEventStore:
             for event, recorded_at in self.events.values()
             if event.order_id == order_id
         ]
+
+
+class InMemoryCatalog:
+    """Implementa ``CatalogRepository``.
+
+    ``failures`` son las excepciones de las próximas operaciones. ``concurrent_writes`` simula
+    que otro proceso guarda el mismo producto justo antes de cada uno de los próximos ``update``.
+    Las revisiones salen de un contador que nunca se reinicia, ni al borrar.
+    """
+
+    def __init__(self, *failures: Exception) -> None:
+        self.products: dict[tuple[str, str], tuple[dict[str, Any], str]] = {}
+        self.concurrent_writes = 0
+        self.writes = 0
+        self._failures = list(failures)
+
+    def _fail(self) -> None:
+        if self._failures:
+            raise self._failures.pop(0)
+
+    def _revision(self) -> str:
+        self.writes += 1
+        return f"r{self.writes}"
+
+    def get(self, tenant: TenantId, sku: Sku) -> CatalogProduct | None:
+        self._fail()
+        stored = self.products.get((str(tenant), str(sku)))
+        if stored is None:
+            return None
+        attributes, revision = stored
+        return CatalogProduct(tenant, sku, attributes, revision=revision)
+
+    def add(self, product: CatalogProduct) -> bool:
+        self._fail()
+        key = (str(product.tenant), str(product.sku))
+        if key in self.products:
+            return False
+        self.products[key] = (dict(product.attributes), self._revision())
+        return True
+
+    def update(self, product: CatalogProduct) -> bool:
+        self._fail()
+        key = (str(product.tenant), str(product.sku))
+        if self.concurrent_writes and key in self.products:
+            self.concurrent_writes -= 1
+            self.products[key] = (self.products[key][0], self._revision())
+        stored = self.products.get(key)
+        if stored is None or stored[1] != product.revision:
+            return False
+        self.products[key] = (dict(product.attributes), self._revision())
+        return True
+
+    def remove(self, tenant: TenantId, sku: Sku) -> bool:
+        self._fail()
+        return self.products.pop((str(tenant), str(sku)), None) is not None
+
+    def page(self, tenant: TenantId, after: Sku | None, limit: int) -> list[CatalogProduct]:
+        self._fail()
+        skus = sorted(
+            sku
+            for owner, sku in self.products
+            if owner == str(tenant) and (after is None or sku > str(after))
+        )
+        return [p for sku in skus[:limit] if (p := self.get(tenant, Sku(sku))) is not None]
 
 
 def envelope(**changes: Any) -> dict[str, Any]:
