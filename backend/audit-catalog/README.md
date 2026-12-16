@@ -17,6 +17,9 @@ El código vive en `src/audit_catalog/` (src layout estándar de Python) y se im
 | `application/`    | Casos de uso que dependen solo de puertos; identificador de correlación.     |
 | `infrastructure/` | Adaptadores: API FastAPI, logs JSON, MongoDB y el consumidor RabbitMQ.       |
 
+`scripts/` guarda herramientas de verificación manual (ver
+[Catálogo con atributos dinámicos](#catálogo-con-atributos-dinámicos)); no forman parte del servicio.
+
 Dos pruebas de arquitectura (`tests/unit/architecture/`) hacen cumplir los límites:
 
 - **`test_domain_purity.py`:** el dominio solo importa la librería estándar y a sí mismo, sin
@@ -403,6 +406,111 @@ contra el doble en memoria y contra MongoDB, con eventos registrados al revés y
 (documentos antiguos sin el campo y uso del índice), `tests/integration/test_api_outage.py`
 (MongoDB y RabbitMQ caídos) y `test_mongodb_failing_while_running_loses_nothing` en
 `tests/integration/test_consumer.py` (un evento que espera su reintento queda en su lugar).
+
+## Catálogo con atributos dinámicos
+
+Cada producto del catálogo guarda atributos libres (color, talla, garantía…) que el negocio define
+sobre la marcha, sin un esquema fijo ni migraciones. Las reglas viven en el dominio
+(`domain/catalog.py`):
+
+| Regla | Detalle |
+|-------|---------|
+| Nombre | Minúsculas, dígitos y `_`, empieza con una letra, hasta 40 caracteres. Nunca trae `.`, `$` ni caracteres nulos, que MongoDB interpretaría como rutas u operadores. |
+| Reservados | `sku`, `price`, `currency` y `stock` los administra orders-inventory; el catálogo no guarda una segunda copia del precio ni de su moneda. |
+| Valor | Texto (1 a 500 caracteres, sin espacios a los extremos), entero (±9007199254740991, lo que JavaScript representa sin perder precisión), decimal finito, booleano o lista de 1 a 20 textos. Un booleano nunca se toma como número, y cada valor vuelve con su tipo: `true`, `1`, `1.5` y `"1"` son distintos. |
+| Límite | Hasta 50 atributos por producto. |
+| SKU | El mismo formato que orders-inventory (3 a 32 mayúsculas, dígitos o guiones); se acepta en minúsculas. |
+
+| Ruta | Qué hace | Errores |
+|------|----------|---------|
+| `POST /catalog/products` | Agrega un SKU con sus atributos iniciales (pueden ser ninguno). 201. | 409 si ya está |
+| `GET /catalog/products?limit=&after=` | Lista por orden de SKU, de a `limit` (1 a 100, 50 por defecto); `next_after` pide la página siguiente. | |
+| `GET /catalog/products/{sku}` | El producto y sus atributos, ordenados por nombre. | 404 |
+| `PUT /catalog/products/{sku}/attributes` | Deja exactamente los atributos enviados. | 404, 409 |
+| `PATCH /catalog/products/{sku}/attributes` | Agrega o cambia los enviados y quita los que vienen en `null`. | 404, 409 |
+| `DELETE /catalog/products/{sku}/attributes/{name}` | Quita un atributo. 204. | 404 si no lo tiene |
+| `DELETE /catalog/products/{sku}` | Quita el SKU del catálogo. 204. | 404 |
+
+Todas responden 422 si algo no cumple las reglas o el esquema y 503 si MongoDB no responde (el
+detalle queda en el log `catalog.store.unavailable`, `WARNING`), con el mismo cuerpo
+`{"error", "detail"}` que el resto de la API. No usan RabbitMQ: con el broker caído el catálogo
+sigue funcionando.
+
+```json
+{"sku": "TSH-001", "attributes": {"apto_lavadora": true, "color": "rojo", "tallas": ["S", "M", "L"]}}
+```
+
+**Tenant.** Cada tenant tiene su propio catálogo: el mismo SKU puede estar en dos tenants con
+atributos distintos. La plataforma todavía no identifica al tenant de una petición, así que la
+API usa siempre `default`. Lo resuelve una sola dependencia (`current_tenant` en
+`infrastructure/api/catalog.py`): cuando exista la identificación del tenant se cambia solo ella.
+
+**En MongoDB.** Colección `catalog`, un documento por producto, con `_id` = `<tenant>/<SKU>`:
+
+```json
+{"_id": "default/TSH-001", "tenant_id": "default", "sku": "TSH-001", "version": 3,
+ "attributes": {"color": "rojo", "tallas": ["S", "M", "L"]}}
+```
+
+- La unicidad por tenant y SKU la da el índice de `_id`, que MongoDB crea siempre: no depende de
+  crear índices al arrancar, así que la API sigue arrancando con MongoDB caído.
+- Las páginas de un tenant se leen por el mismo índice, ya ordenadas por SKU.
+- **Cambios simultáneos:** cada cambio lee el producto, lo valida en el dominio y lo guarda solo si
+  `version` no cambió entretanto. Si cambió, espera un tiempo al azar, vuelve a leer y aplica el
+  cambio sobre lo nuevo, hasta 10 veces; después responde 409 `CatalogUpdateConflictError` sin
+  cambiar nada. Así ningún cambio pisa a otro y el tope de 50 atributos se cumple siempre.
+
+### Cómo verificar
+
+En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. Un solo comando
+levanta MongoDB y RabbitMQ (y espera a que estén sanos), arranca la API de audit-catalog en un
+puerto libre y recorre el catálogo:
+
+```powershell
+make verify-catalog
+```
+
+Sin `make` (por ejemplo, en Windows), los mismos dos pasos:
+
+```powershell
+docker compose up -d --wait
+cd backend/audit-catalog; uv run --env-file ../../.env python -m scripts.verify_catalog
+```
+
+La API se conecta a MongoDB y a RabbitMQ a través de dos proxys TCP que el recorrido corta y
+restablece: así simula cada caída sin detener los contenedores, que pueden estar en uso. Trabaja
+en su propia base, `audit_catalog_verificacion`, que borra al empezar y al terminar. Cada paso
+muestra la respuesta y si era la esperada; termina con `Todo como se esperaba.` o con código 1:
+
+```text
+[OK ] Crear el producto con sus atributos: 201 (esperado 201)
+[OK ] Crear el mismo SKU otra vez: 409 (esperado 409)
+[OK ] Cambiar, agregar y quitar (null): 200 (esperado 200)
+[OK ] Quitar un atributo: 204 (esperado 204)
+[OK ] Leer el producto: 200 (esperado 200)
+[OK ] Listar el catálogo: 200 (esperado 200)
+[OK ] Atributo reservado (precio): 422 (esperado 422)
+[OK ] Objeto anidado: 422 (esperado 422)
+[OK ] Nombre con punto: 422 (esperado 422)
+[OK ] Entero fuera de rango: 422 (esperado 422)
+[OK ] Leer con MongoDB caído: 503 (esperado 503) en 2.0 s
+[OK ] Cambiar con MongoDB caído: 503 (esperado 503)
+[OK ] Health con MongoDB caído: 200 (esperado 200)
+[OK ] Leer al volver MongoDB (nada cambió): 200 (esperado 200)
+[OK ] Cambiar con RabbitMQ caído: 200 (esperado 200)
+[OK ] Health con RabbitMQ caído: 200 (esperado 200)
+[OK ] Borrar el producto: 204 (esperado 204)
+[OK ] Leer el producto borrado: 404 (esperado 404)
+```
+
+(La salida real muestra además, bajo cada paso, el cuerpo de la respuesta.)
+
+Las pruebas que cubren lo mismo: `tests/unit/domain/test_catalog.py` (reglas, con mensajes
+exactos y mutation testing), `tests/contracts/catalog_repository_contract.py` (el mismo contrato
+contra el doble en memoria y contra MongoDB, incluidos los tipos de cada valor y tenants con nombres
+parecidos), `tests/integration/test_catalog_store.py` (unicidad en una base recién creada, uso del
+índice y dos escritores simultáneos que no se pisan) y `tests/integration/test_api_outage.py`
+(MongoDB que se cae con la API en marcha y vuelve, y RabbitMQ caído).
 
 ## Calidad
 

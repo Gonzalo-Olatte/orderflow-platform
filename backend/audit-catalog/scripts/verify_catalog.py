@@ -1,0 +1,216 @@
+"""Recorrido de verificación del catálogo con atributos dinámicos (``make verify-catalog``).
+
+Levanta la API de audit-catalog en un puerto libre, dentro de este mismo proceso, conectada a
+MongoDB y RabbitMQ a través de dos proxys TCP que se pueden cortar: así simula la caída de cada
+servicio sin detener sus contenedores (que pueden estar usando otros procesos). Usa su propia
+base, ``<MONGO_DB>_verificacion``, que borra al empezar y al terminar.
+
+Cada paso muestra lo que respondió la API y si era lo esperado; termina con código 1 si alguno no
+lo fue. Se ejecuta desde ``backend/audit-catalog`` con
+``uv run --env-file ../../.env python -m scripts.verify_catalog``.
+"""
+
+import contextlib
+import io
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import uvicorn
+
+from audit_catalog.infrastructure.api.app import create_app
+from audit_catalog.infrastructure.messaging.settings import rabbitmq_settings
+from audit_catalog.infrastructure.observability.json_logging import configure_logging
+from audit_catalog.infrastructure.persistence.event_store import create_client
+from audit_catalog.infrastructure.persistence.settings import mongo_settings
+from tests.integration.proxy import TcpProxy
+
+SKU = "TSH-001"
+
+type Answer = tuple[int, Any]
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+class Api:
+    def __init__(self, port: int) -> None:
+        self.base = f"http://127.0.0.1:{port}"
+
+    def call(self, method: str, path: str, body: object = None) -> Answer:
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(
+            self.base + path, data=data, method=method, headers={"Content-Type": "application/json"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                raw = response.read()
+                status = response.status
+        except urllib.error.HTTPError as error:
+            raw, status = error.read(), error.code
+        return status, json.loads(raw) if raw else None
+
+
+class Run:
+    def __init__(self) -> None:
+        self.failures = 0
+
+    def step(self, title: str, expected: int, answer: Answer, seconds: float | None = None) -> None:
+        status, body = answer
+        mark = "OK " if status == expected else "MAL"
+        self.failures += status != expected
+        timing = "" if seconds is None else f" en {seconds:.1f} s"
+        print(f"[{mark}] {title}: {status} (esperado {expected}){timing}")
+        if body is not None:
+            print(f"      {json.dumps(body, ensure_ascii=False)}")
+
+
+def until(request: Callable[[], Answer], status: int, timeout: float = 30) -> Answer:
+    deadline = time.monotonic() + timeout
+    while (answer := request())[0] != status and time.monotonic() < deadline:
+        time.sleep(0.5)
+    return answer
+
+
+def timed(request: Callable[[], Answer]) -> tuple[Answer, float]:
+    started = time.monotonic()
+    answer = request()
+    return answer, time.monotonic() - started
+
+
+@contextlib.contextmanager
+def serving(port: int) -> Iterator[None]:
+    """La API en un hilo de este proceso; sus logs JSON van a un búfer, no a la pantalla."""
+    app = create_app()
+    configure_logging("WARNING", io.StringIO())
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started:
+        if not thread.is_alive() or time.monotonic() > deadline:
+            sys.exit("La API no arrancó")
+        time.sleep(0.1)
+    try:
+        yield
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
+    run = Run()
+    products, product = "/catalog/products", f"/catalog/products/{SKU}"
+    attributes = {"color": "azul", "tallas": ["S", "M", "L"], "garantia_meses": 12}
+
+    print("\n== CRUD de atributos libres ==")
+    created = api.call("POST", products, {"sku": SKU.lower(), "attributes": attributes})
+    run.step("Crear el producto con sus atributos", 201, created)
+    run.step("Crear el mismo SKU otra vez", 409, api.call("POST", products, {"sku": SKU}))
+    changes = {"color": "rojo", "garantia_meses": None, "peso_kg": 0.2, "apto_lavadora": True}
+    run.step(
+        "Cambiar, agregar y quitar (null)",
+        200,
+        api.call("PATCH", f"{product}/attributes", {"attributes": changes}),
+    )
+    run.step("Quitar un atributo", 204, api.call("DELETE", f"{product}/attributes/peso_kg"))
+    run.step("Leer el producto", 200, api.call("GET", product))
+    run.step("Listar el catálogo", 200, api.call("GET", f"{products}?limit=10"))
+
+    print("\n== Validación de tipos ==")
+    run.step(
+        "Atributo reservado (precio)",
+        422,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"price": 9990}}),
+    )
+    run.step(
+        "Objeto anidado",
+        422,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"medidas": {"alto": 10}}}),
+    )
+    run.step(
+        "Nombre con punto",
+        422,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"color.base": "azul"}}),
+    )
+    run.step(
+        "Entero fuera de rango",
+        422,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"stock_minimo": 2**60}}),
+    )
+
+    print("\n== MongoDB caído y de vuelta ==")
+    mongo.down()
+    answer, seconds = timed(lambda: api.call("GET", product))
+    run.step("Leer con MongoDB caído", 503, answer, seconds)
+    run.step(
+        "Cambiar con MongoDB caído",
+        503,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"color": "verde"}}),
+    )
+    run.step("Health con MongoDB caído", 200, api.call("GET", "/health"))
+    mongo.up()
+    run.step(
+        "Leer al volver MongoDB (nada cambió)", 200, until(lambda: api.call("GET", product), 200)
+    )
+
+    print("\n== RabbitMQ caído ==")
+    broker.down()
+    run.step(
+        "Cambiar con RabbitMQ caído",
+        200,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"color": "verde"}}),
+    )
+    run.step("Health con RabbitMQ caído", 200, api.call("GET", "/health"))
+    broker.up()
+
+    print("\n== Borrar ==")
+    run.step("Borrar el producto", 204, api.call("DELETE", product))
+    run.step("Leer el producto borrado", 404, api.call("GET", product))
+
+    print(
+        f"\n{'Todo como se esperaba.' if not run.failures else f'{run.failures} pasos fallaron.'}"
+    )
+    return 1 if run.failures else 0
+
+
+def main() -> int:
+    mongo_config, broker_config = mongo_settings(), rabbitmq_settings()
+    database = f"{mongo_config.database}_verificacion"
+    with create_client(mongo_config) as client:
+        client.drop_database(database)
+    port = free_port()
+    api = Api(port)
+    with (
+        TcpProxy(mongo_config.host, mongo_config.port) as mongo,
+        TcpProxy(broker_config.host, broker_config.port) as broker,
+    ):
+        os.environ.update(
+            {
+                "MONGO_HOST": "127.0.0.1",
+                "MONGO_PORT": str(mongo.port),
+                "MONGO_DB": database,
+                "RABBITMQ_HOST": "127.0.0.1",
+                "RABBITMQ_PORT": str(broker.port),
+            }
+        )
+        with serving(port):
+            print(f"API de audit-catalog en {api.base} (base {database})")
+            result = scenario(api, mongo, broker)
+    with create_client(mongo_config) as client:
+        client.drop_database(database)
+    return result
+
+
+if __name__ == "__main__":
+    sys.exit(main())
