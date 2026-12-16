@@ -15,8 +15,17 @@ def test_the_published_envelope_is_read():
     assert command.event_version == 1
     assert command.aggregate_id == "order-1"
     assert command.occurred_at == datetime(2026, 12, 14, 15, 0, 0, 123456, tzinfo=UTC)
+    assert command.position == 41
     assert command.payload == {"order_id": "order-1", "total": "9990", "currency": "CLP"}
     assert command.correlation_id == "req-1"
+
+
+def test_a_message_published_before_the_position_existed_is_read_without_it():
+    """Puede seguir en la cola, en espera de un reintento o en ``.dead``."""
+    legacy = envelope()
+    del legacy["position"]
+    assert decode_event(json.dumps(legacy).encode(), None).position is None
+    assert decode_event(body(position=None), None).position is None
 
 
 def test_the_same_id_written_differently_is_the_same_event():
@@ -41,7 +50,7 @@ def test_an_unreadable_body_is_malformed(raw, text):
         decode_event(raw, None)
 
 
-@pytest.mark.parametrize("name", sorted(envelope()))
+@pytest.mark.parametrize("name", sorted(set(envelope()) - {"position"}))
 def test_every_field_is_required(name):
     incomplete = envelope()
     del incomplete[name]
@@ -55,6 +64,9 @@ def test_every_field_is_required(name):
         ({"event_version": True}, "Falta event_version"),
         ({"event_version": "1"}, "Falta event_version"),
         ({"payload": []}, "Falta payload"),
+        ({"position": "41"}, "Falta position"),
+        ({"position": 41.0}, "Falta position"),
+        ({"position": True}, "Falta position"),
         ({"event_id": "evt-1"}, "ilegible"),
         ({"occurred_at": "ayer"}, "ilegible"),
     ],

@@ -27,6 +27,7 @@ def event(event_type: str = "OrderCreated", **payload: Any) -> AuditEvent:
         event_version=1,
         aggregate_id="order-1",
         occurred_at=datetime(2026, 12, 14, 12, 0, tzinfo=timezone(timedelta(hours=-3))),
+        position=5,
         payload=payload,
         correlation_id="req-1",
     )
@@ -52,6 +53,7 @@ def test_the_event_is_stored_complete(store, test_db):
         "aggregate_id": "order-1",
         "order_id": "order-1",
         "occurred_at": None,
+        "position": 5,
         "correlation_id": "req-1",
         "payload": {"lines": [{"sku": "TSH-001", "quantity": 2}]},
         "recorded_at": None,

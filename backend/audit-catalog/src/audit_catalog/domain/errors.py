@@ -7,3 +7,7 @@ class DomainError(Exception):
 
 class InvalidEventError(DomainError):
     """El evento no cumple las reglas de la auditoría y no se puede registrar."""
+
+
+class OrderTimelineNotFoundError(DomainError):
+    """No hay eventos registrados de esa orden: no existe o sus eventos todavía no llegan."""

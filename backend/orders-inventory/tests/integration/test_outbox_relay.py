@@ -167,6 +167,7 @@ def test_the_message_follows_the_contract(clean_engine, broker, publisher):
         "event_version": 1,
         "aggregate_id": "TSH-001",
         "occurred_at": row["occurred_at"].isoformat(),
+        "position": row["position"],
         "payload": row["payload"],
     }
 
