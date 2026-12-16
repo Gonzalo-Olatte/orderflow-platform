@@ -146,7 +146,7 @@ def test_a_payment_waits_for_a_cancellation_in_progress(clean_engine):
     assert waited, "el pago no esperó el bloqueo de la orden"
     assert responses[0].status_code == 202
     assert responses[0].json()["order"]["status"] == "CANCELLED"
-    assert refund_reasons(clean_engine, order_id) == ["LATE_PAYMENT"]
+    assert refund_reasons(clean_engine, order_id) == ["ORDER_CANCELLED"]
     assert reserved(client) == (10, 0)
 
 
@@ -162,7 +162,7 @@ def test_the_same_confirmation_at_once_is_applied_once(clean_engine):
     assert payment_rows(clean_engine) == 1
 
 
-def test_the_same_late_payment_at_once_asks_for_one_refund(clean_engine):
+def test_the_same_late_payment_at_once_expires_the_order_and_asks_for_one_refund(clean_engine):
     client = shop(clean_engine)
     order_id = OrderId.new()
     created_at = datetime.now(UTC) - POLICY.payment_window - timedelta(minutes=1)
@@ -176,8 +176,18 @@ def test_the_same_late_payment_at_once_asks_for_one_refund(clean_engine):
     responses = pay_all(client, str(order_id), [f"{order_id}-tarde"] * 3)
 
     assert [response.status_code for response in responses] == [202] * 3
+    assert {response.json()["order"]["status"] for response in responses} == {"CANCELLED"}
+    assert {response.json()["order"]["cancel_reason"] for response in responses} == {
+        "PAYMENT_EXPIRED"
+    }
+    assert order_events(clean_engine, str(order_id)) == [
+        "OrderCreated",
+        "OrderCancelled",
+        "RefundRequested",
+    ]
     assert refund_reasons(clean_engine, str(order_id)) == ["LATE_PAYMENT"]
     assert payment_rows(clean_engine) == 1
+    assert reserved(client) == (10, 0)
 
 
 CREATED_AT = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
@@ -208,6 +218,16 @@ def pay_on_time(engine: Engine, order_id: str) -> Any:
         SimulatedWebpay(),
         ConfirmPayment(order_id=order_id, token=f"{order_id}-a-tiempo"),
         lambda: PAY_UNTIL - timedelta(seconds=1),
+    )
+
+
+def pay_late(engine: Engine, order_id: str) -> Any:
+    """Pago aprobado justo al cumplirse el plazo, el mismo instante en que corre el job."""
+    return confirm_payment(
+        SqlAlchemyUnitOfWork(engine),
+        SimulatedWebpay(),
+        ConfirmPayment(order_id=order_id, token=f"{order_id}-tarde"),
+        lambda: PAY_UNTIL,
     )
 
 
@@ -330,3 +350,66 @@ def test_a_rejected_payment_releases_the_stock(clean_engine):
     assert response.json()["result"] == "REJECTED"
     assert response.json()["order"]["cancel_reason"] == "PAYMENT_REJECTED"
     assert reserved(client) == (10, 0)
+
+
+def test_different_late_payments_at_once_expire_the_order_once(clean_engine):
+    """Tres pagos tardíos distintos a la vez: uno vence la orden y cada uno pide su reembolso."""
+    client = shop(clean_engine)
+    order_id = due_order(clean_engine)
+
+    payments = together(
+        [
+            partial(
+                confirm_payment,
+                SqlAlchemyUnitOfWork(clean_engine),
+                SimulatedWebpay(),
+                ConfirmPayment(order_id=order_id, token=f"{order_id}-tarde-{n}"),
+                lambda: PAY_UNTIL,
+            )
+            for n in range(3)
+        ]
+    )
+
+    assert {payment.result for payment in payments} == {"REFUND_REQUESTED"}
+    assert order_events(clean_engine, order_id) == [
+        "OrderCreated",
+        "OrderCancelled",
+        "RefundRequested",
+        "RefundRequested",
+        "RefundRequested",
+    ]
+    assert refund_reasons(clean_engine, order_id) == ["LATE_PAYMENT"] * 3
+    assert payment_rows(clean_engine) == 3
+    assert reserved(client) == (10, 0)
+
+
+def test_a_late_payment_racing_the_expirer_cancels_the_order_once(clean_engine):
+    """Pago tardío contra el job a la vez: los dos quieren vencer la orden.
+
+    Gane quien gane el bloqueo, la orden se cancela una sola vez (PAYMENT_EXPIRED), libera su
+    reserva y el pago se pide de vuelta una vez, siempre después de la cancelación.
+    """
+    by_payment = 0
+    for round_ in range(ROUNDS):
+        order_id = due_order(clean_engine)
+        head_start = round_ * 0.004
+
+        payment, expired = together(
+            [
+                partial(pay_late, clean_engine, order_id),
+                partial(after, head_start, partial(expire, clean_engine)),
+            ]
+        )
+
+        order = get_order(SqlAlchemyUnitOfWork(clean_engine), order_id)
+        assert (payment.result, order.status, order.cancel_reason) == (
+            "REFUND_REQUESTED",
+            "CANCELLED",
+            "PAYMENT_EXPIRED",
+        )
+        assert expired in {(), (order_id,)}
+        assert order_events(clean_engine, order_id)[1:] == ["OrderCancelled", "RefundRequested"]
+        assert refund_reasons(clean_engine, order_id) == ["LATE_PAYMENT"]
+        by_payment += expired == ()
+    assert reserved_units(clean_engine) == 0
+    assert 0 < by_payment < ROUNDS, "la carrera debe terminar alguna vez con cada desenlace"

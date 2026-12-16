@@ -114,7 +114,8 @@ class PaymentOut(BaseModel):
     result: str = Field(
         description=(
             "ACCEPTED (orden pagada), REJECTED (pago rechazado: la orden se cancela si esperaba "
-            "pago) o REFUND_REQUESTED (pago tardío o duplicado: se pide devolverlo)"
+            "pago) o REFUND_REQUESTED (pago tardío, sobre una orden cancelada o duplicado: se "
+            "pide devolverlo)"
         ),
         examples=["ACCEPTED"],
     )

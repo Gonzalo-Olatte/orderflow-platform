@@ -155,8 +155,8 @@ class PaymentOutcome(StrEnum):
     """Qué pasó con una confirmación de pago recibida desde la pasarela.
 
     ACCEPTED: la orden quedó pagada. ALREADY_APPLIED: la misma confirmación llegó otra vez y
-    no cambia nada. REFUND_REQUESTED: el pago no se puede aplicar (llegó tarde o la orden ya
-    estaba pagada con otro) y se pide devolverlo.
+    no cambia nada. REFUND_REQUESTED: el pago no se puede aplicar (llegó tarde, la orden ya
+    estaba cancelada o pagada con otro) y se pide devolverlo.
     """
 
     ACCEPTED = "ACCEPTED"
@@ -347,10 +347,19 @@ class Order(AggregateRoot):
     def confirm_payment(self, payment_ref: str, now: datetime) -> PaymentOutcome:
         """Aplica un pago aprobado por la pasarela.
 
-        Solo se acepta mientras la orden está pendiente de pago y dentro de su plazo. Un pago
-        que llega tarde, o un segundo pago distinto sobre una orden ya pagada, no cambia el
-        estado: se pide su reembolso. Repetir la confirmación del pago ya aplicado no hace
-        nada; descartar reintentos de un pago devuelto le corresponde a la capa de aplicación.
+        Solo se acepta mientras la orden está pendiente de pago y dentro de su plazo. Si no, el
+        estado no cambia y se pide su reembolso, con el motivo de por qué no se aplicó:
+
+        - ``DUPLICATE_PAYMENT``: la orden ya tenía otro pago.
+        - ``ORDER_CANCELLED``: la orden ya estaba cancelada por el cliente, la tienda o un pago
+          rechazado, a cualquier hora: el pago no se iba a aplicar aunque llegara a tiempo.
+        - ``LATE_PAYMENT``: la orden se venció (``PAYMENT_EXPIRED``), o sigue pendiente y el pago
+          llegó con el plazo vencido (``now >= pay_until``).
+
+        Una orden pendiente con el plazo vencido debe vencerse antes (``services.expire_order``),
+        como hace la capa de aplicación, para que el reembolso quede después de la cancelación y
+        la reserva no siga tomada. Repetir la confirmación del pago ya aplicado no hace nada;
+        descartar reintentos de un pago devuelto le corresponde a la capa de aplicación.
         """
         _require_aware(now)
         ref = _required_text(payment_ref, "La referencia de pago no puede estar vacía")
@@ -368,7 +377,14 @@ class Order(AggregateRoot):
                 )
             )
             return PaymentOutcome.ACCEPTED
-        reason = "LATE_PAYMENT" if self._payment_ref is None else "DUPLICATE_PAYMENT"
+        if self._payment_ref is not None:
+            reason = "DUPLICATE_PAYMENT"
+        elif self._status is OrderStatus.CANCELLED and (
+            self._cancel_reason is not CancelReason.PAYMENT_EXPIRED
+        ):
+            reason = "ORDER_CANCELLED"
+        else:
+            reason = "LATE_PAYMENT"
         self._request_refund(ref, reason)
         return PaymentOutcome.REFUND_REQUESTED
 

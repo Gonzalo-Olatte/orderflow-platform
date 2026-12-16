@@ -294,7 +294,8 @@ def expire_unpaid_orders(
 
     Cada una pasa a CANCELLED con motivo PAYMENT_EXPIRED, libera su reserva y registra
     ``OrderCancelled``. Un pago que llegue después ya no la revive: el dominio lo deja como
-    ``RefundRequested(LATE_PAYMENT)``.
+    ``RefundRequested(LATE_PAYMENT)``. Si el pago llega antes que el job, ``confirm_payment``
+    vence la orden del mismo modo.
     """
     now = clock()
     with uow:
@@ -348,6 +349,10 @@ def _apply_payment(
     uow: UnitOfWork, order: Order, payment_ref: str, approved: bool, now: datetime
 ) -> PaymentResult:
     if approved:
+        if order.status is OrderStatus.PENDING_PAYMENT and order.payment_expired(now):
+            # Igual que un rechazo tardío: la orden se vence (como haría el job) y libera su
+            # reserva; después el dominio pide el reembolso del pago (LATE_PAYMENT).
+            services.expire_order(order, _locked_products(uow, order), now)
         # ALREADY_APPLIED solo ocurre si la orden quedó pagada con esta referencia sin que se
         # registrara (por ejemplo, datos cargados a mano): se registra como aceptado.
         return _RESULT_OF_OUTCOME[order.confirm_payment(payment_ref, now)]
@@ -370,11 +375,14 @@ def confirm_payment(
     """Aplica el resultado de la pasarela a la orden, una sola vez por referencia de pago.
 
     Aprobado y a tiempo: la orden pasa a AWAITING_DISPATCH (``OrderPaid``). Aprobado pero
-    tarde, o sobre una orden ya pagada con otra referencia: la orden no cambia y se registra
-    ``RefundRequested``. Rechazado: la orden se cancela y libera su reserva. La misma
-    referencia otra vez devuelve el resultado registrado sin cambiar nada. Un pago creado
-    para otra orden, o una referencia ya registrada para otra, lanza ``PaymentConflictError``
-    sin registrar nada. El instante del pago se toma con la orden ya bloqueada.
+    tarde sobre una orden pendiente: la orden se vence (CANCELLED, PAYMENT_EXPIRED), libera su
+    reserva y se registra ``RefundRequested(LATE_PAYMENT)``. Aprobado sobre una orden ya
+    cancelada o pagada con otra referencia: la orden no cambia y se registra ``RefundRequested``
+    (motivos en ``Order.confirm_payment``). Rechazado: la orden se cancela y libera su
+    reserva. La misma referencia otra vez devuelve el resultado registrado sin cambiar nada.
+    Un pago creado para otra orden, o una referencia ya registrada para otra, lanza
+    ``PaymentConflictError`` sin registrar nada. El instante del pago se toma con la orden ya
+    bloqueada.
     """
     order_id = OrderId.parse(command.order_id)
     with uow:

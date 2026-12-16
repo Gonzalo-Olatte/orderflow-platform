@@ -148,7 +148,8 @@ def test_the_same_confirmation_again_changes_nothing(uow, store, gateway, order_
     assert list(store.payments) == ["ref-tbk-ok"]
 
 
-def test_a_late_payment_asks_for_a_refund_once(uow, store, gateway, order_id):
+def test_a_late_payment_expires_the_order_and_asks_for_a_refund_once(uow, store, gateway, order_id):
+    """Simétrico al rechazo tardío: sin esperar al job, la orden se vence y libera su reserva."""
     late = NOW + POLICY.payment_window
     token = gateway.approve("tbk-tarde", order_id)
 
@@ -156,9 +157,21 @@ def test_a_late_payment_asks_for_a_refund_once(uow, store, gateway, order_id):
     again = pay(uow, gateway, order_id, token, late)
 
     assert first.result == again.result == "REFUND_REQUESTED"
-    assert first.order.status == "PENDING_PAYMENT"
+    assert (first.order.status, first.order.cancel_reason) == ("CANCELLED", "PAYMENT_EXPIRED")
+    assert events(store) == ["OrderCreated", "OrderCancelled", "RefundRequested"]
     assert refunds(store) == ["LATE_PAYMENT"]
     assert store.payments["ref-tbk-tarde"].result is PaymentResult.REFUND_REQUESTED
+    assert stock(store, TSHIRT) == (5, 0)
+    assert stock(store, MUG) == (3, 0)
+
+
+def test_a_payment_one_second_before_the_deadline_is_accepted(uow, store, gateway, order_id):
+    """Un segundo antes del plazo se acepta: el vencimiento empieza justo en ``pay_until``."""
+    just_in_time = NOW + POLICY.payment_window - timedelta(seconds=1)
+
+    view = pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id), just_in_time)
+
+    assert (view.result, view.order.status) == ("ACCEPTED", "AWAITING_DISPATCH")
     assert stock(store, TSHIRT) == (5, 2)
 
 
@@ -172,7 +185,10 @@ def test_a_second_payment_of_a_paid_order_is_refunded(uow, store, gateway, order
     assert refunds(store) == ["DUPLICATE_PAYMENT"]
 
 
-def test_a_payment_after_expiry_or_cancellation_is_refunded(uow, store, gateway, order_id):
+def test_a_payment_in_time_for_a_cancelled_order_is_refunded_as_cancelled(
+    uow, store, gateway, order_id
+):
+    """No fue tardío: la orden ya estaba cancelada."""
     cancel_order(uow, CancelOrder(order_id=order_id, reason="CUSTOMER"))
 
     view = pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id))
@@ -182,7 +198,29 @@ def test_a_payment_after_expiry_or_cancellation_is_refunded(uow, store, gateway,
         "CANCELLED",
         "CUSTOMER",
     )
-    assert refunds(store) == ["LATE_PAYMENT"]
+    assert refunds(store) == ["ORDER_CANCELLED"]
+
+
+def test_an_approval_after_a_rejection_is_refunded_as_cancelled(uow, store, gateway, order_id):
+    pay(uow, gateway, order_id, gateway.reject("tbk-no", order_id))
+
+    view = pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id))
+
+    assert (view.result, view.order.cancel_reason) == ("REFUND_REQUESTED", "PAYMENT_REJECTED")
+    assert refunds(store) == ["ORDER_CANCELLED"]
+
+
+def test_a_late_payment_for_an_order_the_store_cancelled_keeps_its_reason(
+    uow, store, gateway, order_id
+):
+    cancel_order(uow, CancelOrder(order_id=order_id, reason="STORE"))
+
+    view = pay(
+        uow, gateway, order_id, gateway.approve("tbk-ok", order_id), NOW + POLICY.payment_window
+    )
+
+    assert (view.order.status, view.order.cancel_reason) == ("CANCELLED", "STORE")
+    assert refunds(store) == ["ORDER_CANCELLED"]
 
 
 def test_a_rejected_payment_cancels_the_order_and_releases_stock(uow, store, gateway, order_id):

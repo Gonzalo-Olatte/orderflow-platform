@@ -89,7 +89,12 @@ class OrderReturned(DomainEvent):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RefundRequested(DomainEvent):
-    """Hay que devolver el pago de la orden (cancelación de una orden pagada o retracto)."""
+    """Hay que devolver un pago de la orden.
+
+    ``reason`` dice por qué: ``CANCELLED_<motivo>`` (se canceló una orden pagada), ``RETRACT``
+    (retracto) o un pago que no se aplicó: ``DUPLICATE_PAYMENT``, ``ORDER_CANCELLED`` o
+    ``LATE_PAYMENT``.
+    """
 
     order_id: str
     payment_ref: str

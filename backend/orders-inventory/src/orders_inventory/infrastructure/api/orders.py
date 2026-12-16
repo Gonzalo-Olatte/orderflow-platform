@@ -78,7 +78,9 @@ def cancel_order(order_id: str, body: CancellationIn, uow: Uow) -> orders.OrderV
         202: {
             "model": PaymentOut,
             "description": (
-                "Pago tardío o duplicado: la orden no cambia y se pide devolverlo (RefundRequested)"
+                "Pago tardío, sobre una orden cancelada o duplicado: se pide devolverlo "
+                "(RefundRequested). Si llegó tarde a una orden que esperaba el pago, la orden "
+                "se vence (CANCELLED, PAYMENT_EXPIRED) y libera su reserva"
             ),
         },
         **error_responses(404, 409, 422),
@@ -94,9 +96,10 @@ def confirm_payment(
     """Confirma con la pasarela el token del cliente y aplica el resultado a la orden.
 
     200 si el pago se aplicó (AWAITING_DISPATCH) o se rechazó (la orden se cancela y libera su
-    reserva); 202 si llegó tarde o la orden ya estaba pagada con otro pago (se pide el
-    reembolso). Repetir la misma confirmación devuelve el resultado ya registrado. 422 si la
-    pasarela no reconoce el token.
+    reserva); 202 si llegó tarde, la orden ya estaba cancelada o pagada con otro pago (se pide
+    el reembolso; si llegó tarde a una orden pendiente, la orden además se vence). Repetir la
+    misma confirmación devuelve el resultado ya registrado. 422 si la pasarela no reconoce el
+    token.
     """
     view = orders.confirm_payment(
         uow, gateway, orders.ConfirmPayment(order_id=order_id, token=body.token)
