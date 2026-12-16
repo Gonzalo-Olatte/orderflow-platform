@@ -43,9 +43,13 @@ siempre trabaja dentro de un tenant.
   conversión ocurre solo al mostrar. El tenant de demostración es chileno (`America/Santiago`): el
   criterio de la 4.3 "hora de Chile" se cumple como caso particular de esta regla.
 - **Formatos según el `locale` del tenant.** Montos con los decimales de la moneda (CLP sin
-  decimales: `$10.000`; USD con 2: `US$10.00`), fechas `16-12-2026 18:40`.
+  decimales: `$10.000` en `es-CL`; USD con 2: `$10.00` en `en-US`), fechas `16-12-2026 18:40`. El
+  `locale` es una política del tenant (3.11), con `es-CL` por defecto.
 - **Plazos, envío y máximo de líneas por orden** son políticas del tenant (3.11); el panel los lee y
-  no los fija en el código.
+  no los fija en el código. También el umbral de "pocas unidades" del catálogo (por defecto 5).
+- **Roles:** hasta la 4.11 el panel muestra juntas las acciones de tienda (ajustar stock, despachar,
+  marcar entregada) y las de cliente (carrito, pagar, retracto). Con la 4.11 cada acción se muestra
+  solo al rol que la puede hacer.
 - **Cómo se resuelve el tenant actual queda abierto** hasta la 4.11 (autenticación). Hasta entonces
   el panel usa el tenant por defecto que también usa audit-catalog.
 
@@ -68,25 +72,31 @@ los nombres y tipos que la 3.12 debe exponer:
 | `colors.text_muted` | color | Texto secundario |
 | `colors.border` | color | Bordes y divisores |
 | `colors.success` / `warning` / `danger` / `info` | color | Estados, avisos y errores (§7) |
+| `colors.on_status` | color | Texto de las insignias sobre `success`/`warning`/`danger`/`info` |
+| `colors.focus_on_primary` | color | Contorno de foco y puntos de conexión sobre la barra `primary` |
 | `icons.logo` | URL de imagen (SVG o PNG) | Logo de la barra superior, alto 32 px |
 | `icons.favicon` | URL de imagen | Ícono de la pestaña |
 | `icons.set` | `outlined` \| `rounded` \| `sharp` | Estilo del juego de íconos de la interfaz |
 | `images.empty_catalog` | URL de imagen | Ilustración del catálogo vacío |
 | `images.empty_orders` | URL de imagen | Ilustración de "aún no hay órdenes" |
 | `images.empty_cart` | URL de imagen | Ilustración del carrito vacío |
+| `images.empty_timeline` | URL de imagen | Ilustración de "aún no hay eventos" |
 | `images.error` | URL de imagen | Ilustración de los estados de error de página |
 | `typography.font_family` | texto | Fuente principal; se cae a la fuente del sistema |
-| `radius` | `none` \| `small` \| `medium` \| `large` | Redondeo de botones y tarjetas |
+| `radius` | `none` \| `small` \| `medium` \| `large` | Redondeo de botones y tarjetas: 0, 4, 8 y 14 px |
 
 Reglas del contrato:
 
 - Todos los tokens son opcionales; el que falte toma el valor de la **marca por defecto de
   OrderFlow**. Si la API de marca no responde, el panel arranca con la marca por defecto, sin error
   visible para el usuario (se registra en consola).
-- Contraste mínimo WCAG AA: `text` sobre `background` y `surface`, `on_primary` sobre `primary` y el
-  texto sobre `success`/`warning`/`danger`/`info` deben tener contraste ≥ 4,5:1; `accent` (foco y
-  resaltados, no texto) ≥ 3:1 sobre `surface`. La 3.12 rechaza al
-  guardar una marca que no lo cumpla; el panel no recalcula colores.
+- Contraste mínimo WCAG AA. Texto, ≥ 4,5:1: `text` sobre `background` y `surface`, `on_primary`
+  sobre `primary`, `on_status` sobre `success`/`warning`/`danger`/`info`, y esos cuatro colores
+  sobre `surface` cuando se usan como texto. Elementos que no son texto, ≥ 3:1: `accent` sobre
+  `surface` (foco y resaltados) y `focus_on_primary` sobre `primary` (foco en la barra superior). Los
+  puntos de conexión de la barra no dependen de los colores de estado: se dibujan con
+  `focus_on_primary` (relleno, contorno o vacío) y llevan texto. La 3.12 rechaza al guardar una marca
+  que no lo cumpla; el panel no recalcula colores.
 - Las imágenes son URLs `https` (o rutas del propio panel); no se aceptan `data:` ni SVG con
   scripts. Toda imagen lleva texto alternativo genérico (`"Logo de {display_name}"`).
 - La moneda, la zona horaria y los plazos **no** son tokens de marca: son políticas (3.11).
@@ -116,16 +126,22 @@ Tabla con una fila por producto, ordenada por SKU:
 | SKU | `sku` |
 | Producto | `name` |
 | Precio | `price` con formato de la moneda del tenant |
-| Disponible | `available` (lo que se puede vender), en negrita; rojo si es 0, ámbar si es ≤ 5 |
-| Reservado | `reserved` (órdenes pendientes de pago) |
+| Disponible | `available` (lo que se puede vender), en negrita; rojo si es 0, ámbar si es igual o menor al umbral del tenant |
+| Reservado | `reserved` (órdenes pendientes de pago o pagadas por despachar) |
 | En bodega | `on_hand` |
-| Atributos | etiquetas `nombre: valor` de audit-catalog (máximo 3 y "+N"); la fila se expande para verlos todos |
-| Acciones | "Ajustar stock" |
+| Atributos | etiquetas `nombre: valor` de audit-catalog (hasta 3; si hay más, 2 y "+N"); la fila se expande para verlos todos |
+| Acciones | "Agregar al carrito" y "Ajustar stock" |
+
+Las dos APIs se combinan así: `/products` (sin paginar) da las filas; los atributos se piden a
+`/catalog/products` página a página (`limit=100`, `next_after`) y se unen por `sku`. Un producto sin
+documento en el catálogo muestra "Sin atributos".
 
 - **Ajustar stock:** diálogo con el stock actual, un campo de cambio positivo o negativo (no se
   acepta 0) y la vista previa "En bodega pasará de 12 a 9". Llama a
-  `POST /products/{sku}/stock-adjustments`. Si el ajuste dejaría en bodega menos de lo reservado la API devuelve 409: el diálogo queda
-  abierto con el mensaje del §7 y el campo marcado.
+  `POST /products/{sku}/stock-adjustments`. Si se intenta retirar más de lo disponible (dejar en
+  bodega menos de lo reservado), la API responde 409 `InsufficientStockError`: el diálogo queda
+  abierto con el mensaje de esta pantalla en §7 y el campo marcado. La vista previa ya advierte antes
+  de enviar cuando el cambio supera lo disponible.
 - **En vivo:** un `StockAdjusted`, una reserva o una liberación actualizan la fila sin recargar; la
   celda cambiada se resalta con `accent` durante 2 s. Un `ProductPriceChanged` actualiza el precio de
   la misma forma.
@@ -146,19 +162,26 @@ Tabla con una fila por producto, ordenada por SKU:
   - Bajada: _"¡Buenas noticias! El precio de Polera bajó de $12.000 a $10.000."_ y botón "Aplicar
     precio nuevo" (mismo endpoint: la API exige aceptar también las bajadas antes de comprar).
   - Mientras no se acepta, el subtotal y el total usan el precio que el cliente vio (`unit_price`); el
-    precio actual aparece solo en el aviso. `price_change = CURRENCY` no se muestra: desaparece con la
-    regla de una sola moneda por tenant (3.10).
+    precio actual aparece solo en el aviso.
+  - `price_change = CURRENCY` solo puede ocurrir hasta la 3.10 (una moneda por tenant). Mientras
+    exista, el producto muestra "El producto cambió de moneda; quítalo y vuelve a agregarlo" con el
+    botón "Quitar", para que el cliente nunca quede con "Comprar" deshabilitado y sin salida.
 - **Comprar** queda deshabilitado mientras `price_changes` sea `true`, con el texto de ayuda "Acepta
   los precios nuevos para continuar".
 - **409 al comprar por cambio de precio:** la vista se queda en el carrito, marca los productos de
   `changes` con su aviso y muestra un toast "Algunos precios cambiaron. Revísalos antes de comprar".
 - **410 carrito vencido:** la vista reemplaza el contenido por "Tu carrito venció por inactividad" y
-  el botón "Armar un carrito nuevo" (copia los productos a un carrito nuevo con los precios
-  actuales).
-- **Stock insuficiente al comprar (409):** el producto afectado muestra "Solo quedan N unidades" y un
-  botón para ajustar la cantidad.
+  el botón "Armar un carrito nuevo". El 410 no devuelve los ítems, así que el panel guarda en el
+  navegador una copia de los SKU y cantidades del último carrito leído y con ella crea el carrito
+  nuevo, con los precios actuales.
+- **Stock insuficiente al comprar (409 `InsufficientStockError`):** la respuesta no trae campos por
+  producto, así que el panel vuelve a leer `GET /products/{sku}` de los productos del carrito y marca
+  los que no alcanzan con "Solo queda 1 unidad" o "Solo quedan N unidades" y un botón para ajustar la
+  cantidad.
+- **409 `InvalidCartStateError`** (el carrito ya se compró, por ejemplo desde otra pestaña): "Este
+  carrito ya se compró" con enlace a la orden (`order_id` de `GET /carts/{id}`).
 - **En vivo (3.9):** con el carrito abierto, `price_changed` muestra el aviso sin recargar y
-  `stock_changed` avisa "Quedan N unidades; pediste M" si ya no alcanza.
+  `stock_changed` avisa "Quedan N unidades; pediste M" (o "Queda 1 unidad") si ya no alcanza.
 - **Vacío:** "Tu carrito está vacío" con `images.empty_cart` y enlace al catálogo.
 
 ### 4.3 Órdenes: lista (`/ordenes`)
@@ -176,18 +199,20 @@ Tabla con una fila por producto, ordenada por SKU:
 - Formulario de líneas: producto (buscador por SKU o nombre que muestra el disponible), cantidad y
   subtotal estimado; botón "Agregar línea" hasta el máximo de líneas del tenant (por defecto 150, el
   tope de la plataforma). Total estimado abajo.
-- **Idempotencia** (flujo en §6.1): el panel genera la `Idempotency-Key` al abrir el formulario y la
-  reutiliza en cada reintento del mismo envío. Si el usuario cambia una línea después de un intento
-  fallido, se genera una clave nueva.
-- **409 de stock insuficiente:** el formulario queda con los datos, la línea afectada en rojo y el
-  mensaje "Stock insuficiente para MUG-002: pediste 3, quedan 1". Botón "Usar 1" que corrige la
-  cantidad.
+- **Idempotencia:** ver §6.1. El formulario queda bloqueado mientras el resultado de un envío no se
+  conozca.
+- **409 de stock insuficiente:** el formulario queda con los datos, se muestra el `detail` de la API
+  ("Stock insuficiente para MUG-002: pedido 3, disponible 1") y el panel vuelve a leer
+  `GET /products/{sku}` de cada línea para marcar en rojo las que no alcanzan y ofrecer "Usar N" con el
+  disponible actual. El panel no interpreta el texto de `detail`.
 - Éxito (201): navega al detalle con el toast "Orden creada. Tienes hasta las 18:40 para pagar".
 
 ### 4.5 Órdenes: detalle (`/ordenes/:id`)
 
 - Cabecera: número de orden, insignia de estado, total, y según el estado "Pagar antes de" (cuenta
-  regresiva desde `pay_until`) o "Retracto hasta" (`retract_until`), en hora del tenant.
+  regresiva desde `pay_until`) o "Retracto hasta", en hora del tenant. `retract_until` es la
+  medianoche que cierra el último día del plazo: se muestra como ese último día ("Retracto hasta el
+  22-12-2026, 23:59"), nunca como "23-12-2026 00:00".
 - Líneas con precio unitario congelado y subtotal; datos de pago (`payment_ref`), de despacho
   (`courier`, `tracking_number`) y motivo de cancelación cuando existan.
 - Enlace "Ver auditoría" a la línea de tiempo.
@@ -195,7 +220,7 @@ Tabla con una fila por producto, ordenada por SKU:
 
 | Estado | Insignia | Acciones visibles |
 |---|---|---|
-| `PENDING_PAYMENT` | "Pendiente de pago", `warning` | Pagar, Cancelar |
+| `PENDING_PAYMENT` | "Pendiente de pago", `warning` | Pagar (solo mientras `now < pay_until`), Cancelar |
 | `AWAITING_DISPATCH` | "Pagada, por despachar", `info` | Despachar, Cancelar |
 | `IN_DISPATCH` | "En despacho", `info` | Marcar entregada |
 | `DELIVERED` | "Entregada", `success` | Retracto (solo mientras `now < retract_until`) |
@@ -203,9 +228,11 @@ Tabla con una fila por producto, ordenada por SKU:
 | `CANCELLED` | "Cancelada", `danger` | — |
 
 - **Pagar:** abre la pasarela simulada (diálogo "Pasarela de pago de prueba" con "Aprobar pago" y
-  "Rechazar pago"). Resultado `ACCEPTED`: toast "Pago aprobado". `REJECTED`: la orden pasa a
-  Cancelada con "Pago rechazado". `REFUND_REQUESTED`: aviso "El pago llegó tarde o duplicado; se
-  solicitó su devolución" con el motivo.
+  "Rechazar pago"). Resultado `ACCEPTED` (200): toast "Pago aprobado". `REJECTED` (200): la orden
+  pasa a Cancelada con "Pago rechazado". `REFUND_REQUESTED` (202): aviso "No pudimos aplicar este
+  pago a la orden (llegó tarde, la orden ya estaba cancelada o ya tenía otro pago); se solicitó su
+  devolución". La respuesta no trae el motivo exacto; está en el evento `RefundRequested` de la
+  línea de tiempo.
 - **Cancelar:** diálogo de confirmación con motivo (Cliente / Tienda). Si estaba pagada: "Se
   solicitará el reembolso del pago".
 - **Despachar:** diálogo con courier y número de seguimiento (máximo 80 caracteres cada uno).
@@ -214,8 +241,10 @@ Tabla con una fila por producto, ordenada por SKU:
   pagó a tiempo", `CUSTOMER` "Cancelada por el cliente", `STORE` "Cancelada por la tienda".
 - **En vivo:** suscrito al canal de la orden; un cambio de estado (por ejemplo, vencimiento por falta
   de pago) actualiza la cabecera y las acciones sin recargar y muestra un toast.
-- **409 por transición inválida** (otra pestaña ya la canceló): toast "La orden cambió mientras la
-  veías" y recarga del detalle.
+- **409 `InvalidOrderTransitionError`** (otra pestaña ya la canceló): toast "La orden cambió
+  mientras la veías" y recarga del detalle.
+- **409 `PaymentConflictError`** (la referencia de pago ya se registró o es de otra orden): "Este
+  pago no corresponde a la orden o ya fue registrado" y recarga del detalle.
 
 ### 4.6 Línea de tiempo de auditoría (`/ordenes/:id/auditoria`)
 
@@ -226,7 +255,7 @@ Tabla con una fila por producto, ordenada por SKU:
   "Despachada", `OrderDelivered` "Entregada", `OrderReturned` "Devuelta (retracto)",
   `OrderCancelled` "Cancelada", `RefundRequested` "Reembolso solicitado".
 - **En vivo:** los eventos nuevos se agregan al final con una animación breve, sin recargar.
-- **404:** "Aún no hay eventos de esta orden. Si la acabas de crear, aparecerán en unos segundos" (la
+- **404:** `images.empty_timeline` y "Aún no hay eventos de esta orden. Si la acabas de crear, aparecerán en unos segundos" (la
   auditoría no distingue una orden inexistente de una cuyos eventos no llegan). Con la conexión en
   vivo activa, el primer evento reemplaza este estado.
 - **503:** "La auditoría no está disponible en este momento" con "Reintentar"; el detalle de la orden
@@ -241,9 +270,9 @@ productos.
 
 | Estado | Indicador en la barra superior | Comportamiento |
 |---|---|---|
-| **Conectado** | punto `success` y "En vivo" | Los cambios llegan solos. |
-| **Reconectando** | punto `warning` animado y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Al volver envía `resume` con el último `event_id` y recupera lo perdido (3.9). Los datos visibles se mantienen. |
-| **Sin conexión** | punto `danger` y "Sin conexión" | Tras 6 intentos fallidos o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". |
+| **Conectado** | punto relleno y "En vivo" | Los cambios llegan solos. |
+| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Al volver envía `resume` con el último `event_id` y recupera lo perdido (3.9). Los datos visibles se mantienen. |
+| **Sin conexión** | punto tachado y "Sin conexión"; el banner usa `danger` | Tras 6 intentos fallidos o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". |
 
 - El indicador es un botón: al pulsarlo muestra la hora del último evento recibido y, en
   "Sin conexión", reintenta.
@@ -260,17 +289,23 @@ productos.
 
 1. Al abrir `/ordenes/nueva` el panel genera una `Idempotency-Key` (UUID v4).
 2. "Crear orden" envía `POST /orders` con esa clave y deshabilita el botón ("Creando…").
-3. Si la respuesta no llega (corte de red, timeout de 15 s o 5xx), el panel reintenta hasta 3 veces
-   con **la misma clave y el mismo cuerpo**; la API devuelve la orden ya creada si el primer intento
-   sí llegó. El usuario ve una sola orden.
-4. Si el usuario cambia el formulario después de un error, el panel genera una clave nueva.
-5. 422 con `IdempotencyKeyReusedError` (misma clave con otro cuerpo) es un error del panel, no del
-   usuario: se genera una clave nueva, se avisa "Reintenta la creación" y se registra en consola.
+3. Si el resultado no se conoce (corte de red, timeout de 15 s o 5xx), el panel reintenta hasta 3
+   veces con **la misma clave y el mismo cuerpo**; la API devuelve la orden ya creada si el primer
+   intento sí llegó. El usuario ve una sola orden.
+4. Si tras los reintentos el resultado sigue sin conocerse, el formulario **queda bloqueado** con
+   "No sabemos si la orden se creó" y el único botón "Reintentar" (misma clave y mismo cuerpo). La
+   clave y el cuerpo se guardan en el navegador para reintentar aunque se recargue la página.
+5. Solo una respuesta 4xx definitiva (400, 409, 422 de validación) libera el formulario: la API no
+   guarda nada de un intento rechazado, así que al editar se genera una clave nueva.
+6. 422 `IdempotencyKeyReusedError` significa que **ya existe** una orden con esa clave y otro
+   cuerpo: no se reintenta ni se genera otra clave. Se avisa "Ya se creó una orden con este envío;
+   revisa tus órdenes antes de crear otra" con enlace a la lista, y se registra en consola.
 
 ### 6.2 Del carrito a la orden
 
 Catálogo → agregar al carrito → carrito (aceptar precios si cambiaron) → "Comprar" envía
-`POST /carts/{id}/checkout` con `Idempotency-Key` (mismo tratamiento que §6.1) → detalle de la orden
+`POST /carts/{id}/checkout` con `Idempotency-Key` (mismas reglas que §6.1; la pantalla del carrito
+queda bloqueada mientras el resultado no se conozca) → detalle de la orden
 creada en "Pendiente de pago" → Pagar.
 
 ### 6.3 Ciclo de vida de la orden
@@ -282,23 +317,31 @@ cancelar; sin pago dentro del plazo la orden se cancela sola ("No se pagó a tie
 ## 7. Errores y mensajes
 
 Todas las respuestas de error traen `{error, detail}`. El panel decide el mensaje por el código
-HTTP y el campo `error`; muestra `detail` solo donde la tabla lo indica (viene en español desde la
-API).
+HTTP, el campo `error` y la pantalla. Muestra `detail` solo donde la tabla lo indica y nunca
+interpreta su texto. Los `detail` del dominio vienen en español, pero no todos: los 422 de
+validación del esquema traen mensajes en inglés y algunos `detail` llevan fechas ISO en UTC
+(`CartExpiredError`, `RetractPeriodExpiredError`). En esos casos el panel usa su propio mensaje y
+formatea las fechas en la zona del tenant con los datos que ya tiene.
 
 | Código | `error` | Dónde | Mensaje al usuario |
 |---|---|---|---|
-| 400 | `InvalidIdempotencyKeyError` | Crear orden, comprar | Error del panel: nueva clave y reintento automático una vez |
+| 400 | `InvalidIdempotencyKeyError` | Crear orden, comprar | Error del panel (la clave la genera el panel): se registra en consola y se muestra "No pudimos enviar la orden"; la API no guardó nada, así que se genera una clave nueva |
 | 404 | `ProductNotFoundError`, `OrderNotFoundError`, `CartNotFoundError` | Detalles | "No encontramos {producto/orden/carrito}" con enlace a la lista |
 | 404 | (timeline) | Auditoría | Ver §4.6 |
-| 409 | `InsufficientStockError` | Crear orden, comprar | `detail` sobre la línea afectada + botón "Usar N" |
-| 409 | `InvalidStockOperationError` | Ajustar stock | "No puedes dejar en bodega menos unidades que las reservadas por órdenes pendientes" |
+| 409 | `InsufficientStockError` | Crear orden, comprar | `detail` + relectura de stock y botón "Usar N" (§4.4, §4.2) |
+| 409 | `InsufficientStockError` | Ajustar stock | "No puedes retirar más unidades de las disponibles; el resto está reservado por órdenes" |
+| 409 | `InvalidStockOperationError` | Ajustar stock | "No se pudo aplicar el ajuste" y recarga del producto |
+| 409 | `InvalidCartStateError` | Carrito | "Este carrito ya se compró" (§4.2) |
+| 422 | `InvalidCartError` | Comprar | "Tu carrito está vacío" |
 | 409 | `CartPriceChangedError` | Comprar | Ver §4.2; usa `changes` |
-| 409 | `InvalidOrderTransitionError`, `PaymentConflictError` | Acciones de orden | "La orden cambió mientras la veías" y recarga |
-| 409 | `RetractPeriodExpiredError` | Retracto | "El plazo de retracto venció el {fecha}" |
+| 409 | `InvalidOrderTransitionError` | Acciones de orden | "La orden cambió mientras la veías" y recarga |
+| 409 | `PaymentConflictError` | Pagar | "Este pago no corresponde a la orden o ya fue registrado" |
+| 409 | `RetractPeriodExpiredError` | Retracto | "El plazo de retracto venció el {último día}" (fecha desde `retract_until`, §4.5) |
 | 409 | `ProductAlreadyExistsError` | (alta de producto, fuera del panel) | — |
 | 410 | `CartExpiredError` | Carrito | Ver §4.2 |
 | 422 | `IdempotencyKeyReusedError` | Crear orden, comprar | Ver §6.1 paso 5 |
-| 422 | otros | Formularios | `detail` bajo el campo o arriba del formulario |
+| 422 | otros del dominio | Formularios | `detail` bajo el campo o arriba del formulario |
+| 422 | `InvalidRequestError` | Formularios | "Revisa los datos ingresados" (el panel valida antes de enviar) |
 | 500 | — | orders-inventory | "No pudimos completar la operación. Intenta de nuevo en unos segundos." |
 | 503 | — | audit-catalog | Atributos: "Atributos no disponibles" en la columna; auditoría: §4.6 |
 | sin respuesta | — | cualquiera | "No hay conexión con el servidor" + Reintentar |
@@ -307,7 +350,8 @@ Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuest
 
 ## 8. Accesibilidad
 
-- Contraste AA (§2.1); el foco de teclado es siempre visible (contorno `accent` de 2 px).
+- Contraste AA (§2.1); el foco de teclado es siempre visible (contorno de 2 px: `accent` sobre
+  superficies, `focus_on_primary` en la barra superior).
 - El estado nunca se comunica solo por color: insignias y el indicador de conexión llevan texto.
 - Los cambios en vivo y los toasts se anuncian con `aria-live="polite"`; los errores de formulario
   con `aria-live="assertive"` y quedan asociados a su campo.

@@ -15,7 +15,9 @@
         "success": "#1E7B45",
         "warning": "#8A5A00",
         "danger": "#B3261E",
-        "info": "#1F5FA8"
+        "info": "#1F5FA8",
+        "on_status": "#FFFFFF",
+        "focus_on_primary": "#FFD166"
       },
       "icons": {
         "logo": "/assets/brand/orderflow-logo.svg",
@@ -26,9 +28,12 @@
         "empty_catalog": "/assets/brand/empty-catalog.svg",
         "empty_orders": "/assets/brand/empty-orders.svg",
         "empty_cart": "/assets/brand/empty-cart.svg",
-        "error": "/assets/brand/error.svg"
+        "error": "/assets/brand/error.svg",
+        "empty_timeline": "/assets/brand/empty-timeline.svg"
       },
-      "typography": { "font_family": "Inter, system-ui, sans-serif" },
+      "typography": {
+        "font_family": "Inter, system-ui, sans-serif"
+      },
       "radius": "medium"
     },
     {
@@ -46,7 +51,9 @@
         "success": "#2E7D32",
         "warning": "#8A5A00",
         "danger": "#B3261E",
-        "info": "#1F5FA8"
+        "info": "#1F5FA8",
+        "on_status": "#FFFFFF",
+        "focus_on_primary": "#FFD166"
       },
       "icons": {
         "logo": "https://cdn.example.com/tienda-andes/logo.svg",
@@ -56,7 +63,9 @@
       "images": {
         "empty_catalog": "https://cdn.example.com/tienda-andes/empty-catalog.svg"
       },
-      "typography": { "font_family": "Georgia, serif" },
+      "typography": {
+        "font_family": "Georgia, serif"
+      },
       "radius": "large"
     }
   ]

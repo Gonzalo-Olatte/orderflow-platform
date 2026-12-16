@@ -10,6 +10,7 @@
     --of-color-background: #F5F7FA; --of-color-surface: #FFFFFF; --of-color-text: #1B2430;
     --of-color-text-muted: #5B6675; --of-color-border: #D9DEE5; --of-color-success: #1E7B45;
     --of-color-warning: #8A5A00; --of-color-danger: #B3261E; --of-color-info: #1F5FA8;
+    --of-color-on-status: #FFFFFF; --of-color-focus-on-primary: #FFD166;
     --of-font: Inter, system-ui, sans-serif; --of-radius: 8px;
   }
   :root[data-tenant="tienda-andes"] {
@@ -28,9 +29,9 @@
   nav button { background: none; border: 0; color: var(--of-color-on-primary); font: inherit; padding: 8px 12px; border-radius: var(--of-radius); cursor: pointer; opacity: .85; }
   nav button.active { background: rgba(255,255,255,.16); opacity: 1; font-weight: 600; }
   .live { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.12); border: 0; color: inherit; font: inherit; padding: 6px 12px; border-radius: 999px; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: #3DDC84; }
-  .live[data-state="reconnecting"] .dot { background: #F5B700; animation: pulse 1s infinite; }
-  .live[data-state="offline"] .dot { background: #FF6B6B; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--of-color-focus-on-primary); border: 2px solid var(--of-color-focus-on-primary); }
+  .live[data-state="reconnecting"] .dot { background: transparent; animation: pulse 1s infinite; }
+  .live[data-state="offline"] .dot { background: linear-gradient(45deg, transparent 42%, var(--of-color-focus-on-primary) 42%, var(--of-color-focus-on-primary) 58%, transparent 58%); }
   @keyframes pulse { 50% { opacity: .3; } }
   .banner { display: none; background: var(--of-color-danger); color: #fff; padding: 10px 24px; align-items: center; justify-content: space-between; }
   .banner.show { display: flex; }
@@ -44,7 +45,7 @@
   th { font-size: 13px; color: var(--of-color-text-muted); font-weight: 600; background: var(--of-color-background); }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .chip { display: inline-block; border: 1px solid var(--of-color-border); border-radius: 999px; padding: 1px 8px; font-size: 12px; margin: 1px 2px; color: var(--of-color-text-muted); }
-  .badge { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; color: #fff; }
+  .badge { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; color: var(--of-color-on-status); }
   .b-warning { background: var(--of-color-warning); } .b-info { background: var(--of-color-info); }
   .b-success { background: var(--of-color-success); } .b-danger { background: var(--of-color-danger); } .b-neutral { background: var(--of-color-text-muted); }
   .low { color: var(--of-color-warning); font-weight: 700; } .zero { color: var(--of-color-danger); font-weight: 700; }
@@ -53,7 +54,8 @@
   .btn.ghost { background: transparent; color: var(--of-color-primary); }
   .btn.danger { background: var(--of-color-danger); border-color: var(--of-color-danger); }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
-  .btn:focus-visible, nav button:focus-visible { outline: 2px solid var(--of-color-accent); outline-offset: 2px; }
+  .btn:focus-visible { outline: 2px solid var(--of-color-accent); outline-offset: 2px; }
+  header :focus-visible { outline: 2px solid var(--of-color-focus-on-primary); outline-offset: 2px; }
   .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   .spacer { flex: 1; }
   .notice { border-left: 4px solid var(--of-color-warning); background: var(--of-color-background); padding: 8px 12px; margin-top: 6px; border-radius: 4px; font-size: 14px; }
@@ -80,7 +82,7 @@
 </style>
 </head>
 <body>
-<div class="controls" aria-label="Controles del wireframe">
+<div class="controls" role="group" aria-label="Controles del wireframe">
   <strong>Wireframe</strong>
   <label>Tenant <select id="tenant"><option value="default">OrderFlow (por defecto)</option><option value="tienda-andes">Tienda Andes</option></select></label>
   <label>Conexión <select id="conn"><option value="connected">Conectado</option><option value="reconnecting">Reconectando</option><option value="offline">Sin conexión</option></select></label>
@@ -112,12 +114,12 @@
         </tbody>
       </table>
       <p class="note">La fila resaltada muestra un cambio recibido en vivo (StockAdjusted). En CAP-003 se ve el caso en que el catálogo no responde (503).</p>
-      <div class="card" style="max-width:420px;margin-top:16px" role="dialog" aria-label="Ajustar stock de MUG-002">
+      <div class="card" style="max-width:420px;margin-top:16px" role="group" aria-label="Ajustar stock de MUG-002 (diálogo)">
         <strong>Ajustar stock · MUG-002</strong>
         <p class="meta">En bodega 4 · reservado 3</p>
         <label>Cambio <input class="invalid" value="-2" aria-describedby="adjErr"></label>
-        <p class="meta">En bodega pasará de 4 a 2</p>
-        <p class="error-text" id="adjErr">No puedes dejar en bodega menos unidades que las reservadas por órdenes pendientes.</p>
+        <p class="meta">En bodega pasará de 4 a 2 · solo 1 disponible para retirar</p>
+        <p class="error-text" id="adjErr">No puedes retirar más unidades de las disponibles; el resto está reservado por órdenes.</p>
         <div class="row"><span class="spacer"></span><button class="btn ghost">Cancelar</button><button class="btn">Guardar</button></div>
       </div>
     </div>
@@ -129,14 +131,14 @@
     <h1>Carrito</h1><p class="sub">Tu carrito vence en <b>1 h 42 min</b></p>
     <div data-state="data" class="grid2">
       <div>
-        <div class="card"><div class="row"><b>Polera</b><span class="spacer"></span><span>2 × $10.000</span></div>
-          <div class="notice" role="alert">El precio de Polera subió de $10.000 a $12.000 desde que la agregaste. Acéptalo para continuar con la compra. <button class="btn ghost">Aceptar nuevo precio</button></div></div>
-        <div class="card"><div class="row"><b>Taza cerámica</b><span class="spacer"></span><span>1 × $12.000</span></div>
-          <div class="notice good">¡Buenas noticias! El precio de Taza cerámica bajó de $12.000 a $10.000. <button class="btn ghost">Aplicar precio nuevo</button></div></div>
+        <div class="card"><div class="row"><b>Polera OrderFlow</b><span class="spacer"></span><span>2 × $10.000</span></div>
+          <div class="notice" role="alert">El precio de Polera OrderFlow subió de $10.000 a $12.000 desde que la agregaste. Acéptalo para continuar con la compra. <button class="btn ghost">Aceptar nuevo precio</button></div></div>
+        <div class="card"><div class="row"><b>Taza cerámica</b><span class="spacer"></span><span>1 × $7.990</span></div>
+          <div class="notice good">¡Buenas noticias! El precio de Taza cerámica bajó de $7.990 a $6.990. <button class="btn ghost">Aplicar precio nuevo</button></div></div>
         <div class="card"><div class="row"><b>Gorro de lana</b><span class="spacer"></span><span>3 × $9.990</span></div>
-          <div class="notice bad">Quedan 1 unidades; pediste 3. <button class="btn ghost">Usar 1</button></div></div>
+          <div class="notice bad">Sin stock: pediste 3 y no quedan unidades. <button class="btn ghost">Quitar</button></div></div>
       </div>
-      <div class="card"><b>Resumen</b><p class="row"><span>Total</span><span class="spacer"></span><b>$61.970</b></p>
+      <div class="card"><b>Resumen</b><p class="row"><span>Total</span><span class="spacer"></span><b>$57.960</b></p>
         <button class="btn" disabled style="width:100%">Comprar</button><p class="meta">Acepta los precios nuevos para continuar</p></div>
     </div>
     <div data-state="empty" class="state"><div class="illus"></div><b>Tu carrito venció por inactividad</b><p><button class="btn">Armar un carrito nuevo</button></p><p class="meta">Estado 410. El carrito vacío muestra "Tu carrito está vacío" con enlace al catálogo.</p></div>
@@ -147,11 +149,11 @@
     <div class="row"><div><h1>Órdenes</h1><p class="sub">Fechas en hora del tenant (America/Santiago).</p></div><span class="spacer"></span><button class="btn">Crear orden</button></div>
     <div data-state="data">
       <table>
-        <thead><tr><th>Orden</th><th>Creada</th><th>Estado</th><th class="num">Total</th><th>Plazo</th></tr></thead>
+        <thead><tr><th>Orden</th><th>Creada</th><th>Estado</th><th class="num">Total</th><th>Plazo o motivo</th></tr></thead>
         <tbody>
           <tr><td><a href="#" data-goto="detalle">5f0c8e9a</a></td><td>16-12-2026 18:20</td><td><span class="badge b-warning">Pendiente de pago</span></td><td class="num">$30.990</td><td>Pagar antes de 18:40</td></tr>
-          <tr><td>a19b22c0</td><td>16-12-2026 11:05</td><td><span class="badge b-info">Pagada, por despachar</span></td><td class="num">$12.000</td><td></td></tr>
-          <tr><td>c7d1e004</td><td>10-12-2026 09:12</td><td><span class="badge b-success">Entregada</span></td><td class="num">$6.990</td><td>Retracto hasta 22-12-2026</td></tr>
+          <tr><td><a href="#" data-goto="auditoria">a19b22c0</a></td><td>16-12-2026 11:05</td><td><span class="badge b-info">Pagada, por despachar</span></td><td class="num">$12.000</td><td></td></tr>
+          <tr><td>c7d1e004</td><td>10-12-2026 09:12</td><td><span class="badge b-success">Entregada</span></td><td class="num">$6.990</td><td>Retracto hasta 22-12-2026, 23:59</td></tr>
           <tr><td>e2aa9f31</td><td>09-12-2026 16:47</td><td><span class="badge b-danger">Cancelada</span></td><td class="num">$9.990</td><td>No se pagó a tiempo</td></tr>
         </tbody>
       </table>
@@ -159,9 +161,9 @@
 
       <h1 style="margin-top:28px">Nueva orden</h1>
       <div class="card">
-        <div class="row"><span style="width:240px">Taza cerámica (MUG-002) · disp. 1</span><input class="invalid" value="3" size="4" aria-describedby="l2err"><span class="spacer"></span><span>$20.970</span></div>
-        <p class="error-text" id="l2err">Stock insuficiente para MUG-002: pediste 3, quedan 1 <button class="btn ghost">Usar 1</button></p>
-        <div class="row"><button class="btn ghost">Agregar línea</button><span class="spacer"></span><b>Total estimado $20.970</b><button class="btn" disabled>Creando…</button></div>
+        <div class="row"><label for="l2qty" style="width:240px">Taza cerámica (MUG-002) · disp. 1</label><input id="l2qty" class="invalid" value="3" size="4" aria-describedby="l2err"><span class="spacer"></span><span>$20.970</span></div>
+        <p class="error-text" id="l2err">Stock insuficiente para MUG-002: pedido 3, disponible 1 <button class="btn ghost">Usar 1</button></p>
+        <div class="row"><button class="btn ghost">Agregar línea</button><span class="spacer"></span><b>Total estimado $20.970</b><button class="btn">Crear orden</button></div>
         <p class="meta">Idempotency-Key 7c1e…b9 se reutiliza en cada reintento del mismo envío.</p>
       </div>
 
@@ -172,7 +174,7 @@
           <tbody><tr><td>TSH-001</td><td class="num">2</td><td class="num">$12.000</td><td class="num">$24.000</td></tr><tr><td>MUG-002</td><td class="num">1</td><td class="num">$6.990</td><td class="num">$6.990</td></tr>
           <tr><td colspan="3"><b>Total</b></td><td class="num"><b>$30.990</b></td></tr></tbody></table>
         <div class="card"><b>Acciones</b><p class="row"><button class="btn">Pagar</button><button class="btn danger">Cancelar</button></p>
-          <p class="meta">Solo se muestran las acciones válidas para el estado.</p><a href="#" data-goto="auditoria">Ver auditoría</a></div>
+          <p class="meta">Solo se muestran las acciones válidas para el estado.</p><a href="#" data-goto="auditoria">Ver auditoría</a><p class="meta">En el wireframe, "Ver auditoría" abre la orden a19b22c0 de ejemplo.</p></div>
       </div>
     </div>
     <div data-state="empty" class="state"><div class="illus"></div><b>Aún no hay órdenes</b><p><button class="btn">Crear orden</button></p></div>
@@ -180,12 +182,12 @@
 
   <!-- Auditoría -->
   <section class="view" id="v-auditoria">
-    <h1>Auditoría · orden 5f0c8e9a</h1><p class="sub">Eventos en orden cronológico. Los nuevos llegan en vivo.</p>
+    <h1>Auditoría · orden a19b22c0 <span class="badge b-info">Pagada, por despachar</span></h1><p class="sub">Eventos en orden cronológico. Los nuevos llegan en vivo.</p>
     <div data-state="data" class="card">
       <ol class="timeline">
-        <li><b>Orden creada</b> <span class="meta">16-12-2026 18:20:03</span><div class="meta">2 líneas · total $30.990 · <a href="#">Ver detalle</a></div></li>
-        <li><b>Pago aprobado</b> <span class="meta">16-12-2026 18:27:41</span><div class="meta">payment_ref 5f0c8e9a-intento-1 · <a href="#">Ver detalle</a></div></li>
-        <li class="new"><b>Despachada</b> <span class="meta">16-12-2026 18:31:10 · nuevo</span><div class="meta">Chilexpress CX123456789 · <a href="#">Ver detalle</a></div></li>
+        <li><b>Orden creada</b> <span class="meta">16-12-2026 11:05:12</span><div class="meta">1 línea · total $12.000 · <a href="#">Ver detalle</a></div></li>
+        <li><b>Pago aprobado</b> <span class="meta">16-12-2026 11:09:40</span><div class="meta">payment_ref a19b22c0-intento-1 · <a href="#">Ver detalle</a></div></li>
+        <li class="new"><b>Despachada</b> <span class="meta">16-12-2026 18:31:10 · recién llegado en vivo; la insignia pasa a "En despacho"</span><div class="meta">Chilexpress CX123456789 · <a href="#">Ver detalle</a></div></li>
       </ol>
     </div>
     <div data-state="empty" class="state"><div class="illus"></div><b>Aún no hay eventos de esta orden</b><p class="meta">Si la acabas de crear, aparecerán en unos segundos.</p></div>
@@ -194,7 +196,7 @@
   <div data-shared="loading" class="skeleton" hidden><div></div><div></div><div></div><div></div></div>
   <div data-shared="error" class="state" hidden><div class="illus"></div><b>No pudimos cargar los datos</b><p class="meta">No pudimos completar la operación. Intenta de nuevo en unos segundos.</p><button class="btn">Reintentar</button></div>
 </main>
-<div class="toast" role="status" aria-live="polite">Orden creada. Tienes hasta las 18:40 para pagar</div>
+<div class="toast" id="toast" role="status" aria-live="polite">Orden creada. Tienes hasta las 18:40 para pagar</div>
 
 <script>
   const root = document.documentElement;
@@ -207,6 +209,7 @@
     document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.view === view || (view === "auditoria" && b.dataset.view === "ordenes")));
     document.querySelectorAll(".view [data-state]").forEach(el => { el.hidden = el.dataset.state !== vstate; });
     document.querySelectorAll("[data-shared]").forEach(el => { el.hidden = el.dataset.shared !== vstate; });
+    document.getElementById("toast").hidden = !(view === "ordenes" && vstate === "data");
   }
   document.getElementById("tenant").onchange = e => {
     root.dataset.tenant = e.target.value;
