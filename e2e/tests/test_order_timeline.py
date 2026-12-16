@@ -33,6 +33,16 @@ def outbox_events(conninfo: str, order_id: str) -> list[dict[str, Any]]:
     return rows
 
 
+def created_orders(conninfo: str) -> int:
+    """Órdenes creadas en toda la base de la prueba, según el outbox."""
+    with psycopg.connect(conninfo) as connection:
+        row = connection.execute(
+            "SELECT count(*) FROM outbox WHERE event_type = 'OrderCreated'"
+        ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
 def as_timeline(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
@@ -163,6 +173,7 @@ def test_create_and_cancel_produce_the_full_audit_timeline(
         assert positions == sorted(positions)
         assert all(row["published_at"] is not None for row in outbox_events(orders_db, order_id))
         assert stack.queue_messages(f"{stack.resources.queue}.dead") == 0
+        assert created_orders(orders_db) == 1  # el reintento con la misma clave no creó otra
 
 
 def test_timeline_completes_after_postgresql_rabbitmq_and_mongodb_outages(
