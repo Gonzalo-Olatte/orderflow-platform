@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrderFlow · wireframe del panel</title>
+<style>
+  :root {
+    --of-color-primary: #1F3A5F; --of-color-on-primary: #FFFFFF; --of-color-accent: #2F80ED;
+    --of-color-background: #F5F7FA; --of-color-surface: #FFFFFF; --of-color-text: #1B2430;
+    --of-color-text-muted: #5B6675; --of-color-border: #D9DEE5; --of-color-success: #1E7B45;
+    --of-color-warning: #8A5A00; --of-color-danger: #B3261E; --of-color-info: #1F5FA8;
+    --of-font: Inter, system-ui, sans-serif; --of-radius: 8px;
+  }
+  :root[data-tenant="tienda-andes"] {
+    --of-color-primary: #7A1F3D; --of-color-accent: #C2410C; --of-color-background: #FBF7F4;
+    --of-color-text: #2A1A1F; --of-color-text-muted: #6B5A5F; --of-color-border: #E8DCD6;
+    --of-color-success: #2E7D32; --of-font: Georgia, serif; --of-radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--of-font); background: var(--of-color-background); color: var(--of-color-text); font-size: 15px; }
+  .controls { background: #222; color: #eee; padding: 6px 16px; font: 13px system-ui, sans-serif; display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+  .controls select { font: inherit; }
+  header { background: var(--of-color-primary); color: var(--of-color-on-primary); display: flex; align-items: center; gap: 24px; padding: 0 24px; height: 56px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
+  .logo-mark { width: 30px; height: 30px; border-radius: var(--of-radius); background: var(--of-color-on-primary); color: var(--of-color-primary); display: grid; place-items: center; font-weight: 800; }
+  nav { display: flex; gap: 4px; flex: 1; }
+  nav button { background: none; border: 0; color: var(--of-color-on-primary); font: inherit; padding: 8px 12px; border-radius: var(--of-radius); cursor: pointer; opacity: .85; }
+  nav button.active { background: rgba(255,255,255,.16); opacity: 1; font-weight: 600; }
+  .live { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.12); border: 0; color: inherit; font: inherit; padding: 6px 12px; border-radius: 999px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #3DDC84; }
+  .live[data-state="reconnecting"] .dot { background: #F5B700; animation: pulse 1s infinite; }
+  .live[data-state="offline"] .dot { background: #FF6B6B; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .banner { display: none; background: var(--of-color-danger); color: #fff; padding: 10px 24px; align-items: center; justify-content: space-between; }
+  .banner.show { display: flex; }
+  .banner button { background: #fff; color: var(--of-color-danger); border: 0; border-radius: var(--of-radius); padding: 6px 12px; font: inherit; font-weight: 600; }
+  main { max-width: 1200px; margin: 24px auto; padding: 0 24px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--of-color-text-muted); margin: 0 0 18px; }
+  .card { background: var(--of-color-surface); border: 1px solid var(--of-color-border); border-radius: var(--of-radius); padding: 16px; margin-bottom: 16px; }
+  table { width: 100%; border-collapse: collapse; background: var(--of-color-surface); border: 1px solid var(--of-color-border); border-radius: var(--of-radius); overflow: hidden; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--of-color-border); vertical-align: middle; }
+  th { font-size: 13px; color: var(--of-color-text-muted); font-weight: 600; background: var(--of-color-background); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .chip { display: inline-block; border: 1px solid var(--of-color-border); border-radius: 999px; padding: 1px 8px; font-size: 12px; margin: 1px 2px; color: var(--of-color-text-muted); }
+  .badge { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; color: #fff; }
+  .b-warning { background: var(--of-color-warning); } .b-info { background: var(--of-color-info); }
+  .b-success { background: var(--of-color-success); } .b-danger { background: var(--of-color-danger); } .b-neutral { background: var(--of-color-text-muted); }
+  .low { color: var(--of-color-warning); font-weight: 700; } .zero { color: var(--of-color-danger); font-weight: 700; }
+  .flash { outline: 2px solid var(--of-color-accent); outline-offset: -2px; }
+  .btn { border: 1px solid var(--of-color-primary); background: var(--of-color-primary); color: var(--of-color-on-primary); border-radius: var(--of-radius); padding: 7px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.ghost { background: transparent; color: var(--of-color-primary); }
+  .btn.danger { background: var(--of-color-danger); border-color: var(--of-color-danger); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn:focus-visible, nav button:focus-visible { outline: 2px solid var(--of-color-accent); outline-offset: 2px; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  .notice { border-left: 4px solid var(--of-color-warning); background: var(--of-color-background); padding: 8px 12px; margin-top: 6px; border-radius: 4px; font-size: 14px; }
+  .notice.good { border-color: var(--of-color-success); }
+  .notice.bad { border-color: var(--of-color-danger); }
+  .error-text { color: var(--of-color-danger); font-size: 14px; }
+  .state { text-align: center; padding: 48px 16px; background: var(--of-color-surface); border: 1px dashed var(--of-color-border); border-radius: var(--of-radius); }
+  .illus { width: 120px; height: 90px; margin: 0 auto 12px; border-radius: var(--of-radius); background: repeating-linear-gradient(45deg, var(--of-color-border), var(--of-color-border) 6px, transparent 6px, transparent 12px); }
+  .skeleton div { height: 38px; margin: 6px 0; border-radius: 4px; background: linear-gradient(90deg, var(--of-color-border), var(--of-color-background), var(--of-color-border)); background-size: 200% 100%; animation: sh 1.2s infinite; }
+  @keyframes sh { to { background-position: -200% 0; } }
+  .timeline { list-style: none; margin: 0; padding: 0 0 0 20px; border-left: 2px solid var(--of-color-border); }
+  .timeline li { position: relative; margin: 0 0 18px 0; padding-left: 16px; }
+  .timeline li::before { content: ""; position: absolute; left: -28px; top: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--of-color-primary); border: 2px solid var(--of-color-surface); }
+  .timeline li.new::before { background: var(--of-color-accent); }
+  .meta { color: var(--of-color-text-muted); font-size: 13px; }
+  .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+  input, select.f { font: inherit; padding: 6px 8px; border: 1px solid var(--of-color-border); border-radius: var(--of-radius); background: var(--of-color-surface); color: var(--of-color-text); }
+  input.invalid { border-color: var(--of-color-danger); }
+  .toast { position: fixed; right: 24px; bottom: 24px; background: var(--of-color-text); color: var(--of-color-surface); padding: 12px 16px; border-radius: var(--of-radius); max-width: 360px; }
+  a { color: var(--of-color-primary); }
+  .view { display: none; } .view.active { display: block; }
+  .note { font: 12px system-ui, sans-serif; color: var(--of-color-text-muted); margin-top: 8px; }
+  @media (max-width: 768px) { .grid2 { grid-template-columns: 1fr; } nav { display: none; } }
+</style>
+</head>
+<body>
+<div class="controls" aria-label="Controles del wireframe">
+  <strong>Wireframe</strong>
+  <label>Tenant <select id="tenant"><option value="default">OrderFlow (por defecto)</option><option value="tienda-andes">Tienda Andes</option></select></label>
+  <label>Conexión <select id="conn"><option value="connected">Conectado</option><option value="reconnecting">Reconectando</option><option value="offline">Sin conexión</option></select></label>
+  <label>Estado de la vista <select id="vstate"><option value="data">Con datos</option><option value="loading">Cargando</option><option value="empty">Vacío</option><option value="error">Error</option></select></label>
+</div>
+
+<header>
+  <div class="logo"><span class="logo-mark" id="logoMark">O</span><span id="brandName">OrderFlow</span></div>
+  <nav>
+    <button data-view="catalogo" class="active">Catálogo</button>
+    <button data-view="carrito">Carrito</button>
+    <button data-view="ordenes">Órdenes</button>
+  </nav>
+  <button class="live" id="live" data-state="connected" aria-live="polite"><span class="dot"></span><span id="liveText">En vivo</span></button>
+</header>
+<div class="banner" id="banner" role="status"><span>No recibimos cambios en vivo. Los datos pueden estar desactualizados.</span><button>Reintentar ahora</button></div>
+
+<main>
+  <!-- Catálogo -->
+  <section class="view active" id="v-catalogo">
+    <h1>Catálogo y stock</h1><p class="sub">Precio y stock desde orders-inventory; atributos desde el catálogo.</p>
+    <div data-state="data">
+      <table>
+        <thead><tr><th>SKU</th><th>Producto</th><th class="num">Precio</th><th class="num">Disponible</th><th class="num">Reservado</th><th class="num">En bodega</th><th>Atributos</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>TSH-001</td><td>Polera OrderFlow</td><td class="num">$12.000</td><td class="num"><b>18</b></td><td class="num">2</td><td class="num">20</td><td><span class="chip">color: azul</span><span class="chip">talla: S, M, L</span><span class="chip">+1</span></td><td><button class="btn ghost">Ajustar stock</button></td></tr>
+          <tr class="flash"><td>MUG-002</td><td>Taza cerámica</td><td class="num">$6.990</td><td class="num low">1</td><td class="num">3</td><td class="num">4</td><td><span class="chip">capacidad_ml: 350</span></td><td><button class="btn ghost">Ajustar stock</button></td></tr>
+          <tr><td>CAP-003</td><td>Gorro de lana</td><td class="num">$9.990</td><td class="num zero">0</td><td class="num">0</td><td class="num">0</td><td><span class="chip" title="audit-catalog no responde">Atributos no disponibles</span></td><td><button class="btn ghost">Ajustar stock</button></td></tr>
+        </tbody>
+      </table>
+      <p class="note">La fila resaltada muestra un cambio recibido en vivo (StockAdjusted). En CAP-003 se ve el caso en que el catálogo no responde (503).</p>
+      <div class="card" style="max-width:420px;margin-top:16px" role="dialog" aria-label="Ajustar stock de MUG-002">
+        <strong>Ajustar stock · MUG-002</strong>
+        <p class="meta">En bodega 4 · reservado 3</p>
+        <label>Cambio <input class="invalid" value="-2" aria-describedby="adjErr"></label>
+        <p class="meta">En bodega pasará de 4 a 2</p>
+        <p class="error-text" id="adjErr">No puedes dejar en bodega menos unidades que las reservadas por órdenes pendientes.</p>
+        <div class="row"><span class="spacer"></span><button class="btn ghost">Cancelar</button><button class="btn">Guardar</button></div>
+      </div>
+    </div>
+    <div data-state="empty" class="state"><div class="illus"></div><b>Todavía no hay productos en el catálogo</b></div>
+  </section>
+
+  <!-- Carrito -->
+  <section class="view" id="v-carrito">
+    <h1>Carrito</h1><p class="sub">Tu carrito vence en <b>1 h 42 min</b></p>
+    <div data-state="data" class="grid2">
+      <div>
+        <div class="card"><div class="row"><b>Polera</b><span class="spacer"></span><span>2 × $10.000</span></div>
+          <div class="notice" role="alert">El precio de Polera subió de $10.000 a $12.000 desde que la agregaste. Acéptalo para continuar con la compra. <button class="btn ghost">Aceptar nuevo precio</button></div></div>
+        <div class="card"><div class="row"><b>Taza cerámica</b><span class="spacer"></span><span>1 × $12.000</span></div>
+          <div class="notice good">¡Buenas noticias! El precio de Taza cerámica bajó de $12.000 a $10.000. <button class="btn ghost">Aplicar precio nuevo</button></div></div>
+        <div class="card"><div class="row"><b>Gorro de lana</b><span class="spacer"></span><span>3 × $9.990</span></div>
+          <div class="notice bad">Quedan 1 unidades; pediste 3. <button class="btn ghost">Usar 1</button></div></div>
+      </div>
+      <div class="card"><b>Resumen</b><p class="row"><span>Total</span><span class="spacer"></span><b>$61.970</b></p>
+        <button class="btn" disabled style="width:100%">Comprar</button><p class="meta">Acepta los precios nuevos para continuar</p></div>
+    </div>
+    <div data-state="empty" class="state"><div class="illus"></div><b>Tu carrito venció por inactividad</b><p><button class="btn">Armar un carrito nuevo</button></p><p class="meta">Estado 410. El carrito vacío muestra "Tu carrito está vacío" con enlace al catálogo.</p></div>
+  </section>
+
+  <!-- Órdenes -->
+  <section class="view" id="v-ordenes">
+    <div class="row"><div><h1>Órdenes</h1><p class="sub">Fechas en hora del tenant (America/Santiago).</p></div><span class="spacer"></span><button class="btn">Crear orden</button></div>
+    <div data-state="data">
+      <table>
+        <thead><tr><th>Orden</th><th>Creada</th><th>Estado</th><th class="num">Total</th><th>Plazo</th></tr></thead>
+        <tbody>
+          <tr><td><a href="#" data-goto="detalle">5f0c8e9a</a></td><td>16-12-2026 18:20</td><td><span class="badge b-warning">Pendiente de pago</span></td><td class="num">$30.990</td><td>Pagar antes de 18:40</td></tr>
+          <tr><td>a19b22c0</td><td>16-12-2026 11:05</td><td><span class="badge b-info">Pagada, por despachar</span></td><td class="num">$12.000</td><td></td></tr>
+          <tr><td>c7d1e004</td><td>10-12-2026 09:12</td><td><span class="badge b-success">Entregada</span></td><td class="num">$6.990</td><td>Retracto hasta 22-12-2026</td></tr>
+          <tr><td>e2aa9f31</td><td>09-12-2026 16:47</td><td><span class="badge b-danger">Cancelada</span></td><td class="num">$9.990</td><td>No se pagó a tiempo</td></tr>
+        </tbody>
+      </table>
+      <p class="note">Requiere GET /orders (pendiente en la API).</p>
+
+      <h1 style="margin-top:28px">Nueva orden</h1>
+      <div class="card">
+        <div class="row"><span style="width:240px">Taza cerámica (MUG-002) · disp. 1</span><input class="invalid" value="3" size="4" aria-describedby="l2err"><span class="spacer"></span><span>$20.970</span></div>
+        <p class="error-text" id="l2err">Stock insuficiente para MUG-002: pediste 3, quedan 1 <button class="btn ghost">Usar 1</button></p>
+        <div class="row"><button class="btn ghost">Agregar línea</button><span class="spacer"></span><b>Total estimado $20.970</b><button class="btn" disabled>Creando…</button></div>
+        <p class="meta">Idempotency-Key 7c1e…b9 se reutiliza en cada reintento del mismo envío.</p>
+      </div>
+
+      <h1 id="detalle" style="margin-top:28px">Orden 5f0c8e9a <span class="badge b-warning">Pendiente de pago</span></h1>
+      <p class="sub">Pagar antes de las 18:40 · quedan 14 min</p>
+      <div class="grid2">
+        <table><thead><tr><th>Producto</th><th class="num">Cant.</th><th class="num">Precio</th><th class="num">Subtotal</th></tr></thead>
+          <tbody><tr><td>TSH-001</td><td class="num">2</td><td class="num">$12.000</td><td class="num">$24.000</td></tr><tr><td>MUG-002</td><td class="num">1</td><td class="num">$6.990</td><td class="num">$6.990</td></tr>
+          <tr><td colspan="3"><b>Total</b></td><td class="num"><b>$30.990</b></td></tr></tbody></table>
+        <div class="card"><b>Acciones</b><p class="row"><button class="btn">Pagar</button><button class="btn danger">Cancelar</button></p>
+          <p class="meta">Solo se muestran las acciones válidas para el estado.</p><a href="#" data-goto="auditoria">Ver auditoría</a></div>
+      </div>
+    </div>
+    <div data-state="empty" class="state"><div class="illus"></div><b>Aún no hay órdenes</b><p><button class="btn">Crear orden</button></p></div>
+  </section>
+
+  <!-- Auditoría -->
+  <section class="view" id="v-auditoria">
+    <h1>Auditoría · orden 5f0c8e9a</h1><p class="sub">Eventos en orden cronológico. Los nuevos llegan en vivo.</p>
+    <div data-state="data" class="card">
+      <ol class="timeline">
+        <li><b>Orden creada</b> <span class="meta">16-12-2026 18:20:03</span><div class="meta">2 líneas · total $30.990 · <a href="#">Ver detalle</a></div></li>
+        <li><b>Pago aprobado</b> <span class="meta">16-12-2026 18:27:41</span><div class="meta">payment_ref 5f0c8e9a-intento-1 · <a href="#">Ver detalle</a></div></li>
+        <li class="new"><b>Despachada</b> <span class="meta">16-12-2026 18:31:10 · nuevo</span><div class="meta">Chilexpress CX123456789 · <a href="#">Ver detalle</a></div></li>
+      </ol>
+    </div>
+    <div data-state="empty" class="state"><div class="illus"></div><b>Aún no hay eventos de esta orden</b><p class="meta">Si la acabas de crear, aparecerán en unos segundos.</p></div>
+  </section>
+
+  <div data-shared="loading" class="skeleton" hidden><div></div><div></div><div></div><div></div></div>
+  <div data-shared="error" class="state" hidden><div class="illus"></div><b>No pudimos cargar los datos</b><p class="meta">No pudimos completar la operación. Intenta de nuevo en unos segundos.</p><button class="btn">Reintentar</button></div>
+</main>
+<div class="toast" role="status" aria-live="polite">Orden creada. Tienes hasta las 18:40 para pagar</div>
+
+<script>
+  const root = document.documentElement;
+  const brand = { "default": ["OrderFlow", "O"], "tienda-andes": ["Tienda Andes", "A"] };
+  const liveText = { connected: "En vivo", reconnecting: "Reconectando…", offline: "Sin conexión" };
+  let view = "catalogo";
+  function render() {
+    const vstate = document.getElementById("vstate").value;
+    document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "v-" + view));
+    document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.view === view || (view === "auditoria" && b.dataset.view === "ordenes")));
+    document.querySelectorAll(".view [data-state]").forEach(el => { el.hidden = el.dataset.state !== vstate; });
+    document.querySelectorAll("[data-shared]").forEach(el => { el.hidden = el.dataset.shared !== vstate; });
+  }
+  document.getElementById("tenant").onchange = e => {
+    root.dataset.tenant = e.target.value;
+    const [name, mark] = brand[e.target.value];
+    document.getElementById("brandName").textContent = name;
+    document.getElementById("logoMark").textContent = mark;
+  };
+  document.getElementById("conn").onchange = e => {
+    document.getElementById("live").dataset.state = e.target.value;
+    document.getElementById("liveText").textContent = liveText[e.target.value];
+    document.getElementById("banner").classList.toggle("show", e.target.value === "offline");
+  };
+  document.getElementById("vstate").onchange = render;
+  document.querySelectorAll("nav button").forEach(b => b.onclick = () => { view = b.dataset.view; render(); });
+  document.querySelectorAll("[data-goto]").forEach(a => a.onclick = ev => {
+    ev.preventDefault();
+    if (a.dataset.goto === "auditoria") { view = "auditoria"; render(); }
+    else document.getElementById(a.dataset.goto).scrollIntoView();
+  });
+  const params = new URLSearchParams(location.search);
+  for (const key of ["tenant", "conn", "vstate"]) {
+    if (params.has(key)) { const el = document.getElementById(key); el.value = params.get(key); el.dispatchEvent(new Event("change")); }
+  }
+  if (params.has("view")) view = params.get("view");
+  render();
+</script>
+</body>
+</html>

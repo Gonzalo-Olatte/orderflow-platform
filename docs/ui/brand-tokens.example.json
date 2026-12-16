@@ -1,0 +1,63 @@
+{
+  "tenants": [
+    {
+      "tenant_id": "default",
+      "display_name": "OrderFlow",
+      "colors": {
+        "primary": "#1F3A5F",
+        "on_primary": "#FFFFFF",
+        "accent": "#2F80ED",
+        "background": "#F5F7FA",
+        "surface": "#FFFFFF",
+        "text": "#1B2430",
+        "text_muted": "#5B6675",
+        "border": "#D9DEE5",
+        "success": "#1E7B45",
+        "warning": "#8A5A00",
+        "danger": "#B3261E",
+        "info": "#1F5FA8"
+      },
+      "icons": {
+        "logo": "/assets/brand/orderflow-logo.svg",
+        "favicon": "/assets/brand/orderflow-favicon.png",
+        "set": "outlined"
+      },
+      "images": {
+        "empty_catalog": "/assets/brand/empty-catalog.svg",
+        "empty_orders": "/assets/brand/empty-orders.svg",
+        "empty_cart": "/assets/brand/empty-cart.svg",
+        "error": "/assets/brand/error.svg"
+      },
+      "typography": { "font_family": "Inter, system-ui, sans-serif" },
+      "radius": "medium"
+    },
+    {
+      "tenant_id": "tienda-andes",
+      "display_name": "Tienda Andes",
+      "colors": {
+        "primary": "#7A1F3D",
+        "on_primary": "#FFFFFF",
+        "accent": "#C2410C",
+        "background": "#FBF7F4",
+        "surface": "#FFFFFF",
+        "text": "#2A1A1F",
+        "text_muted": "#6B5A5F",
+        "border": "#E8DCD6",
+        "success": "#2E7D32",
+        "warning": "#8A5A00",
+        "danger": "#B3261E",
+        "info": "#1F5FA8"
+      },
+      "icons": {
+        "logo": "https://cdn.example.com/tienda-andes/logo.svg",
+        "favicon": "https://cdn.example.com/tienda-andes/favicon.png",
+        "set": "rounded"
+      },
+      "images": {
+        "empty_catalog": "https://cdn.example.com/tienda-andes/empty-catalog.svg"
+      },
+      "typography": { "font_family": "Georgia, serif" },
+      "radius": "large"
+    }
+  ]
+}
