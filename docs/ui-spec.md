@@ -16,7 +16,7 @@ Versiones vigentes al 16-12-2026; la 4.1 fija las exactas en `package.json`.
 | Pieza | Decisión |
 |---|---|
 | Framework | Angular 22 (estable 22.3), TypeScript 6 en modo estricto |
-| Componentes | Standalone, sin NgModules; detección de cambios sin zone.js y `OnPush` |
+| Componentes | Standalone, sin NgModules; detección de cambios sin zone.js, con `OnPush` (por defecto desde la 22) |
 | Estado | Signals; `resource`/`httpResource` para lecturas; servicios por dominio |
 | Formularios | Signal Forms (estables desde la 22) |
 | Plantillas | Control de flujo `@if`, `@for`, `@defer` para cargar vistas bajo demanda |
@@ -33,14 +33,16 @@ creciendo. La alternativa evaluada, una sola app modular, cuesta menos en CI, pe
 ninguna de las dos cosas.
 
 **Herramienta:** `@angular-architects/native-federation` sobre el builder ESBuild de Angular, con
-módulos ES nativos y *import maps*. Se descarta Module Federation de webpack porque Angular ya no
-construye con webpack por defecto.
+módulos ES nativos y *import maps*. Se descarta Module Federation de webpack porque el builder de
+webpack está deprecado en Angular 22. La versión de Native Federation para Angular 22 (la 22.x,
+que anuncia un orquestador nuevo en su v4) y su API exacta se confirman en la 4.1 antes de crear el
+workspace.
 
 **Piezas** (un workspace Angular en `frontend/`):
 
 | Proyecto | Tipo | Contenido | Puerto local |
 |---|---|---|---|
-| `shell` | host | Barra lateral, barra superior, marca del tenant, conexión en vivo, sesión (4.11), rutas de primer nivel, página de error por remoto | 4200 |
+| `shell` | host | Barra lateral, barra de búsqueda, marca del tenant, conexión en vivo, sesión (4.11), rutas de primer nivel, página de error por remoto | 4200 |
 | `mf-catalogo` | remoto | Catálogo y stock (§5.1) | 4201 |
 | `mf-carrito` | remoto | Carrito (§5.2) | 4202 |
 | `mf-ordenes` | remoto | Lista, creación y detalle de órdenes (§5.3 a §5.5) | 4203 |
@@ -52,22 +54,33 @@ construye con webpack por defecto.
 **Contrato entre el shell y los remotos:**
 
 - Cada remoto expone una sola entrada, `./routes`, con sus rutas hijas. El shell monta
-  `/catalogo`, `/carrito`, `/ordenes` y `/ordenes/:id/auditoria` con `loadRemoteModule`.
+  `/catalogo`, `/carrito`, `/auditoria`, `/ordenes/:id/auditoria` y `/ordenes` con
+  `loadRemoteModule`. Las dos rutas de auditoría se declaran **antes** que `/ordenes`, para que la
+  auditoría cargue solo `mf-auditoria` y siga funcionando con `mf-ordenes` caído.
 - Las URLs de los remotos salen de `federation.manifest.json`, que se sirve aparte por entorno
   (local, CI, nube). Cambiar un remoto de versión no exige recompilar el shell.
 - Angular, RxJS, `libs/ui`, `libs/api` y `libs/live` se comparten como *singleton*. El workspace
-  tiene un solo `package.json`, así que todos los proyectos usan las mismas versiones; un remoto
-  desplegado aparte que quedara desalineado se detecta en CI comparando las versiones que declara
-  cada `remoteEntry.json` con las del shell.
+  tiene un solo `package.json`, así que un mismo build siempre usa las mismas versiones. El riesgo
+  real es desplegar un remoto viejo junto a un shell nuevo. Por eso cada build publica en su
+  `remoteEntry.json` la versión del workspace, y el paso de despliegue compara cada remoto contra el
+  manifiesto del entorno y se niega a mezclar versiones mayores distintas. Un cambio incompatible en
+  `libs/*` sube la versión mayor y obliga a desplegar el shell y todos los remotos juntos.
+- `federation.manifest.json` y cada `remoteEntry.json` se sirven con `Cache-Control: no-cache`; los
+  bundles con hash en el nombre se pueden guardar en caché sin límite.
 - Los remotos no se importan entre sí ni se comunican directamente. Lo compartido pasa por
   servicios de las librerías: la marca y la sesión (las provee el shell), la conexión en vivo (una
-  sola por pestaña, la abre el shell) y el resumen del carrito (`CartSummary`: cantidad de
-  productos para la insignia de la barra lateral, publicado por `mf-carrito`).
+  sola por pestaña, la abre el shell) y el carrito activo (`CartStore` en `libs/api`: id del carrito
+  y cantidad de productos). El shell lo usa para la insignia de la barra lateral; `mf-catalogo` lo
+  usa para "Agregar al carrito" y `mf-carrito` para mostrarlo. Así la insignia y el botón de agregar
+  funcionan aunque `mf-carrito` esté caído.
 - Navegar de un dominio a otro se hace con rutas (por ejemplo, "Ver auditoría" navega a
   `/ordenes/:id/auditoria`), nunca cargando componentes de otro remoto.
 
 **Aislamiento de fallos:**
 
+- El arranque del shell no depende de los remotos: `initFederation` se llama con el manifiesto y un
+  `remoteEntry.json` inalcanzable se registra y se ignora (se reintenta al entrar a su ruta), nunca
+  detiene el arranque.
 - Si un remoto no carga (imagen caída, manifiesto apuntando mal, error al iniciar), el shell muestra
   en el área de contenido el estado de error de §4 con "Reintentar". La barra lateral, la marca, la
   conexión en vivo y los demás remotos siguen funcionando.
@@ -99,7 +112,7 @@ frontends.
 | Catálogo y stock | `/catalogo` | 4.2 | orders-inventory `/products` (precio, stock) + audit-catalog `/catalog/products` (atributos) |
 | Carrito | `/carrito` | 4.9 | orders-inventory `/carts` |
 | Órdenes: lista, creación y detalle | `/ordenes`, `/ordenes/nueva`, `/ordenes/:id` | 4.3 | orders-inventory `/orders` |
-| Línea de tiempo de auditoría | `/ordenes/:id/auditoria` | 4.4 | audit-catalog `/orders/{id}/timeline` |
+| Línea de tiempo de auditoría | `/auditoria` (buscar una orden) y `/ordenes/:id/auditoria` | 4.4 | audit-catalog `/orders/{id}/timeline` |
 
 Fuera de alcance: inicio de sesión (4.11), administración de tenants y edición de la marca (la marca
 se lee, no se edita desde el panel).
@@ -145,8 +158,8 @@ los nombres y tipos que la 3.12 debe exponer:
 | Token | Tipo | Uso en la interfaz |
 |---|---|---|
 | `tenant_id` | texto | Identificador del tenant |
-| `display_name` | texto | Nombre en la barra superior y en el título de la pestaña |
-| `colors.primary` | color `#RRGGBB` | Barra superior, botón principal, enlaces |
+| `display_name` | texto | Nombre en la barra lateral y en el título de la pestaña |
+| `colors.primary` | color `#RRGGBB` | Barra lateral, botón principal, enlaces |
 | `colors.on_primary` | color | Texto e íconos sobre `primary` |
 | `colors.accent` | color | Indicadores activos, foco, resaltado de cambios en vivo |
 | `colors.background` | color | Fondo de la página |
@@ -156,8 +169,8 @@ los nombres y tipos que la 3.12 debe exponer:
 | `colors.border` | color | Bordes y divisores |
 | `colors.success` / `warning` / `danger` / `info` | color | Estados, avisos y errores (§8) |
 | `colors.on_status` | color | Texto de las insignias sobre `success`/`warning`/`danger`/`info` |
-| `colors.focus_on_primary` | color | Contorno de foco y puntos de conexión sobre la barra `primary` |
-| `icons.logo` | URL de imagen (SVG o PNG) | Logo de la barra superior, alto 32 px |
+| `colors.focus_on_primary` | color | Contorno de foco y punto de conexión sobre la barra lateral (`primary`) |
+| `icons.logo` | URL de imagen (SVG o PNG) | Logo de la barra lateral, alto 38 px |
 | `icons.favicon` | URL de imagen | Ícono de la pestaña |
 | `icons.set` | `outlined` \| `rounded` \| `sharp` | Estilo del juego de íconos de la interfaz |
 | `images.empty_catalog` | URL de imagen | Ilustración del catálogo vacío |
@@ -165,7 +178,8 @@ los nombres y tipos que la 3.12 debe exponer:
 | `images.empty_cart` | URL de imagen | Ilustración del carrito vacío |
 | `images.empty_timeline` | URL de imagen | Ilustración de "aún no hay eventos" |
 | `images.error` | URL de imagen | Ilustración de los estados de error de página |
-| `typography.font_family` | texto | Fuente principal; se cae a la fuente del sistema |
+| `typography.font_family` | texto | Fuente del texto; se cae a la fuente del sistema |
+| `typography.heading_family` | texto | Fuente de los títulos; por defecto la misma que `font_family` |
 | `radius` | `none` \| `small` \| `medium` \| `large` | Redondeo de botones y tarjetas: 0, 4, 8 y 14 px |
 
 Reglas del contrato:
@@ -176,7 +190,7 @@ Reglas del contrato:
 - Contraste mínimo WCAG AA. Texto, ≥ 4,5:1: `text` sobre `background` y `surface`, `on_primary`
   sobre `primary`, `on_status` sobre `success`/`warning`/`danger`/`info`, y esos cuatro colores
   sobre `surface` cuando se usan como texto. Elementos que no son texto, ≥ 3:1: `accent` sobre
-  `surface` (foco y resaltados) y `focus_on_primary` sobre `primary` (foco en la barra superior). Los
+  `surface` (foco y resaltados) y `focus_on_primary` sobre `primary` (foco en la barra lateral). Los
   puntos de conexión de la barra no dependen de los colores de estado: se dibujan con
   `focus_on_primary` (relleno, contorno o vacío) y llevan texto. La 3.12 rechaza al guardar una marca
   que no lo cumpla; el panel no recalcula colores.
@@ -188,11 +202,11 @@ Reglas del contrato:
 
 - **Barra lateral** en color `primary`: logo y nombre del tenant con su moneda, navegación con
   íconos (Catálogo y stock, Carrito con la cantidad de productos, Órdenes, Auditoría) e indicador de
-  conexión en vivo abajo (§6). En pantallas de menos de 760 px pasa a una barra superior.
+  conexión en vivo abajo (§6). En pantallas de menos de 760 px pasa a una barra horizontal arriba.
 - **Barra superior:** búsqueda por SKU, producto u orden; zona horaria del tenant y usuario.
 - **Indicadores** arriba de cada lista: el catálogo muestra unidades disponibles, reservadas,
   productos con pocas unidades y sin stock.
-- **Contenido:** ancho máximo 1200 px; en pantallas de menos de 768 px las tablas pasan a tarjetas
+- **Contenido:** ancho máximo 1200 px; en pantallas de menos de 760 px las tablas pasan a tarjetas
   apiladas y la navegación a un menú.
 - **Avisos breves (toast):** abajo a la derecha, 5 s, para confirmaciones ("Stock ajustado") y
   errores que no bloquean la vista.
@@ -206,22 +220,24 @@ Reglas del contrato:
 
 ### 5.1 Catálogo y stock (`/catalogo`)
 
+Arriba, cuatro indicadores calculados con las filas: unidades disponibles (sobre el total en
+bodega), reservadas, productos con pocas unidades (umbral del tenant) y productos sin stock.
+
 Tabla con una fila por producto, ordenada por SKU:
 
 | Columna | Dato |
 |---|---|
-| SKU | `sku` |
-| Producto | `name` |
+| Producto | Miniatura, `name` y debajo `sku` |
 | Precio | `price` con formato de la moneda del tenant |
-| Disponible | `available` (lo que se puede vender), en negrita; rojo si es 0, ámbar si es igual o menor al umbral del tenant |
-| Reservado | `reserved` (órdenes pendientes de pago o pagadas por despachar) |
-| En bodega | `on_hand` |
+| Stock | Barra con lo disponible y lo reservado sobre lo que hay en bodega, y debajo "`available` disponibles · `reserved` reservadas · `on_hand` en bodega". `available` va en negrita: rojo si es 0, ámbar si es igual o menor al umbral del tenant. `reserved` son órdenes pendientes de pago o pagadas por despachar |
 | Atributos | etiquetas `nombre: valor` de audit-catalog (hasta 3; si hay más, 2 y "+N"); la fila se expande para verlos todos |
-| Acciones | "Agregar al carrito" y "Ajustar stock" |
+| Acciones | "Agregar" (con cantidad) y "Ajustar stock" |
 
 Las dos APIs se combinan así: `/products` (sin paginar) da las filas; los atributos se piden a
 `/catalog/products` página a página (`limit=100`, `next_after`) y se unen por `sku`. Un producto sin
-documento en el catálogo muestra "Sin atributos".
+documento en el catálogo muestra "Sin atributos". Si audit-catalog responde 503, la columna entera
+muestra "Atributos no disponibles" y un aviso sobre la tabla con "Reintentar"; el resto de la tabla
+se mantiene.
 
 - **Ajustar stock:** diálogo con el stock actual, un campo de cambio positivo o negativo (no se
   acepta 0) y la vista previa "En bodega pasará de 12 a 9". Llama a
@@ -233,8 +249,8 @@ documento en el catálogo muestra "Sin atributos".
   celda cambiada se resalta con `accent` durante 2 s. Un `ProductPriceChanged` actualiza el precio de
   la misma forma.
 - **Vacío:** "Todavía no hay productos en el catálogo" con `images.empty_catalog`.
-- **Agregar al carrito:** botón por fila con selector de cantidad; deshabilitado si `available` es 0
-  ("Sin stock").
+- **Agregar al carrito:** botón por fila; al pulsarlo pide la cantidad (1 por defecto, hasta
+  `available`). Deshabilitado si `available` es 0 ("Sin stock").
 
 ### 5.2 Carrito (`/carrito`)
 
@@ -264,18 +280,20 @@ documento en el catálogo muestra "Sin atributos".
 - **Stock insuficiente al comprar (409 `InsufficientStockError`):** la respuesta no trae campos por
   producto, así que el panel vuelve a leer `GET /products/{sku}` de los productos del carrito y marca
   los que no alcanzan con "Solo queda 1 unidad" o "Solo quedan N unidades" y un botón para ajustar la
-  cantidad.
+  cantidad. Si no queda ninguna: "Sin stock: pediste M y no quedan unidades." con el botón "Quitar".
 - **409 `InvalidCartStateError`** (el carrito ya se compró, por ejemplo desde otra pestaña): "Este
   carrito ya se compró" con enlace a la orden (`order_id` de `GET /carts/{id}`).
 - **En vivo (3.9):** con el carrito abierto, `price_changed` muestra el aviso sin recargar y
-  `stock_changed` avisa "Quedan N unidades; pediste M" (o "Queda 1 unidad") si ya no alcanza.
+  `stock_changed` avisa "Quedan N unidades; pediste M" (o "Queda 1 unidad", o el texto de "Sin
+  stock" si llega a 0) si ya no alcanza.
 - **Vacío:** "Tu carrito está vacío" con `images.empty_cart` y enlace al catálogo.
 
 ### 5.3 Órdenes: lista (`/ordenes`)
 
 - Tabla: número corto de orden (8 primeros caracteres, el completo al pasar el cursor y con botón
-  copiar), fecha de creación, estado (insignia de color, §5.5), total y "Pagar antes de" o "Retracto
-  hasta" cuando aplique.
+  copiar), fecha de creación, estado (insignia de color, §5.5), total y una columna "Plazo o motivo":
+  "Pagar antes de" en Pendiente de pago, courier y seguimiento en En despacho, "Retracto hasta" en
+  Entregada y el motivo en Cancelada.
 - Filtro por estado y paginación de 20.
 - **Dependencia pendiente:** orders-inventory todavía no expone `GET /orders`. Hace falta una lista
   paginada con filtro por estado antes de construir esta pantalla (derivado a planificación).
@@ -302,6 +320,9 @@ documento en el catálogo muestra "Sin atributos".
   22-12-2026, 23:59"), nunca como "23-12-2026 00:00".
 - Líneas con precio unitario congelado y subtotal; datos de pago (`payment_ref`), de despacho
   (`courier`, `tracking_number`) y motivo de cancelación cuando existan.
+- **Avance:** indicador de pasos con las mismas etiquetas que las insignias: Pendiente de pago →
+  Pagada, por despachar → En despacho → Entregada. El paso actual se marca (`aria-current="step"`);
+  Cancelada y Devuelta reemplazan el indicador por su insignia y la fecha.
 - Enlace "Ver auditoría" a la línea de tiempo.
 - **Acciones según el estado:** solo se muestran las válidas.
 
@@ -335,6 +356,9 @@ documento en el catálogo muestra "Sin atributos".
 
 ### 5.6 Línea de tiempo de auditoría (`/ordenes/:id/auditoria`)
 
+- `/auditoria` (entrada "Auditoría" de la barra lateral) muestra un buscador por número de orden y
+  las últimas órdenes vistas en esta sesión; elegir una navega a `/ordenes/:id/auditoria`.
+
 - Lista vertical en orden cronológico (por `position`), un evento por nodo: ícono y nombre legible,
   fecha y hora del tenant, resumen del payload y botón "Ver detalle" que despliega el JSON completo,
   `event_id` y `correlation_id`.
@@ -355,7 +379,7 @@ mensajes son los planificados en esas tareas). Cada vista se suscribe a lo que m
 al canal de stock, el detalle y la auditoría al canal de la orden, el carrito a los SKU de sus
 productos.
 
-| Estado | Indicador en la barra superior | Comportamiento |
+| Estado | Indicador en la barra lateral | Comportamiento |
 |---|---|---|
 | **Conectado** | punto relleno y "En vivo" | Los cambios llegan solos. |
 | **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Al volver envía `resume` con el último `event_id` y recupera lo perdido (3.9). Los datos visibles se mantienen. |
@@ -438,7 +462,7 @@ Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuest
 ## 9. Accesibilidad
 
 - Contraste AA (§3.1); el foco de teclado es siempre visible (contorno de 2 px: `accent` sobre
-  superficies, `focus_on_primary` en la barra superior).
+  superficies, `focus_on_primary` en la barra lateral).
 - El estado nunca se comunica solo por color: insignias y el indicador de conexión llevan texto.
 - Los cambios en vivo y los toasts se anuncian con `aria-live="polite"`; los errores de formulario
   con `aria-live="assertive"` y quedan asociados a su campo.

@@ -32,7 +32,8 @@
         "empty_timeline": "/assets/brand/empty-timeline.svg"
       },
       "typography": {
-        "font_family": "Inter, system-ui, sans-serif"
+        "font_family": "Inter, system-ui, sans-serif",
+        "heading_family": "Inter, system-ui, sans-serif"
       },
       "radius": "medium"
     },
@@ -64,7 +65,8 @@
         "empty_catalog": "https://cdn.example.com/tienda-andes/empty-catalog.svg"
       },
       "typography": {
-        "font_family": "Georgia, serif"
+        "font_family": "Inter, system-ui, sans-serif",
+        "heading_family": "Fraunces, Georgia, serif"
       },
       "radius": "large"
     }
