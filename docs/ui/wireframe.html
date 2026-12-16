@@ -33,7 +33,7 @@
   .live[data-state="reconnecting"] .dot { background: transparent; animation: pulse 1s infinite; }
   .live[data-state="offline"] .dot { background: linear-gradient(45deg, transparent 42%, var(--of-color-focus-on-primary) 42%, var(--of-color-focus-on-primary) 58%, transparent 58%); }
   @keyframes pulse { 50% { opacity: .3; } }
-  .banner { display: none; background: var(--of-color-danger); color: #fff; padding: 10px 24px; align-items: center; justify-content: space-between; }
+  .banner { display: none; background: var(--of-color-danger); color: var(--of-color-on-status); padding: 10px 24px; align-items: center; justify-content: space-between; }
   .banner.show { display: flex; }
   .banner button { background: #fff; color: var(--of-color-danger); border: 0; border-radius: var(--of-radius); padding: 6px 12px; font: inherit; font-weight: 600; }
   main { max-width: 1200px; margin: 24px auto; padding: 0 24px; }
@@ -108,9 +108,9 @@
       <table>
         <thead><tr><th>SKU</th><th>Producto</th><th class="num">Precio</th><th class="num">Disponible</th><th class="num">Reservado</th><th class="num">En bodega</th><th>Atributos</th><th></th></tr></thead>
         <tbody>
-          <tr><td>TSH-001</td><td>Polera OrderFlow</td><td class="num">$12.000</td><td class="num"><b>18</b></td><td class="num">2</td><td class="num">20</td><td><span class="chip">color: azul</span><span class="chip">talla: S, M, L</span><span class="chip">+1</span></td><td><button class="btn ghost">Ajustar stock</button></td></tr>
-          <tr class="flash"><td>MUG-002</td><td>Taza cerámica</td><td class="num">$6.990</td><td class="num low">1</td><td class="num">3</td><td class="num">4</td><td><span class="chip">capacidad_ml: 350</span></td><td><button class="btn ghost">Ajustar stock</button></td></tr>
-          <tr><td>CAP-003</td><td>Gorro de lana</td><td class="num">$9.990</td><td class="num zero">0</td><td class="num">0</td><td class="num">0</td><td><span class="chip" title="audit-catalog no responde">Atributos no disponibles</span></td><td><button class="btn ghost">Ajustar stock</button></td></tr>
+          <tr><td>TSH-001</td><td>Polera OrderFlow</td><td class="num">$12.000</td><td class="num"><b>18</b></td><td class="num">2</td><td class="num">20</td><td><span class="chip">color: azul</span><span class="chip">talla: S, M, L</span><span class="chip">+2</span></td><td class="row"><button class="btn">Agregar al carrito</button><button class="btn ghost">Ajustar stock</button></td></tr>
+          <tr class="flash"><td>MUG-002</td><td>Taza cerámica</td><td class="num">$6.990</td><td class="num low">1</td><td class="num">3</td><td class="num">4</td><td><span class="chip">capacidad_ml: 350</span></td><td class="row"><button class="btn">Agregar al carrito</button><button class="btn ghost">Ajustar stock</button></td></tr>
+          <tr><td>CAP-003</td><td>Gorro de lana</td><td class="num">$9.990</td><td class="num zero">0</td><td class="num">0</td><td class="num">0</td><td><span class="chip" title="audit-catalog no responde">Atributos no disponibles</span></td><td class="row"><button class="btn" disabled>Sin stock</button><button class="btn ghost">Ajustar stock</button></td></tr>
         </tbody>
       </table>
       <p class="note">La fila resaltada muestra un cambio recibido en vivo (StockAdjusted). En CAP-003 se ve el caso en que el catálogo no responde (503).</p>
@@ -182,12 +182,12 @@
 
   <!-- Auditoría -->
   <section class="view" id="v-auditoria">
-    <h1>Auditoría · orden a19b22c0 <span class="badge b-info">Pagada, por despachar</span></h1><p class="sub">Eventos en orden cronológico. Los nuevos llegan en vivo.</p>
+    <h1>Auditoría · orden a19b22c0 <span class="badge b-info">En despacho</span></h1><p class="sub">Eventos en orden cronológico. Los nuevos llegan en vivo.</p>
     <div data-state="data" class="card">
       <ol class="timeline">
         <li><b>Orden creada</b> <span class="meta">16-12-2026 11:05:12</span><div class="meta">1 línea · total $12.000 · <a href="#">Ver detalle</a></div></li>
         <li><b>Pago aprobado</b> <span class="meta">16-12-2026 11:09:40</span><div class="meta">payment_ref a19b22c0-intento-1 · <a href="#">Ver detalle</a></div></li>
-        <li class="new"><b>Despachada</b> <span class="meta">16-12-2026 18:31:10 · recién llegado en vivo; la insignia pasa a "En despacho"</span><div class="meta">Chilexpress CX123456789 · <a href="#">Ver detalle</a></div></li>
+        <li class="new"><b>Despachada</b> <span class="meta">16-12-2026 18:24:10 · recién llegado en vivo; la insignia cambió a "En despacho"</span><div class="meta">Chilexpress CX123456789 · <a href="#">Ver detalle</a></div></li>
       </ol>
     </div>
     <div data-state="empty" class="state"><div class="illus"></div><b>Aún no hay eventos de esta orden</b><p class="meta">Si la acabas de crear, aparecerán en unos segundos.</p></div>

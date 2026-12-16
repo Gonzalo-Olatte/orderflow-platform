@@ -339,7 +339,7 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | 409 | `RetractPeriodExpiredError` | Retracto | "El plazo de retracto venció el {último día}" (fecha desde `retract_until`, §4.5) |
 | 409 | `ProductAlreadyExistsError` | (alta de producto, fuera del panel) | — |
 | 410 | `CartExpiredError` | Carrito | Ver §4.2 |
-| 422 | `IdempotencyKeyReusedError` | Crear orden, comprar | Ver §6.1 paso 5 |
+| 422 | `IdempotencyKeyReusedError` | Crear orden, comprar | Ver §6.1 paso 6 |
 | 422 | otros del dominio | Formularios | `detail` bajo el campo o arriba del formulario |
 | 422 | `InvalidRequestError` | Formularios | "Revisa los datos ingresados" (el panel valida antes de enviar) |
 | 500 | — | orders-inventory | "No pudimos completar la operación. Intenta de nuevo en unos segundos." |
