@@ -8,3 +8,4 @@ alternativas consideradas y consecuencias.
 | 0001 | Persistencia políglota (PostgreSQL + MongoDB) | Pendiente |
 | 0002 | Arquitectura Hexagonal + DDD | Pendiente |
 | 0003 | Consistencia eventual con RabbitMQ | Pendiente |
+| [0004](0004-websocket-para-actualizaciones-en-vivo.md) | WebSocket para las actualizaciones en vivo | Aceptado |

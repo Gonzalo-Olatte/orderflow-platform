@@ -1,0 +1,102 @@
+"""Los eventos que reparte ``/ws``, leídos de RabbitMQ.
+
+Cada instancia de la API declara su propia cola ``audit-catalog.live.<id>``: exclusiva, sin
+durabilidad y enlazada a ``orders-inventory.#`` en el mismo exchange que la cola de auditoría.
+RabbitMQ la borra cuando la conexión se cierra. Así la conexión en vivo no le quita mensajes a la
+cola durable ``audit-catalog.events``: cada evento llega a las dos.
+
+La cola guarda como máximo ``MAX_LIVE_BACKLOG`` mensajes (descarta los más antiguos): la conexión
+en vivo es una ayuda, la fuente de verdad sigue siendo la línea de tiempo por REST. Los mensajes
+se reciben sin ack: si el proceso cae, no se vuelven a entregar. Un mensaje que no es un evento
+válido se descarta con un log; la cola de auditoría se encarga de apartarlo en ``.dead``.
+
+Si RabbitMQ se cae, ``run`` vuelve a conectar con una espera creciente; los eventos publicados
+mientras tanto no se reparten (la reanudación es de la 3.9).
+"""
+
+import asyncio
+import contextlib
+import logging
+import uuid
+from collections.abc import Awaitable, Callable
+
+import aio_pika
+
+from audit_catalog.application.live import LiveHub
+from audit_catalog.domain.errors import DomainError
+from audit_catalog.infrastructure.messaging.consumer import (
+    BINDING_KEY,
+    BrokerConnectionLostError,
+    close_when_any,
+    connect,
+)
+from audit_catalog.infrastructure.messaging.envelope import MalformedMessageError, decode_event
+from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
+
+logger = logging.getLogger("audit_catalog.live")
+
+LIVE_QUEUE_PREFIX = "audit-catalog.live"
+MAX_LIVE_BACKLOG = 10_000
+PREFETCH = 100
+
+type LiveFeed = Callable[[LiveHub, asyncio.Event, Callable[[], None]], Awaitable[None]]
+
+
+def publish_message(hub: LiveHub, body: bytes, correlation_id: str | None) -> None:
+    """Reparte el evento del mensaje entre los suscriptores de su canal."""
+    try:
+        event = decode_event(body, correlation_id).to_event()
+    except (MalformedMessageError, DomainError) as error:
+        logger.warning(
+            "live.message.ignored",
+            extra={"error_type": type(error).__name__, "error": str(error)},
+        )
+        return
+    delivered = hub.publish(event)
+    logger.debug(
+        "live.event.published",
+        extra={
+            "event_id": str(event.event_id),
+            "event_type": event.event_type,
+            "subscribers": delivered,
+        },
+    )
+
+
+def rabbitmq_feed(settings: RabbitMqSettings, instance: str | None = None) -> LiveFeed:
+    """Una sesión de lectura de RabbitMQ para ``run``: termina con ``stop`` o con una falla.
+
+    ``instance`` nombra la cola de esta instancia; por defecto es aleatorio en cada conexión.
+    """
+
+    async def follow(hub: LiveHub, stop: asyncio.Event, on_ready: Callable[[], None]) -> None:
+        queue_name = f"{LIVE_QUEUE_PREFIX}.{instance or uuid.uuid4().hex[:12]}"
+        async with await connect(settings, name="audit-catalog.live") as connection:
+            channel = await connection.channel()
+            await channel.set_qos(prefetch_count=PREFETCH)
+            exchange = await channel.declare_exchange(
+                settings.exchange, aio_pika.ExchangeType.TOPIC, durable=True
+            )
+            queue = await channel.declare_queue(
+                queue_name,
+                exclusive=True,
+                auto_delete=True,
+                arguments={"x-max-length": MAX_LIVE_BACKLOG, "x-overflow": "drop-head"},
+            )
+            await queue.bind(exchange, BINDING_KEY)
+            # La cola es exclusiva: nadie más puede borrarla, así que el broker no cancela al
+            # consumidor sin cerrar también la conexión.
+            async with queue.iterator(no_ack=True) as deliveries:
+                on_ready()
+                closer = asyncio.create_task(close_when_any(deliveries, stop))
+                try:
+                    async for message in deliveries:
+                        publish_message(hub, message.body, message.correlation_id)
+                finally:
+                    closer.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await closer
+        if not stop.is_set():
+            raise BrokerConnectionLostError("RabbitMQ cerró la conexión o canceló la cola en vivo")
+
+    return follow

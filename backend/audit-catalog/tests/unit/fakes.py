@@ -1,14 +1,23 @@
 """Dobles de prueba en memoria."""
 
+import asyncio
 import json
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from audit_catalog.application.live import LiveHub
 from audit_catalog.domain.catalog import CatalogProduct, Sku, TenantId
 from audit_catalog.domain.events import AuditEvent, RecordedEvent
 
 EVENT_ID = "12345678-1234-5678-1234-567812345678"
+
+
+async def idle_feed(_: LiveHub, stop: asyncio.Event, ready: Callable[[], None]) -> None:
+    """Fuente de eventos en vivo que no entrega ninguno: está lista y espera a que la paren."""
+    ready()
+    await stop.wait()
 
 
 class InMemoryEventStore:

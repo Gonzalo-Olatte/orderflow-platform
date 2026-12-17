@@ -15,7 +15,7 @@ El código vive en `src/audit_catalog/` (src layout estándar de Python) y se im
 |-------------------|------------------------------------------------------------------------------|
 | `domain/`         | Entidades, value objects y errores de negocio. Python puro, sin logs.        |
 | `application/`    | Casos de uso que dependen solo de puertos; identificador de correlación.     |
-| `infrastructure/` | Adaptadores: API FastAPI, logs JSON, MongoDB y el consumidor RabbitMQ.       |
+| `infrastructure/` | Adaptadores: API FastAPI y `/ws`, logs JSON, MongoDB y el consumidor RabbitMQ. |
 
 `scripts/` guarda herramientas de verificación manual (ver
 [Catálogo con atributos dinámicos](#catálogo-con-atributos-dinámicos)); no forman parte del servicio.
@@ -26,7 +26,7 @@ Dos pruebas de arquitectura (`tests/unit/architecture/`) hacen cumplir los lími
   `logging` ni imports relativos.
 - **`test_infrastructure_boundary.py`:** ni `domain` ni `application` importan el driver de
   MongoDB (`pymongo`, `motor`, `bson`), los clientes de RabbitMQ (`aio_pika`, `aiormq`, `pamqp`,
-  `pika`) ni el framework web (`fastapi`, `starlette`, `pydantic`, `uvicorn`).
+  `pika`) ni el framework web (`fastapi`, `starlette`, `pydantic`, `uvicorn`, `websockets`).
 
 ## API y observabilidad
 
@@ -525,6 +525,85 @@ contra el doble en memoria y contra MongoDB, incluidos los tipos de cada valor y
 parecidos), `tests/integration/test_catalog_store.py` (unicidad en una base recién creada, uso del
 índice y dos escritores simultáneos que no se pisan) y `tests/integration/test_api_outage.py`
 (MongoDB que se cae con la API en marcha y vuelve, y RabbitMQ caído).
+
+## Conexión en vivo (`/ws`)
+
+La API también expone `ws://localhost:8001/ws`: el navegador se suscribe a una orden o al stock y
+recibe los eventos nuevos sin recargar. El protocolo (mensajes, códigos de error, heartbeat y
+cierres) está en [`docs/live-protocol.md`](../../docs/live-protocol.md) y la decisión de usar
+WebSocket frente a Server-Sent Events, en el
+[ADR 0004](../../docs/adr/0004-websocket-para-actualizaciones-en-vivo.md).
+
+- **De dónde salen los eventos.** Cada instancia de la API declara al arrancar su propia cola
+  `audit-catalog.live.<id>`, exclusiva y no durable, enlazada a `orders-inventory.#` en el mismo
+  exchange que la cola de auditoría: cada evento llega a las dos, así que la conexión en vivo no
+  le quita nada a la auditoría. RabbitMQ borra la cola cuando la instancia se desconecta. Guarda
+  como máximo 10 000 mensajes y descarta los más antiguos.
+- **Capas.** `application/live.py` decide a qué canal va cada evento y reparte entre los
+  suscriptores (`LiveHub`, sin dependencias de infraestructura). `infrastructure/live/` tiene el
+  protocolo validado con pydantic (`protocol.py`), la conexión de cada cliente (`websocket.py`) y
+  la lectura de RabbitMQ (`feed.py`).
+- **Con MongoDB caído:** suscribirse a una orden responde `store_unavailable` sin cerrar la
+  conexión (la orden no se puede validar); el canal `stock`, el `ping` y la entrega de eventos
+  siguen funcionando, porque no pasan por MongoDB.
+- **Con RabbitMQ caído:** la conexión sigue abierta y responde. La instancia registra
+  `live.feed.unavailable` y vuelve a conectar con una espera que se duplica de 1 a 30 s
+  (`live.feed.ready` al lograrlo). Los eventos publicados durante la caída no se reenvían: la
+  reanudación es de la 3.9.
+- **Logs:** `live.connection.opened`, `live.connection.closed`, `live.connection.closed_by_server`
+  (con `close_code` 4408 o 4429), `live.message.rejected` (con `code`) y
+  `live.store.unavailable`, cada uno con `connection_id`. Nunca registran el contenido de los
+  mensajes.
+
+### Cómo verificar
+
+En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. Un solo comando
+levanta MongoDB y RabbitMQ, arranca la API en un puerto libre y recorre el protocolo con un cliente
+WebSocket real:
+
+```powershell
+make verify-live
+```
+
+Sin `make`, los mismos dos pasos:
+
+```powershell
+docker compose up -d --wait
+cd backend/audit-catalog; uv run --env-file ../../.env python -m scripts.verify_live
+```
+
+Trabaja en su propia base (`audit_catalog_verificacion`) y su propio exchange
+(`orderflow.events.verificacion`), así que sus eventos de prueba no llegan a la auditoría real;
+borra ambos al terminar. La API se conecta a MongoDB y RabbitMQ a través de proxys TCP que el
+recorrido corta y restablece, y usa un heartbeat de 3 s para no esperar los 45 s reales. Termina
+con `Todo como se esperaba.` o con código 1:
+
+```text
+[OK ] ping recibe pong con el mismo id
+[OK ] Suscribirse a una orden conocida
+[OK ] Suscribirse al stock
+[OK ] Orden sin eventos: error order_not_found
+[OK ] JSON inválido: error invalid_message
+[OK ] Tipo desconocido: error invalid_message
+[OK ] La conexión sigue abierta tras los errores
+[OK ] OrderPaid de la orden llega por su canal
+[OK ] El evento de otra orden no llega; el de stock sí
+[OK ] Desuscribirse de la orden
+[OK ] Tras desuscribirse no llegan sus eventos
+[OK ] Suscribirse a una orden: error store_unavailable
+[OK ] La conexión sigue abierta
+[OK ] Con RabbitMQ caído la conexión responde
+[OK ] Al volver RabbitMQ los eventos llegan de nuevo
+[OK ] Cliente que no envía nada: cerrado con 4408 a los 3.0 s
+```
+
+(La salida real muestra además, bajo cada paso, el mensaje recibido.)
+
+Las pruebas que cubren lo mismo: `tests/unit/application/test_live.py` (canales y reparto),
+`tests/unit/infrastructure/live/` (validación de cada mensaje, respuestas, límites, cliente lento
+y reintentos de la lectura) y `tests/integration/test_live.py` (uvicorn real con un cliente
+`websockets`, MongoDB y RabbitMQ reales, cada uno caído a través de un proxy TCP, y la cola de
+auditoría intacta).
 
 ## Calidad
 

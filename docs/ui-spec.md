@@ -405,17 +405,18 @@ se mantiene.
   `OrderCancelled` "Cancelada", `RefundRequested` "Reembolso solicitado".
 - **En vivo:** los eventos nuevos se agregan al final con una animación breve, sin recargar.
 - **404:** `images.empty_timeline` y "Aún no hay eventos de esta orden. Si la acabas de crear, aparecerán en unos segundos" (la
-  auditoría no distingue una orden inexistente de una cuyos eventos no llegan). Con la conexión en
-  vivo activa, el primer evento reemplaza este estado.
+  auditoría no distingue una orden inexistente de una cuyos eventos no llegan). La suscripción en
+  vivo a esa orden responde `order_not_found` por el mismo motivo: el panel la reintenta a los 1, 2
+  y 4 s, y el primer evento que llega reemplaza este estado.
 - **503:** "La auditoría no está disponible en este momento" con "Reintentar"; el detalle de la orden
   sigue funcionando.
 
 ## 6. Conexión en vivo
 
-El panel mantiene una conexión WebSocket con audit-catalog (`/ws`, tareas 3.8 y 3.9; los nombres de
-mensajes son los planificados en esas tareas). Cada vista se suscribe a lo que muestra: el catálogo
-al canal de stock, el detalle y la auditoría al canal de la orden, el carrito a los SKU de sus
-productos.
+El panel mantiene una conexión WebSocket con audit-catalog (`/ws`; protocolo en
+[`docs/live-protocol.md`](live-protocol.md), 3.8, y reanudación y SKU en la 3.9). Cada vista se
+suscribe a lo que muestra: el catálogo al canal de stock, el detalle y la auditoría al canal de la
+orden, el carrito a los SKU de sus productos (3.9).
 
 | Estado | Indicador en la barra lateral | Comportamiento |
 |---|---|---|
@@ -429,8 +430,9 @@ productos.
   el dato que muestra.
 - Al volver a "Conectado" desde "Sin conexión", la vista recarga su dato por REST además de
   reanudar, para no depender de que el servidor conserve todos los eventos perdidos.
-- El heartbeat (`ping`/`pong`) es transparente para el usuario; solo un `pong` faltante pasa a
-  "Reconectando".
+- El heartbeat (`ping` cada 15 s, `pong`) es transparente para el usuario; solo un `pong`
+  faltante pasa a "Reconectando". El servidor cierra con 4408 una conexión que no envía nada en
+  45 s, y con 4429 a un cliente que no lee sus eventos; ambos cierres se tratan como una caída.
 
 ## 7. Flujos
 

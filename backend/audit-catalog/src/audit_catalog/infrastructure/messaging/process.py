@@ -34,23 +34,30 @@ type Session = Callable[[asyncio.Event, Callable[[], None]], Awaitable[None]]
 
 
 async def run(
-    session: Session, stop: asyncio.Event, first_delay: float = FIRST_DELAY_SECONDS
+    session: Session,
+    stop: asyncio.Event,
+    first_delay: float = FIRST_DELAY_SECONDS,
+    log: logging.Logger = logger,
+    prefix: str = "events.consumer",
 ) -> None:
-    """Repite ``session`` hasta que se pida parar, esperando entre una falla y la siguiente."""
+    """Repite ``session`` hasta que se pida parar, esperando entre una falla y la siguiente.
+
+    Los logs son ``<prefix>.started``, ``.ready``, ``.unavailable`` y ``.stopped``.
+    """
     delay = first_delay
 
     def ready() -> None:
         nonlocal delay
         delay = first_delay
-        logger.info("events.consumer.ready")
+        log.info(f"{prefix}.ready")
 
-    logger.info("events.consumer.started")
+    log.info(f"{prefix}.started")
     while not stop.is_set():
         try:
             await session(stop, ready)
         except (StoreUnavailableError, *BROKER_UNAVAILABLE) as error:
-            logger.error(
-                "events.consumer.unavailable",
+            log.error(
+                f"{prefix}.unavailable",
                 extra={
                     "dependency": "mongodb"
                     if isinstance(error, StoreUnavailableError)
@@ -62,7 +69,7 @@ async def run(
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), delay)
             delay = min(delay * 2, MAX_DELAY_SECONDS)
-    logger.info("events.consumer.stopped")
+    log.info(f"{prefix}.stopped")
 
 
 async def _serve(session: Session) -> None:

@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from audit_catalog import __version__
 from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.persistence.settings import MongoConfigError
-from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore
+from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore, idle_feed
 
 MONGO_ENV = {
     "MONGO_INITDB_ROOT_USERNAME": "x",
@@ -23,7 +23,7 @@ async def answers() -> None:
 
 def test_the_given_checks_are_used():
     with TestClient(
-        create_app({"mongodb": answers}, InMemoryEventStore(), InMemoryCatalog())
+        create_app({"mongodb": answers}, InMemoryEventStore(), InMemoryCatalog(), idle_feed)
     ) as client:
         assert client.get("/health").json() == {"status": "ok", "dependencies": {"mongodb": "up"}}
 
@@ -36,7 +36,7 @@ def test_without_connection_variables_the_api_does_not_start(monkeypatch):
 
 def test_openapi_describes_the_service():
     schema = (
-        TestClient(create_app({}, InMemoryEventStore(), InMemoryCatalog()))
+        TestClient(create_app({}, InMemoryEventStore(), InMemoryCatalog(), idle_feed))
         .get("/openapi.json")
         .json()
     )

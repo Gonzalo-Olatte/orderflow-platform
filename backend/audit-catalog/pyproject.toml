@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.166.0",
     "pymongo>=4.20.2",
     "uvicorn>=0.56.0",
+    "websockets>=17.4",
 ]
 
 [project.scripts]
