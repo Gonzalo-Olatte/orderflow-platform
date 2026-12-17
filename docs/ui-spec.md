@@ -4,7 +4,7 @@ Esta especificación define qué muestra el panel Angular del Sprint 4, de dónd
 se comporta ante errores y cómo cambia su aspecto según el tenant. Las tareas 4.1 a 4.4 y 4.9 se
 construyen contra este documento; cualquier cambio de pantalla o de texto se hace primero aquí.
 
-- **Pantallas en Figma:** _enlace pendiente_ (se agrega al conectar el archivo).
+- **Pantallas en Figma:** [OrderFlow · panel](https://www.figma.com/design/55s61JcvMu65g6bxtjv26M): 14 pantallas en claro y 14 en oscuro, con los colores como variables. La pantalla de ejemplo del tenant Tienda Andes se agrega cuando se reinicie el límite del plan gratuito de Figma.
 - **Maqueta navegable:** [`docs/ui/wireframe.html`](ui/wireframe.html), abrir en el navegador; los
   selectores de arriba cambian de tenant, de estado de conexión y de estado de la vista.
 - **Tokens de marca de ejemplo:** [`docs/ui/brand-tokens.example.json`](ui/brand-tokens.example.json).
