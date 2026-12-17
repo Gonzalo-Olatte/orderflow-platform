@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrderFlow · maqueta del panel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap">
+<style>
+  /* Tokens de marca por tenant (docs/ui-spec.md §3.1). Los valores salen de brand-tokens.example.json. */
+  :root {
+    --of-color-primary: #1F3A5F; --of-color-on-primary: #FFFFFF; --of-color-accent: #2F80ED;
+    --of-color-background: #F5F7FA; --of-color-surface: #FFFFFF; --of-color-text: #1B2430;
+    --of-color-text-muted: #5B6675; --of-color-border: #D9DEE5; --of-color-success: #1E7B45;
+    --of-color-warning: #8A5A00; --of-color-danger: #B3261E; --of-color-info: #1F5FA8;
+    --of-color-on-status: #FFFFFF; --of-color-focus-on-primary: #FFD166;
+    --of-font: Inter, system-ui, sans-serif; --of-font-heading: Inter, system-ui, sans-serif; --of-radius: 8px;
+  }
+  :root[data-tenant="tienda-andes"] {
+    --of-color-primary: #7A1F3D; --of-color-accent: #C2410C; --of-color-background: #FBF7F4;
+    --of-color-text: #2A1A1F; --of-color-text-muted: #6B5A5F; --of-color-border: #E8DCD6;
+    --of-color-success: #2E7D32; --of-font-heading: Fraunces, Georgia, serif; --of-radius: 14px;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 15px/1.5 var(--of-font); background: var(--of-color-background); color: var(--of-color-text); }
+  button, input, select { font: inherit; }
+  a { color: var(--of-color-primary); }
+  svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  .controls { background: #15181d; color: #e8eaee; padding: 6px 16px; font: 13px system-ui, sans-serif; display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+  .controls b { color: #FFD166; }
+
+  .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: calc(100% - 34px); }
+  aside { background: var(--of-color-primary); color: var(--of-color-on-primary); padding: 20px 14px; display: flex; flex-direction: column; gap: 22px; position: relative; overflow: hidden; }
+  aside::after { content: ""; position: absolute; width: 360px; height: 360px; right: -200px; bottom: -160px; border-radius: 50%; background: rgba(255,255,255,.07); pointer-events: none; }
+  .brand { display: flex; align-items: center; gap: 12px; padding: 0 8px; }
+  .brand-mark { width: 38px; height: 38px; border-radius: calc(var(--of-radius) + 2px); background: var(--of-color-on-primary); color: var(--of-color-primary); display: grid; place-items: center; font: 800 18px var(--of-font-heading); }
+  .brand-name { font: 700 19px/1.1 var(--of-font-heading); }
+  .brand-sub { font-size: 12px; opacity: .75; }
+  nav { display: flex; flex-direction: column; gap: 4px; }
+  nav button { display: flex; align-items: center; gap: 12px; background: none; border: 0; color: inherit; padding: 11px 12px; border-radius: var(--of-radius); cursor: pointer; text-align: left; opacity: .82; min-height: 44px; }
+  nav button:hover { background: rgba(255,255,255,.08); opacity: 1; }
+  nav button.active { background: rgba(255,255,255,.16); opacity: 1; font-weight: 600; }
+  nav .count { margin-left: auto; background: var(--of-color-on-primary); color: var(--of-color-primary); font-size: 12px; font-weight: 700; border-radius: 999px; padding: 0 8px; }
+  .live { margin-top: auto; display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,.12); border: 0; color: inherit; padding: 10px 12px; border-radius: var(--of-radius); cursor: pointer; text-align: left; min-height: 44px; }
+  .live small { display: block; opacity: .75; font-size: 12px; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--of-color-focus-on-primary); border: 2px solid var(--of-color-focus-on-primary); flex: none; }
+  .live[data-state="reconnecting"] .dot { background: transparent; animation: pulse 1s infinite; }
+  .live[data-state="offline"] .dot { background: linear-gradient(45deg, transparent 42%, var(--of-color-focus-on-primary) 42%, var(--of-color-focus-on-primary) 58%, transparent 58%); }
+  @keyframes pulse { 50% { opacity: .25; } }
+  aside :focus-visible { outline: 2px solid var(--of-color-focus-on-primary); outline-offset: 2px; }
+
+  .main { display: flex; flex-direction: column; }
+  .topbar { display: flex; align-items: center; gap: 16px; padding: 14px 32px; background: var(--of-color-surface); border-bottom: 1px solid var(--of-color-border); }
+  .search { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 10px; background: var(--of-color-background); border: 1px solid var(--of-color-text-muted); border-radius: 999px; padding: 8px 14px; color: var(--of-color-text-muted); }
+  .search input { border: 0; background: none; outline: 0; width: 100%; color: var(--of-color-text); font-size: 15px; }
+  .crumbs { color: var(--of-color-text-muted); font-size: 14px; }
+  .user { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 14px; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--of-color-primary); color: var(--of-color-on-primary); display: grid; place-items: center; font-weight: 700; }
+  .banner { display: none; background: var(--of-color-danger); color: var(--of-color-on-status); padding: 10px 32px; align-items: center; gap: 12px; }
+  .banner.show { display: flex; }
+  .banner .btn { margin-left: auto; background: var(--of-color-on-status); color: var(--of-color-danger); border-color: var(--of-color-on-status); }
+
+  main { padding: 28px 32px 48px; max-width: 1280px; width: 100%; }
+  .head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+  h1 { font: 700 30px/1.1 var(--of-font-heading); margin: 0; letter-spacing: -.01em; }
+  h2 { font: 600 17px/1.3 var(--of-font); margin: 0 0 14px; }
+  .sub { color: var(--of-color-text-muted); margin: 6px 0 0; }
+  .spacer { flex: 1; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 22px; }
+  .kpi { background: var(--of-color-surface); border: 1px solid var(--of-color-border); border-radius: calc(var(--of-radius) + 4px); padding: 16px 18px; }
+  .kpi .lbl { display: flex; align-items: center; gap: 8px; color: var(--of-color-text-muted); font-size: 13px; }
+  .kpi .val { font: 700 30px/1.1 var(--of-font-heading); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .kpi .delta { font-size: 13px; color: var(--of-color-text-muted); margin-top: 4px; }
+  .kpi.hero { background: var(--of-color-primary); color: var(--of-color-on-primary); border-color: transparent; }
+  .kpi.hero .lbl, .kpi.hero .delta { color: inherit; opacity: .8; }
+
+  .card { background: var(--of-color-surface); border: 1px solid var(--of-color-border); border-radius: calc(var(--of-radius) + 4px); padding: 20px; box-shadow: 0 1px 2px rgba(16,24,40,.04); }
+  .tablewrap { background: var(--of-color-surface); border: 1px solid var(--of-color-border); border-radius: calc(var(--of-radius) + 4px); overflow-x: auto; box-shadow: 0 1px 2px rgba(16,24,40,.04); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--of-color-border); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  th { font-size: 12.5px; color: var(--of-color-text-muted); font-weight: 600; background: var(--of-color-background); white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.flash td { background: color-mix(in srgb, var(--of-color-accent) 9%, transparent); }
+  tr.flash td:first-child { box-shadow: inset 3px 0 0 var(--of-color-accent); }
+  .prod { display: flex; align-items: center; gap: 12px; }
+  .thumb { width: 42px; height: 42px; border-radius: var(--of-radius); display: grid; place-items: center; flex: none; }
+  .thumb svg { width: 26px; height: 26px; }
+  .prod b { display: block; font-weight: 600; }
+  .prod small { color: var(--of-color-text-muted); font-size: 12.5px; }
+  .stockbar { width: 150px; height: 8px; border-radius: 99px; background: var(--of-color-background); overflow: hidden; display: flex; border: 1px solid var(--of-color-border); }
+  .stockbar i { display: block; height: 100%; }
+  .stockbar .av { background: var(--of-color-success); } .stockbar .rs { background: var(--of-color-warning); }
+  .stocklbl { font-size: 12.5px; color: var(--of-color-text-muted); margin-top: 4px; }
+  .stocklbl b { color: var(--of-color-text); font-size: 14px; }
+  .stocklbl b.low { color: var(--of-color-warning); } .stocklbl b.zero { color: var(--of-color-danger); }
+  .chip { display: inline-block; background: var(--of-color-background); border: 1px solid var(--of-color-border); border-radius: 999px; padding: 1px 9px; font-size: 12px; margin: 2px 2px 2px 0; color: var(--of-color-text-muted); white-space: nowrap; }
+  .chip.warn { border-style: dashed; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 600; color: var(--of-color-on-status); white-space: nowrap; }
+  .b-warning { background: var(--of-color-warning); } .b-info { background: var(--of-color-info); }
+  .b-success { background: var(--of-color-success); } .b-danger { background: var(--of-color-danger); } .b-neutral { background: var(--of-color-text-muted); }
+
+  .btn { display: inline-flex; align-items: center; gap: 8px; justify-content: center; border: 1px solid var(--of-color-primary); background: var(--of-color-primary); color: var(--of-color-on-primary); border-radius: var(--of-radius); padding: 9px 16px; font-weight: 600; cursor: pointer; min-height: 40px; white-space: nowrap; }
+  .btn.ghost { background: var(--of-color-surface); color: var(--of-color-primary); border-color: var(--of-color-border); }
+  .btn.danger { background: var(--of-color-surface); color: var(--of-color-danger); border-color: var(--of-color-danger); }
+  .btn.sm { padding: 6px 12px; min-height: 34px; font-size: 14px; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--of-color-accent); outline-offset: 2px; }
+  .iconbtn { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--of-color-border); border-radius: var(--of-radius); background: var(--of-color-surface); color: var(--of-color-text-muted); cursor: pointer; }
+
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .pill { border: 1px solid var(--of-color-border); background: var(--of-color-surface); border-radius: 999px; padding: 6px 14px; font-size: 14px; cursor: pointer; color: var(--of-color-text); }
+  .pill.on { background: var(--of-color-text); color: var(--of-color-surface); border-color: var(--of-color-text); }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .item { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 16px; align-items: start; padding: 18px 0; border-bottom: 1px solid var(--of-color-border); }
+  .item:last-child { border-bottom: 0; }
+  .item .thumb { width: 64px; height: 64px; }
+  .item .thumb svg { width: 36px; height: 36px; }
+  .qty { display: inline-flex; align-items: center; border: 1px solid var(--of-color-text-muted); border-radius: var(--of-radius); overflow: hidden; }
+  .qty button { border: 0; background: var(--of-color-background); width: 32px; height: 32px; cursor: pointer; color: var(--of-color-text); }
+  .qty span { width: 36px; text-align: center; font-variant-numeric: tabular-nums; }
+  .notice { display: flex; gap: 10px; align-items: flex-start; border-radius: var(--of-radius); padding: 10px 12px; margin-top: 10px; font-size: 14px; background: color-mix(in srgb, var(--of-color-warning) 10%, var(--of-color-surface)); border: 1px solid color-mix(in srgb, var(--of-color-warning) 35%, transparent); }
+  .notice.good { background: color-mix(in srgb, var(--of-color-success) 9%, var(--of-color-surface)); border-color: color-mix(in srgb, var(--of-color-success) 35%, transparent); }
+  .notice.bad { background: color-mix(in srgb, var(--of-color-danger) 8%, var(--of-color-surface)); border-color: color-mix(in srgb, var(--of-color-danger) 35%, transparent); }
+  .notice .btn { margin-left: auto; flex: none; }
+  .price { text-align: right; font-variant-numeric: tabular-nums; }
+  .price s { color: var(--of-color-text-muted); font-size: 13px; display: block; }
+  .sumrow { display: flex; justify-content: space-between; padding: 6px 0; color: var(--of-color-text-muted); }
+  .sumrow.total { color: var(--of-color-text); font-weight: 700; font-size: 20px; border-top: 1px solid var(--of-color-border); padding-top: 14px; margin-top: 8px; }
+  .timer { display: flex; align-items: center; gap: 12px; background: var(--of-color-background); border-radius: var(--of-radius); padding: 12px 14px; margin-bottom: 16px; }
+  .timer b { font: 700 22px var(--of-font-heading); font-variant-numeric: tabular-nums; }
+  .ring { width: 44px; height: 44px; border-radius: 50%; background: conic-gradient(var(--of-color-accent) 0 85%, var(--of-color-border) 0); display: grid; place-items: center; flex: none; }
+  .ring::after { content: ""; width: 32px; height: 32px; border-radius: 50%; background: var(--of-color-background); }
+
+  .stepper { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 6px 0 22px; }
+  .step { text-align: center; position: relative; font-size: 13px; color: var(--of-color-text-muted); }
+  .step::before { content: ""; position: absolute; top: 15px; left: -50%; width: 100%; height: 3px; background: var(--of-color-border); }
+  .step:first-child::before { display: none; }
+  .step .n { position: relative; width: 32px; height: 32px; margin: 0 auto 8px; border-radius: 50%; display: grid; place-items: center; background: var(--of-color-surface); border: 2px solid var(--of-color-border); font-weight: 700; color: var(--of-color-text-muted); }
+  .step.done .n { background: var(--of-color-success); border-color: var(--of-color-success); color: var(--of-color-on-status); }
+  .step.done::before, .step.now::before { background: var(--of-color-success); }
+  .step.now .n { border-color: var(--of-color-warning); color: var(--of-color-warning); box-shadow: 0 0 0 5px color-mix(in srgb, var(--of-color-warning) 18%, transparent); }
+  .step.now { color: var(--of-color-text); font-weight: 600; }
+  .deadline { display: flex; align-items: center; gap: 14px; background: color-mix(in srgb, var(--of-color-warning) 10%, var(--of-color-surface)); border: 1px solid color-mix(in srgb, var(--of-color-warning) 35%, transparent); border-radius: calc(var(--of-radius) + 4px); padding: 14px 18px; margin-bottom: 18px; }
+  .deadline b { font: 700 24px var(--of-font-heading); }
+  .meta { color: var(--of-color-text-muted); font-size: 13px; }
+  .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; font-size: 14px; }
+  .kv dt { color: var(--of-color-text-muted); } .kv dd { margin: 0; }
+  .line-error { color: var(--of-color-danger); font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  input.f { padding: 8px 10px; border: 1px solid var(--of-color-text-muted); border-radius: var(--of-radius); background: var(--of-color-surface); color: var(--of-color-text); font-size: 16px; }
+  input.invalid { border-color: var(--of-color-danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--of-color-danger) 15%, transparent); }
+
+  .tl { list-style: none; margin: 0; padding: 0; }
+  .tl li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; position: relative; padding-bottom: 22px; }
+  .tl li::before { content: ""; position: absolute; left: 21px; top: 44px; bottom: 0; width: 2px; background: var(--of-color-border); }
+  .tl li:last-child::before { display: none; }
+  .tl .ic { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--of-color-on-status); }
+  .tl .body { background: var(--of-color-surface); border: 1px solid var(--of-color-border); border-radius: calc(var(--of-radius) + 4px); padding: 12px 16px; }
+  .tl li.new .body { border-color: var(--of-color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--of-color-accent) 15%, transparent); }
+  .tl .when { float: right; color: var(--of-color-text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .tl code { font-size: 12.5px; background: var(--of-color-background); padding: 1px 6px; border-radius: 4px; }
+  .newtag { background: var(--of-color-primary); color: var(--of-color-on-primary); font-size: 11.5px; font-weight: 700; border-radius: 999px; padding: 1px 8px; margin-left: 6px; }
+
+  .state { text-align: center; padding: 56px 16px; background: var(--of-color-surface); border: 1px dashed var(--of-color-border); border-radius: calc(var(--of-radius) + 4px); }
+  .state svg { width: 160px; height: 120px; margin-bottom: 8px; }
+  .state h2 { font: 700 21px var(--of-font-heading); margin: 6px 0; }
+  .skeleton div { height: 54px; margin: 8px 0; border-radius: var(--of-radius); background: linear-gradient(90deg, var(--of-color-border), var(--of-color-background), var(--of-color-border)); background-size: 200% 100%; animation: sh 1.2s infinite; }
+  .skeleton div:first-child { height: 96px; }
+  @keyframes sh { to { background-position: -200% 0; } }
+  .toast { position: fixed; right: 24px; bottom: 24px; display: flex; gap: 12px; align-items: center; background: var(--of-color-text); color: var(--of-color-surface); padding: 14px 18px; border-radius: calc(var(--of-radius) + 4px); max-width: 380px; box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+  [hidden] { display: none !important; }
+  .view { display: none; } .view.active { display: block; }
+  .note { font-size: 12.5px; color: var(--of-color-text-muted); margin-top: 10px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  @media (max-width: 980px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .split { grid-template-columns: 1fr; } }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: 1fr; }
+    aside { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px 16px; gap: 10px; }
+    nav { flex-direction: row; flex-wrap: wrap; } .live { margin-top: 0; } .brand-sub, .live small { display: none; }
+    .topbar, main { padding-left: 16px; padding-right: 16px; } .user span { display: none; }
+    .stepper { grid-template-columns: repeat(4, minmax(64px, 1fr)); overflow-x: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="controls" role="group" aria-label="Controles de la maqueta">
+  <b>Maqueta</b>
+  <label>Tenant <select id="tenant"><option value="default">OrderFlow (por defecto)</option><option value="tienda-andes">Tienda Andes</option></select></label>
+  <label>Conexión <select id="conn"><option value="connected">Conectado</option><option value="reconnecting">Reconectando</option><option value="offline">Sin conexión</option></select></label>
+  <label>Estado de la vista <select id="vstate"><option value="data">Con datos</option><option value="loading">Cargando</option><option value="empty">Vacío</option><option value="error">Error</option></select></label>
+  <span>Datos de ejemplo</span>
+</div>
+
+<div class="app">
+  <aside>
+    <div class="brand"><span class="brand-mark" id="logoMark">O</span><div><div class="brand-name" id="brandName">OrderFlow</div><div class="brand-sub">Operaciones · CLP</div></div></div>
+    <nav aria-label="Secciones">
+      <button data-view="catalogo" class="active"><svg class="i" viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>Catálogo y stock</button>
+      <button data-view="carrito"><svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l3 12h11l2-8H6.5"/></svg>Carrito<span class="count">3</span></button>
+      <button data-view="ordenes"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Órdenes</button>
+      <button data-view="auditoria"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Auditoría</button>
+    </nav>
+    <button class="live" id="live" data-state="connected" aria-live="polite"><span class="dot"></span><span><span id="liveText">En vivo</span><small id="liveSub">Último evento hace 2 s</small></span></button>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <label class="search"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" aria-label="Buscar por SKU, producto u orden" placeholder="Buscar por SKU, producto u orden"></label>
+      <div class="user"><span>Tienda · America/Santiago</span><div class="avatar">GO</div></div>
+    </div>
+    <div class="banner" id="banner" role="status"><svg class="i" viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0120 0M5 12a10 10 0 0114 0M8.5 15.5a5 5 0 017 0"/><path d="M3 3l18 18"/></svg><span>No recibimos cambios en vivo. Los datos pueden estar desactualizados.</span><button class="btn sm">Reintentar ahora</button></div>
+
+    <main>
+      <!-- Catálogo -->
+      <section class="view active" id="v-catalogo">
+        <div class="head"><div><h1>Catálogo y stock</h1><p class="sub">Precio y stock desde orders-inventory; atributos desde el catálogo.</p></div><span class="spacer"></span><button class="btn ghost"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg>Filtrar</button></div>
+        <div data-state="data">
+          <div class="kpis">
+            <div class="kpi hero"><div class="lbl">Unidades disponibles</div><div class="val">19</div><div class="delta">de 24 en bodega</div></div>
+            <div class="kpi"><div class="lbl">Reservadas por órdenes</div><div class="val">5</div><div class="delta">órdenes por pagar o despachar</div></div>
+            <div class="kpi"><div class="lbl">Pocas unidades</div><div class="val" style="color:var(--of-color-warning)">1</div><div class="delta">umbral del tenant: 5</div></div>
+            <div class="kpi"><div class="lbl">Sin stock</div><div class="val" style="color:var(--of-color-danger)">1</div><div class="delta">no se puede vender</div></div>
+          </div>
+          <div class="tablewrap">
+            <table>
+              <thead><tr><th>Producto</th><th class="num">Precio</th><th>Stock</th><th>Atributos</th><th></th></tr></thead>
+              <tbody id="catalogRows"></tbody>
+            </table>
+          </div>
+          <p class="note">La fila resaltada muestra un cambio recibido en vivo (StockAdjusted). El gorro no tiene documento en el catálogo ("Sin atributos"). Si el catálogo respondiera 503, toda la columna diría "Atributos no disponibles".</p>
+          <div class="card" style="max-width:460px;margin-top:18px" role="group" aria-label="Ajustar stock de MUG-002 (diálogo)">
+            <div class="row"><h2 style="margin:0">Ajustar stock · Taza cerámica</h2><span class="spacer"></span><button class="iconbtn" aria-label="Cerrar">✕</button></div>
+            <p class="meta">En bodega 4 · reservado 3 · disponible 1</p>
+            <label for="adj" class="meta">Cambio (positivo suma, negativo retira)</label><br>
+            <input id="adj" class="f invalid" value="-2" aria-invalid="true" aria-describedby="adjErr" style="margin-top:6px;width:120px">
+            <p class="meta">En bodega pasaría de 4 a 2 · solo 1 disponible para retirar</p>
+            <p class="line-error" id="adjErr" aria-live="assertive">No puedes retirar más unidades de las disponibles; el resto está reservado por órdenes.</p>
+            <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn ghost">Cancelar</button><button class="btn">Guardar ajuste</button></div>
+          </div>
+        </div>
+        <div data-state="empty" class="state" id="emptyCatalog"></div>
+      </section>
+
+      <!-- Carrito -->
+      <section class="view" id="v-carrito">
+        <div class="head"><div><h1>Tu carrito</h1><p class="sub">3 productos · precios en CLP</p></div></div>
+        <div data-state="data" class="split">
+          <div class="card" style="padding:4px 20px" id="cartItems"></div>
+          <div class="card">
+            <div class="timer"><div class="ring" aria-hidden="true"></div><div><div class="meta">Tu carrito vence en</div><b>1 h 42 min</b></div></div>
+            <h2>Resumen</h2>
+            <div class="sumrow"><span>Polera OrderFlow × 2</span><span>$20.000</span></div>
+            <div class="sumrow"><span>Taza cerámica × 1</span><span>$7.990</span></div>
+            <div class="sumrow"><span>Gorro de lana × 3</span><span>$29.970</span></div>
+            <div class="sumrow total"><span>Total</span><span>$57.960</span></div>
+            <button class="btn" disabled aria-describedby="buyHelp" style="width:100%;margin-top:14px;min-height:48px">Comprar</button>
+            <p class="meta" id="buyHelp" style="text-align:center">Acepta los precios nuevos para continuar</p>
+          </div>
+        </div>
+        <div data-state="empty" class="state" id="emptyCart"></div>
+      </section>
+
+      <!-- Órdenes -->
+      <section class="view" id="v-ordenes">
+        <div class="head"><div><h1>Órdenes</h1><p class="sub">Fechas en hora del tenant (America/Santiago).</p></div><span class="spacer"></span><button class="btn"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Crear orden</button></div>
+        <div data-state="data">
+          <div class="filters"><button class="pill on">Todas</button><button class="pill">Pendientes de pago</button><button class="pill">Por despachar</button><button class="pill">En despacho</button><button class="pill">Entregadas</button><button class="pill">Canceladas</button></div>
+          <div class="tablewrap">
+            <table>
+              <thead><tr><th>Orden</th><th>Creada</th><th>Estado</th><th class="num">Total</th><th>Plazo o motivo</th></tr></thead>
+              <tbody id="orderRows"></tbody>
+            </table>
+          </div>
+          <p class="note">Requiere GET /orders (pendiente en la API).</p>
+
+          <div class="split" style="margin-top:28px">
+            <div>
+              <div class="head" style="margin-bottom:14px"><h1 style="font-size:24px">Orden 5f0c8e9a</h1><span class="badge b-warning">Pendiente de pago</span></div>
+              <ol class="stepper" aria-label="Avance de la orden" style="list-style:none;padding:0">
+                <li class="step now" aria-current="step"><div class="n">1</div>Pendiente de pago</li>
+                <li class="step"><div class="n">2</div>Pagada, por despachar</li>
+                <li class="step"><div class="n">3</div>En despacho</li>
+                <li class="step"><div class="n">4</div>Entregada</li>
+              </ol>
+              <div class="deadline"><svg class="i" viewBox="0 0 24 24" style="width:28px;height:28px;color:var(--of-color-warning)"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg><div><div class="meta">Paga antes de las 18:40 o la reserva se libera</div><b>16 min</b></div><span class="spacer"></span><button class="btn">Pagar</button><button class="btn danger">Cancelar</button></div>
+              <div class="tablewrap">
+                <table><thead><tr><th>Producto</th><th class="num">Cant.</th><th class="num">Precio</th><th class="num">Subtotal</th></tr></thead>
+                  <tbody><tr><td>Polera OrderFlow <span class="meta">TSH-001</span></td><td class="num">2</td><td class="num">$12.000</td><td class="num">$24.000</td></tr><tr><td>Taza cerámica <span class="meta">MUG-002</span></td><td class="num">1</td><td class="num">$6.990</td><td class="num">$6.990</td></tr>
+                  <tr><td colspan="3"><b>Total</b></td><td class="num"><b>$30.990</b></td></tr></tbody></table>
+              </div>
+            </div>
+            <div class="card">
+              <h2>Nueva orden</h2>
+              <label for="l2qty" class="meta">Taza cerámica (MUG-002) · 1 disponible</label>
+              <div class="row" style="margin-top:6px"><input id="l2qty" class="f invalid" value="3" size="4" aria-invalid="true" aria-describedby="l2err"><span class="spacer"></span><b>$20.970</b></div>
+              <p class="line-error" id="l2err" aria-live="assertive">Stock insuficiente para MUG-002: pedido 3, disponible 1 <button class="btn sm ghost">Usar 1</button></p>
+              <button class="btn ghost sm" style="margin-top:10px">+ Agregar línea</button>
+              <div class="sumrow total"><span>Total estimado</span><span>$20.970</span></div>
+              <button class="btn" style="width:100%;margin-top:12px">Crear orden</button>
+              <p class="meta">Idempotency-Key 7c1e…b9 se reutiliza en cada reintento del mismo envío.</p>
+              <p style="margin:14px 0 0"><a href="#" data-goto="auditoria">Ver auditoría de la orden a19b22c0 →</a></p>
+            </div>
+          </div>
+        </div>
+        <div data-state="empty" class="state" id="emptyOrders"></div>
+      </section>
+
+      <!-- Auditoría -->
+      <section class="view" id="v-auditoria">
+        <div class="head"><div><h1>Auditoría · orden a19b22c0</h1><p class="sub">Eventos en orden cronológico. Los nuevos llegan en vivo.</p></div><span class="spacer"></span><span class="badge b-info">En despacho</span></div>
+        <div data-state="data" class="split">
+          <ol class="tl" id="timeline"></ol>
+          <div class="card">
+            <h2>Resumen de la orden</h2>
+            <dl class="kv">
+              <dt>Total</dt><dd><b>$12.000</b></dd>
+              <dt>Pago</dt><dd>a19b22c0-intento-1</dd>
+              <dt>Courier</dt><dd>Chilexpress · CX123456789</dd>
+              <dt>Eventos</dt><dd>3 de 3 recibidos</dd>
+            </dl>
+            <p class="note">Cada evento abre su JSON completo, su event_id y su correlation_id.</p>
+            <p class="note">En la maqueta la entrada "Auditoría" abre esta orden de ejemplo. En el panel, <code>/auditoria</code> muestra primero un buscador por número de orden y las últimas órdenes vistas (§5.6).</p>
+          </div>
+        </div>
+        <div data-state="empty" class="state" id="emptyTimeline"></div>
+      </section>
+
+      <div data-shared="loading" class="skeleton" hidden><div></div><div></div><div></div><div></div><div></div></div>
+      <div data-shared="error" class="state" id="errorState" hidden></div>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>Orden creada. Tienes hasta las 18:40 para pagar</div>
+
+<script>
+{
+  const icon = {
+    shirt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 3l-5 3 2 4 3-1v12h8V9l3 1 2-4-5-3c-1 2-2.2 3-4 3s-3-1-4-3z"/></svg>',
+    mug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 6h12v10a4 4 0 01-4 4H8a4 4 0 01-4-4V6z"/><path d="M16 9h2a3 3 0 010 6h-2"/><path d="M7 2v2M10 2v2M13 2v2"/></svg>',
+    cap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 16a8 8 0 0116 0z"/><path d="M3 16h18v3H3z"/><circle cx="12" cy="5.5" r="1.5"/></svg>'
+  };
+  const tint = c => `background:color-mix(in srgb, var(${c}) 14%, var(--of-color-surface));color:var(${c})`;
+  const products = [
+    { sku: "TSH-001", name: "Polera OrderFlow", price: "$12.000", onHand: 20, reserved: 2, attrs: ["color: azul", "talla: S, M, L", "+2"], ic: "shirt", c: "--of-color-info" },
+    { sku: "MUG-002", name: "Taza cerámica", price: "$6.990", onHand: 4, reserved: 3, attrs: ["capacidad_ml: 350"], ic: "mug", c: "--of-color-accent", flash: true },
+    { sku: "CAP-003", name: "Gorro de lana", price: "$9.990", onHand: 0, reserved: 0, attrs: null, ic: "cap", c: "--of-color-success" }
+  ];
+  document.getElementById("catalogRows").innerHTML = products.map(p => {
+    const av = p.onHand - p.reserved;
+    const cls = av === 0 ? "zero" : av <= 5 ? "low" : "";
+    const w = p.onHand ? (av / p.onHand) * 100 : 0, r = p.onHand ? (p.reserved / p.onHand) * 100 : 0;
+    const attrs = p.attrs ? p.attrs.map(a => `<span class="chip">${a}</span>`).join("") : '<span class="chip warn">Sin atributos</span>';
+    const add = av === 0 ? '<button class="btn sm" disabled>Sin stock</button>' : '<button class="btn sm">Agregar</button>';
+    return `<tr class="${p.flash ? "flash" : ""}"><td><div class="prod"><span class="thumb" style="${tint(p.c)}">${icon[p.ic]}</span><div><b>${p.name}</b><small>${p.sku}</small></div></div></td>
+      <td class="num"><b>${p.price}</b></td>
+      <td><div class="stockbar" aria-hidden="true"><i class="av" style="width:${w}%"></i><i class="rs" style="width:${r}%"></i></div>
+        <div class="stocklbl"><b class="${cls}">${av}</b> ${av === 1 ? "disponible" : "disponibles"} · ${p.reserved} reservadas · ${p.onHand} en bodega</div></td>
+      <td>${attrs}</td><td><div class="row" style="justify-content:flex-end">${add}<button class="btn sm ghost">Ajustar stock</button></div></td></tr>`;
+  }).join("");
+
+  const cart = [
+    { name: "Polera OrderFlow", sku: "TSH-001", qty: 2, seen: "$10.000", sub: "$20.000", ic: "shirt", c: "--of-color-info",
+      notice: ["", "El precio de Polera OrderFlow subió de $10.000 a $12.000 desde que la agregaste. Acéptalo para continuar con la compra.", "Aceptar nuevo precio"] },
+    { name: "Taza cerámica", sku: "MUG-002", qty: 1, seen: "$7.990", sub: "$7.990", ic: "mug", c: "--of-color-accent",
+      notice: ["good", "¡Buenas noticias! El precio de Taza cerámica bajó de $7.990 a $6.990.", "Aplicar precio nuevo"] },
+    { name: "Gorro de lana", sku: "CAP-003", qty: 3, seen: "$9.990", sub: "$29.970", ic: "cap", c: "--of-color-success",
+      notice: ["bad", "Sin stock: pediste 3 y no quedan unidades.", "Quitar"] }
+  ];
+  document.getElementById("cartItems").innerHTML = cart.map(i => `<div class="item"><span class="thumb" style="${tint(i.c)}">${icon[i.ic]}</span>
+    <div><b>${i.name}</b><div class="meta">${i.sku} · ${i.seen} c/u</div>
+      <div class="qty" style="margin-top:8px"><button aria-label="Quitar uno">−</button><span>${i.qty}</span><button aria-label="Agregar uno">+</button></div>
+      <div class="notice ${i.notice[0]}" role="status"><span>${i.notice[1]}</span><button class="btn sm ghost">${i.notice[2]}</button></div></div>
+    <div class="price"><b>${i.sub}</b></div></div>`).join("");
+
+  const orders = [
+    ["5f0c8e9a", "16-12-2026 18:20", "b-warning", "Pendiente de pago", "$30.990", "Pagar antes de 18:40"],
+    ["a19b22c0", "16-12-2026 11:05", "b-info", "En despacho", "$12.000", "Chilexpress · CX123456789"],
+    ["c7d1e004", "10-12-2026 09:12", "b-success", "Entregada", "$6.990", "Retracto hasta 22-12-2026, 23:59"],
+    ["e2aa9f31", "09-12-2026 16:47", "b-danger", "Cancelada", "$9.990", "No se pagó a tiempo"]
+  ];
+  document.getElementById("orderRows").innerHTML = orders.map(o => `<tr><td><a href="#" data-goto="${o[0] === "a19b22c0" ? "auditoria" : "ordenes"}"><b>${o[0]}</b></a></td><td>${o[1]}</td><td><span class="badge ${o[2]}">${o[3]}</span></td><td class="num"><b>${o[4]}</b></td><td class="meta">${o[5]}</td></tr>`).join("");
+
+  const tl = [
+    ["--of-color-primary", '<path d="M12 5v14M5 12h14"/>', "Orden creada", "16-12-2026 11:05:12", "1 línea · total $12.000", ""],
+    ["--of-color-success", '<path d="M3 7h18v10H3z"/><path d="M3 11h18"/>', "Pago aprobado", "16-12-2026 11:09:40", "payment_ref <code>a19b22c0-intento-1</code>", ""],
+    ["--of-color-info", '<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.5"/><circle cx="17" cy="18" r="1.5"/>', "Despachada", "16-12-2026 18:24:10", "Chilexpress · <code>CX123456789</code>", "new"]
+  ];
+  document.getElementById("timeline").innerHTML = tl.map(e => `<li class="${e[5]}"><span class="ic" style="background:var(${e[0]})"><svg class="i" viewBox="0 0 24 24">${e[1]}</svg></span>
+    <div class="body"><span class="when">${e[3]}</span><b>${e[2]}</b>${e[5] ? '<span class="newtag">Nuevo</span>' : ""}<div class="meta">${e[4]} · <button class="btn sm ghost" aria-expanded="false">Ver detalle</button></div></div></li>`).join("");
+
+  const illus = (shape) => `<svg viewBox="0 0 160 120" aria-hidden="true"><ellipse cx="80" cy="108" rx="58" ry="7" fill="var(--of-color-border)"/>
+    <rect x="34" y="26" width="92" height="74" rx="12" fill="var(--of-color-background)" stroke="var(--of-color-border)" stroke-width="2"/>
+    <g transform="translate(56 38) scale(2)" style="color:var(--of-color-primary)">${shape}</g>
+    <circle cx="128" cy="26" r="12" fill="var(--of-color-accent)" opacity=".85"/></svg>`;
+  const states = {
+    emptyCatalog: [icon.shirt.replace(/<\/?svg[^>]*>/g, ""), "Todavía no hay productos en el catálogo", "Cuando la tienda cargue productos aparecerán aquí con su stock.", ""],
+    emptyCart: [icon.cap.replace(/<\/?svg[^>]*>/g, ""), "Tu carrito está vacío", "Agrega productos desde el catálogo.", "Ir al catálogo"],
+    emptyOrders: ['<rect x="4" y="3" width="16" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.6"/>', "Aún no hay órdenes", "Crea la primera desde el catálogo o el carrito.", "Crear orden"],
+    emptyTimeline: ['<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="1.6"/>', "Aún no hay eventos de esta orden", "Si la acabas de crear, aparecerán en unos segundos.", ""],
+    errorState: ['<path d="M12 3l10 18H2z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 10v5M12 18v.5" stroke="currentColor" stroke-width="1.6"/>', "No pudimos cargar los datos", "No pudimos completar la operación. Intenta de nuevo en unos segundos.", "Reintentar"]
+  };
+  for (const [id, s] of Object.entries(states)) {
+    document.getElementById(id).innerHTML = `${illus(s[0])}<h2>${s[1]}</h2><p class="meta">${s[2]}</p>${s[3] ? `<button class="btn" style="margin-top:8px">${s[3]}</button>` : ""}`;
+  }
+
+  const root = document.documentElement;
+  const brand = { "default": ["OrderFlow", "O"], "tienda-andes": ["Tienda Andes", "A"] };
+  const live = { connected: ["En vivo", "Último evento hace 2 s"], reconnecting: ["Reconectando…", "Nuevo intento en 4 s"], offline: ["Sin conexión", "Pulsa para reintentar"] };
+  let view = "catalogo";
+  const render = () => {
+    const vstate = document.getElementById("vstate").value;
+    document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "v-" + view));
+    document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+    document.querySelectorAll(".view [data-state]").forEach(el => { el.hidden = el.dataset.state !== vstate; });
+    document.querySelectorAll("[data-shared]").forEach(el => { el.hidden = el.dataset.shared !== vstate; });
+    document.getElementById("toast").hidden = !(view === "ordenes" && vstate === "data");
+  };
+  document.getElementById("tenant").onchange = e => {
+    root.dataset.tenant = e.target.value;
+    const [name, mark] = brand[e.target.value];
+    document.getElementById("brandName").textContent = name;
+    document.getElementById("logoMark").textContent = mark;
+  };
+  document.getElementById("conn").onchange = e => {
+    const v = e.target.value;
+    document.getElementById("live").dataset.state = v;
+    document.getElementById("liveText").textContent = live[v][0];
+    document.getElementById("liveSub").textContent = live[v][1];
+    document.getElementById("banner").classList.toggle("show", v === "offline");
+  };
+  document.getElementById("vstate").onchange = render;
+  document.querySelectorAll("nav button").forEach(b => b.onclick = () => { view = b.dataset.view; render(); });
+  document.addEventListener("click", ev => {
+    const a = ev.target.closest("[data-goto]");
+    if (a) { ev.preventDefault(); view = a.dataset.goto; render(); }
+  });
+  const params = new URLSearchParams(location.search);
+  for (const key of ["tenant", "conn", "vstate"]) {
+    const el = document.getElementById(key), v = params.get(key);
+    if (v && [...el.options].some(o => o.value === v)) { el.value = v; el.dispatchEvent(new Event("change")); }
+  }
+  if (["catalogo", "carrito", "ordenes", "auditoria"].includes(params.get("view"))) view = params.get("view");
+  render();
+}
+</script>
+</body>
+</html>
