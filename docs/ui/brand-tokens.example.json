@@ -35,7 +35,8 @@
         "font_family": "Inter, system-ui, sans-serif",
         "heading_family": "Inter, system-ui, sans-serif"
       },
-      "radius": "medium"
+      "radius": "medium",
+      "scheme": "system"
     },
     {
       "tenant_id": "tienda-andes",
@@ -68,7 +69,8 @@
         "font_family": "Inter, system-ui, sans-serif",
         "heading_family": "Fraunces, Georgia, serif"
       },
-      "radius": "large"
+      "radius": "large",
+      "scheme": "light"
     }
   ]
 }

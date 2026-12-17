@@ -23,7 +23,9 @@ Versiones vigentes al 16-12-2026; la 4.1 fija las exactas en `package.json`.
 | HTTP | `HttpClient` con Fetch, interceptores para `Idempotency-Key` y errores `{error, detail}` |
 | Tiempo real | WebSocket nativo envuelto en un servicio con signals (estados de §6) |
 | Pruebas | Vitest para `ng test` (cobertura 100 %), Playwright para recorridos |
-| Estilos | CSS con variables de los tokens de marca (§3.1); íconos SVG en línea |
+| Workspace | Workspace del CLI de Angular con un solo `package.json`; Nx queda como opción que la 4.1 evalúa (su ventaja es construir solo lo que cambió) |
+| Estilos | Tailwind CSS v4: los tokens (§3.1 y §3.2) son variables CSS declaradas en `@theme`, así la marca del tenant cambia en ejecución sin recompilar; íconos SVG en línea |
+| Componentes accesibles | En `libs/ui`, sobre Angular CDK (foco, diálogos, menús), compartidos por el shell y los remotos |
 
 ### 1.1 Arquitectura: micro frontends con Native Federation
 
@@ -105,6 +107,16 @@ librerías, el manifiesto y la prueba de aislamiento. Las 4.2 a 4.4 y la 4.9 con
 remoto. La 4.5 agrega una imagen por remoto y el manifiesto por entorno. La 4.6 suma un ADR de micro
 frontends.
 
+**Criterios de diseño fijo** (decisión de Gonzalo, 17-12-2026): no abren tareas nuevas, se suman a
+los criterios de aceptación de tareas que ya existen.
+
+| Tarea | Criterio que se suma |
+|---|---|
+| 4.2 Catálogo y stock | Tabla densa; el estado del stock se lee por color, texto e ícono a la vez, nunca solo por color |
+| 4.3 Órdenes | `Idempotency-Key` visible bajo el número de orden y copiable; cancelar pide confirmación y la tabla muestra el stock liberado |
+| 4.4 Auditoría | Cada evento en dos capas: la frase para el operador y debajo el evento técnico con hora exacta; al expandir, el JSON completo |
+| 4.9 Tiempo real | Línea de eventos de 40 px con los contadores del día y los últimos eventos; simulador "Dos compradores, una chaqueta" con el log de la transacción (bloqueo, espera, 409 y reintento con la misma clave que devuelve la misma orden) |
+
 ## 2. Alcance
 
 | Vista | Ruta | Tarea | Fuente de datos |
@@ -181,6 +193,7 @@ los nombres y tipos que la 3.12 debe exponer:
 | `typography.font_family` | texto | Fuente del texto; se cae a la fuente del sistema |
 | `typography.heading_family` | texto | Fuente de los títulos; por defecto la misma que `font_family` |
 | `radius` | `none` \| `small` \| `medium` \| `large` | Redondeo de botones y tarjetas: 0, 4, 8 y 14 px |
+| `scheme` | `light` \| `dark` \| `system` | Esquema claro, oscuro o el que prefiera el usuario (§3.2); por defecto `system` |
 
 Reglas del contrato:
 
@@ -197,6 +210,31 @@ Reglas del contrato:
 - Las imágenes son URLs `https` (o rutas del propio panel); no se aceptan `data:` ni SVG con
   scripts. Toda imagen lleva texto alternativo genérico (`"Logo de {display_name}"`).
 - La moneda, la zona horaria y los plazos **no** son tokens de marca: son políticas (3.11).
+
+### 3.2 Tema visual del Sprint 4 (recorte)
+
+Decisión de Gonzalo (17-12-2026): el panel debe demostrar el núcleo (sin sobreventa, sin duplicados,
+con trazabilidad), no una personalización amplia. Por eso el Sprint 4 implementa un tema mínimo:
+
+- **Un solo preset** bien terminado, en claro y oscuro. Cuál de las tres direcciones evaluadas
+  (Neo-Logistics, Bento Retail o Editorial) se decide en la planning del Sprint 4.
+- **Esquema** del tenant: `light`, `dark` o `system` (sigue la preferencia del usuario). Es un token
+  nuevo, `scheme`, que se guarda junto a la marca.
+- **Marca:** el panel aplica `colors.primary` con `colors.on_primary`, `icons.logo`, `icons.favicon`,
+  `display_name` y las imágenes de §3.1. La marca aparece en cuatro lugares: botón principal,
+  navegación activa, contorno de foco e isotipo. **Nunca indica un estado.**
+- **Colores de estado fijos** del preset (éxito, advertencia, peligro, información), con contraste AA
+  en claro y en oscuro. No dependen del tenant.
+- Los demás tokens de §3.1 (`accent`, `background`, `surface`, `text`, bordes, `radius`,
+  `typography`) los define el preset en este sprint. Siguen en el contrato para cuando el tenant
+  pueda personalizarlos.
+- La API de marca valida el contraste de `primary` contra el fondo claro y el oscuro del preset.
+  Un valor fuera de rango o una propiedad desconocida se rechaza con 422 y un mensaje por campo.
+- Agregar otro preset más adelante es agregar un archivo de tokens, sin tocar componentes.
+
+Queda en el Product Backlog: los otros dos presets, forma y densidad, recetas de layout por tenant,
+cambios de apariencia en vivo, matriz de pruebas visuales y el editor de apariencia para el
+administrador del tenant (depende de los roles de la 4.11).
 
 ## 4. Estructura común
 
@@ -478,3 +516,5 @@ Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuest
 | Políticas por tenant (zona horaria, moneda, plazos, máximo de líneas) | 3.11 |
 | Protocolo `/ws`, reanudación y avisos del carrito | 3.8 y 3.9 |
 | Resolución del tenant actual | 4.11 |
+| Roles (cliente, operador, administrador del tenant, administrador de plataforma con selector de tenant) y tienda para clientes con el tenant por dominio | Propuesta en revisión con Gonzalo; la tienda va a planificación |
+| Apariencia mínima en audit-catalog (`scheme`, validación de contraste) y preset en `libs/ui` | Tareas nuevas del Sprint 4 (T1 y T2) |
