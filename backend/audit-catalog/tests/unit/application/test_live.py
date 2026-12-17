@@ -8,7 +8,11 @@ from audit_catalog.application.live import (
     Channel,
     ChannelKind,
     LiveHub,
-    channel_of,
+    RecentEvents,
+    ResumeUnavailableError,
+    Subscription,
+    SubscriptionKind,
+    channels_of,
     find_order_channel,
 )
 from audit_catalog.application.ports import StoreUnavailableError
@@ -21,9 +25,11 @@ ORDER = "9b2f7c1e-0000-4000-8000-000000000042"
 AT = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
 
-def event(event_type: str = "OrderPaid", aggregate_id: str = ORDER) -> AuditEvent:
+def event(
+    event_type: str = "OrderPaid", aggregate_id: str = ORDER, event_id: uuid.UUID | None = None
+) -> AuditEvent:
     return AuditEvent(
-        event_id=uuid.uuid4(),
+        event_id=event_id or uuid.uuid4(),
         event_type=event_type,
         event_version=1,
         aggregate_id=aggregate_id,
@@ -43,19 +49,40 @@ class Inbox:
 
 
 def test_order_events_go_to_the_channel_of_their_order():
-    assert channel_of(event("OrderCancelled")) == Channel(ChannelKind.ORDER, ORDER)
+    assert channels_of(event("OrderCancelled")) == (Channel(ChannelKind.ORDER, ORDER),)
 
 
-def test_stock_adjustments_go_to_the_stock_channel():
-    assert channel_of(event("StockAdjusted", "TSH-001")) == STOCK
+def test_stock_adjustments_go_to_the_stock_channel_and_to_their_product():
+    assert channels_of(event("StockAdjusted", "TSH-001")) == (
+        STOCK,
+        Channel(ChannelKind.PRODUCT, sku="TSH-001"),
+    )
 
 
-def test_price_changes_go_to_no_channel_yet():
-    assert channel_of(event("ProductPriceChanged", "TSH-001")) is None
+def test_price_changes_go_only_to_their_product():
+    assert channels_of(event("ProductPriceChanged", "tsh-001")) == (
+        Channel(ChannelKind.PRODUCT, sku="TSH-001"),
+    )
+
+
+def test_a_product_event_with_an_invalid_sku_has_no_product_channel():
+    assert channels_of(event("ProductPriceChanged", "x")) == ()
+    assert channels_of(event("StockAdjusted", "x")) == (STOCK,)
 
 
 def test_the_order_channel_uses_the_canonical_order_id():
     assert Channel.of_order(ORDER.upper().replace("-", "")) == Channel(ChannelKind.ORDER, ORDER)
+
+
+def test_subscriptions_and_their_channels():
+    assert Subscription.order(ORDER.upper()).channels() == {Channel.of_order(ORDER)}
+    assert Subscription.stock().channels() == {STOCK}
+    cart = Subscription.cart(["tsh-001", "MUG-002", "TSH-001"])
+    assert cart.skus == {"TSH-001", "MUG-002"}
+    assert cart.channels() == {Channel.of_product("TSH-001"), Channel.of_product("MUG-002")}
+    # El carrito es una sola suscripción, cualesquiera sean sus SKU.
+    assert cart.key == Subscription.cart(["SOC-003"]).key == (SubscriptionKind.CART, None)
+    assert Subscription.order(ORDER).key == (SubscriptionKind.ORDER, ORDER)
 
 
 def test_only_subscribers_of_the_channel_receive_the_event():
@@ -74,6 +101,24 @@ def test_an_event_without_subscribers_reaches_nobody():
     hub = LiveHub()
     assert hub.publish(event()) == 0
     assert hub.publish(event("ProductPriceChanged", "TSH-001")) == 0
+
+
+def test_product_events_reach_only_the_carts_that_hold_the_sku():
+    hub, holder, other, stock = LiveHub(), Inbox(), Inbox(), Inbox()
+    for channel in Subscription.cart(["TSH-001", "MUG-002"]).channels():
+        hub.subscribe(holder, channel)
+    hub.subscribe(other, Channel.of_product("SOC-003"))
+    hub.subscribe(stock, STOCK)
+    price, adjusted = event("ProductPriceChanged", "TSH-001"), event("StockAdjusted", "MUG-002")
+
+    assert hub.publish(price) == 1
+    assert hub.publish(adjusted) == 2
+    assert holder.received == [
+        (Channel.of_product("TSH-001"), price),
+        (Channel.of_product("MUG-002"), adjusted),
+    ]
+    assert other.received == []
+    assert stock.received == [(STOCK, adjusted)]
 
 
 def test_subscribing_twice_delivers_once():
@@ -181,3 +226,68 @@ def test_a_command_that_breaks_the_rules_is_not_an_event():
     )
     with pytest.raises(InvalidEventError):
         command.to_event()
+
+
+def test_recent_events_keep_the_order_in_which_they_were_read():
+    recent = RecentEvents(3)
+    first, second, third = event(), event(), event()
+    for each in (first, second, third, second):  # la reentrega no se repite
+        recent.append(each)
+    assert len(recent) == 3
+    assert recent.after(first.event_id) == [second, third]
+    assert recent.after(third.event_id) == []
+
+
+def test_the_oldest_events_are_forgotten_when_the_history_is_full():
+    recent = RecentEvents(2)
+    first, second, third = event(), event(), event()
+    for each in (first, second, third):
+        recent.append(each)
+    with pytest.raises(ResumeUnavailableError):
+        recent.after(first.event_id)
+    assert recent.after(second.event_id) == [third]
+
+
+def test_after_a_gap_nothing_earlier_can_be_resumed():
+    recent = RecentEvents(5)
+    before, after_gap = event(), event()
+    recent.append(before)
+    recent.forget()
+    recent.append(after_gap)
+    with pytest.raises(ResumeUnavailableError):
+        recent.after(before.event_id)
+    assert recent.after(after_gap.event_id) == []
+    assert len(recent) == 1
+
+
+def test_missed_lists_the_later_events_of_the_given_channels_in_order():
+    hub = LiveHub()
+    seen = event("OrderCreated")
+    other_order = event(aggregate_id=str(uuid.uuid4()))
+    paid = event("OrderPaid")
+    adjusted = event("StockAdjusted", "TSH-001")
+    price = event("ProductPriceChanged", "MUG-002")
+    for each in (seen, other_order, paid, adjusted, price):
+        hub.publish(each)
+    channels = frozenset({Channel.of_order(ORDER), STOCK, Channel.of_product("TSH-001")})
+
+    assert hub.missed(seen.event_id, channels, limit=10) == [
+        (Channel.of_order(ORDER), paid),
+        (STOCK, adjusted),
+        (Channel.of_product("TSH-001"), adjusted),
+    ]
+    assert hub.missed(price.event_id, channels, limit=10) == []
+
+
+def test_missed_refuses_more_than_the_limit_or_an_unknown_event():
+    hub = LiveHub()
+    seen = event()
+    hub.publish(seen)
+    hub.publish(event())
+    hub.publish(event())
+    channels = frozenset({Channel.of_order(ORDER)})
+    assert len(hub.missed(seen.event_id, channels, limit=2)) == 2
+    with pytest.raises(ResumeUnavailableError, match="Se perdieron más de 1 eventos"):
+        hub.missed(seen.event_id, channels, limit=1)
+    with pytest.raises(ResumeUnavailableError, match="no conserva ese evento"):
+        hub.missed(uuid.uuid4(), channels, limit=10)

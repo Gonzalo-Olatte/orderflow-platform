@@ -45,7 +45,7 @@ verify-catalog: ## Recorre el catálogo de audit-catalog: CRUD, tipos y MongoDB/
 	docker compose up -d --wait
 	cd backend/audit-catalog && uv run python -m scripts.verify_catalog
 
-verify-live: ## Recorre la conexión en vivo /ws de audit-catalog: protocolo, eventos, caídas y heartbeat
+verify-live: ## Recorre /ws de audit-catalog: protocolo, carrito, dos instancias, reanudación, caídas
 	docker compose up -d --wait
 	cd backend/audit-catalog && uv run python -m scripts.verify_live
 
@@ -79,7 +79,7 @@ test-integration: ## Solo pruebas contra los servicios reales (requiere make up)
 		(cd $$svc && uv run pytest -m integration --no-cov); \
 	done
 
-e2e: ## Crear y cancelar una orden y ver su línea de tiempo en audit-catalog, con caídas (requiere make up)
+e2e: ## De punta a punta: línea de tiempo con caídas y avisos en vivo, con vencimiento (requiere make up)
 	cd e2e && $(if $(wildcard .env),UV_ENV_FILE=../.env) uv run pytest
 
 mutation: ## Mutation testing del dominio de cada servicio (falla si sobrevive un mutante)

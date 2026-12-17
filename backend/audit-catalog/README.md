@@ -528,11 +528,13 @@ parecidos), `tests/integration/test_catalog_store.py` (unicidad en una base reci
 
 ## Conexión en vivo (`/ws`)
 
-La API también expone `ws://localhost:8001/ws`: el navegador se suscribe a una orden o al stock y
-recibe los eventos nuevos sin recargar. El protocolo (mensajes, códigos de error, heartbeat y
-cierres) está en [`docs/live-protocol.md`](../../docs/live-protocol.md) y la decisión de usar
-WebSocket frente a Server-Sent Events, en el
-[ADR 0004](../../docs/adr/0004-websocket-para-actualizaciones-en-vivo.md).
+La API también expone `ws://localhost:8001/ws`: el navegador se suscribe a una orden, al stock o a
+los SKU de su carrito y recibe los eventos nuevos sin recargar; si se corta, reanuda con `resume`
+en cualquier instancia y recibe lo que se perdió. El protocolo (mensajes, códigos de error,
+reanudación, heartbeat y cierres) está en [`docs/live-protocol.md`](../../docs/live-protocol.md);
+la decisión de usar WebSocket frente a Server-Sent Events, en el
+[ADR 0004](../../docs/adr/0004-websocket-para-actualizaciones-en-vivo.md), y la de reanudar desde
+el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion-del-canal-en-vivo.md).
 
 - **De dónde salen los eventos.** Cada instancia de la API declara al arrancar su propia cola
   `audit-catalog.live.<id>`, exclusiva y no durable, enlazada a `orders-inventory.#` en el mismo
@@ -541,8 +543,16 @@ WebSocket frente a Server-Sent Events, en el
   mensaje se confirma al repartirlo y el broker entrega como máximo 100 sin confirmar: si la
   instancia se atrasa, lo pendiente espera en la cola (hasta 10 000 mensajes; se descartan los más
   antiguos) y no en la memoria del proceso.
-- **Capas.** `application/live.py` decide a qué canal va cada evento y reparte entre los
-  suscriptores (`LiveHub`, sin dependencias de infraestructura). `infrastructure/live/` tiene el
+- **Escalado.** Con N instancias, cada una tiene su cola en vivo y recibe todos los eventos; la
+  cola de auditoría recibe uno solo de cada uno. Se prueba con tres instancias en procesos
+  separados (`tests/integration/test_live_scaling.py`).
+- **Reanudación.** Cada instancia guarda los últimos 10 000 eventos que leyó, en el orden de su
+  cola (el mismo en todas). `resume` restaura las suscripciones y reenvía hasta 200 eventos
+  perdidos; si no puede (evento desconocido, la instancia perdió RabbitMQ después de él, o son
+  más), responde `complete: false` y el panel vuelve a leer por REST.
+- **Capas.** `application/live.py` decide a qué canales va cada evento, reparte entre los
+  suscriptores y calcula lo que se perdió un cliente (`LiveHub`, `RecentEvents`, sin dependencias
+  de infraestructura). `infrastructure/live/` tiene el
   protocolo validado con pydantic (`protocol.py`), la conexión de cada cliente (`websocket.py`) y
   la lectura de RabbitMQ (`feed.py`).
 - **Con MongoDB caído:** suscribirse a una orden responde `store_unavailable` sin cerrar la
@@ -550,22 +560,25 @@ WebSocket frente a Server-Sent Events, en el
   siguen funcionando, porque no pasan por MongoDB.
 - **Con RabbitMQ caído:** la conexión sigue abierta y responde. La instancia registra
   `live.feed.unavailable` y vuelve a conectar con una espera que se duplica de 1 a 30 s
-  (`live.feed.ready` al lograrlo). Los eventos publicados durante la caída no se reenvían: la
-  reanudación es de la 3.9.
-- **Límites por conexión:** 50 suscripciones, mensajes de hasta 4096 bytes (uvicorn se levanta con
+  (`live.feed.ready` al lograrlo). Los eventos publicados durante la caída no le llegan: al volver
+  olvida su historial, y un `resume` desde antes del corte responde `complete: false`.
+- **Límites por conexión:** 50 suscripciones (el carrito cuenta como una, con hasta 150 SKU),
+  mensajes de hasta 12 288 bytes (uvicorn se levanta con
   `--ws-max-size 16384` para no recibir frames enormes) y 500 mensajes sin enviar: un cliente que no
   lee se cierra con 4429.
 - **Logs:** `live.feed.failed` (`ERROR`) si la lectura de RabbitMQ termina por un error que no es
   de conexión: la API sigue arriba, pero no reparte eventos hasta reiniciarla. `live.connection.opened`, `live.connection.closed`, `live.connection.closed_by_server`
-  (con `close_code` 4408 o 4429), `live.message.rejected` (con `code`) y
-  `live.store.unavailable`, cada uno con `connection_id`. Nunca registran el contenido de los
+  (con `close_code` 4408 o 4429), `live.message.rejected` (con `code`), `live.connection.resumed`
+  (con `complete` y `replayed`), `live.resume.incomplete` (con el motivo),
+  `live.cart.event_ignored` y `live.store.unavailable`, cada uno con `connection_id` y el último
+  `ack` del cliente. Nunca registran el contenido de los
   mensajes.
 
 ### Cómo verificar
 
 En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. Un solo comando
-levanta MongoDB y RabbitMQ, arranca la API en un puerto libre y recorre el protocolo con un cliente
-WebSocket real:
+levanta MongoDB y RabbitMQ, arranca dos instancias de la API en puertos libres y recorre el
+protocolo con un cliente WebSocket real:
 
 ```powershell
 make verify-live
@@ -585,31 +598,55 @@ recorrido corta y restablece, y usa un heartbeat de 3 s para no esperar los 45 s
 con `Todo como se esperaba.` o con código 1:
 
 ```text
-[OK ] ping recibe pong con el mismo id
+== Dos instancias ==
+[OK ] El mismo ajuste de stock llega a un cliente de cada instancia
+== Protocolo ==
+[OK ] ping recibe pong con el mismo id y la hora del servidor
 [OK ] Suscribirse a una orden conocida
 [OK ] Suscribirse al stock
 [OK ] Orden sin eventos: error order_not_found
 [OK ] JSON inválido: error invalid_message
 [OK ] Tipo desconocido: error invalid_message
 [OK ] La conexión sigue abierta tras los errores
+== Eventos en vivo ==
 [OK ] OrderPaid de la orden llega por su canal
 [OK ] El evento de otra orden no llega; el de stock sí
 [OK ] Desuscribirse de la orden
 [OK ] Tras desuscribirse no llegan sus eventos
+== Avisos del carrito ==
+[OK ] Suscribir el carrito con sus SKU (quedan en mayúsculas)
+[OK ] price_changed con el precio anterior y el nuevo
+[OK ] stock_changed con el disponible actual
+[OK ] Quitar un producto actualiza la suscripción
+[OK ] Ya no llegan avisos del producto quitado
+== Reanudación en otra instancia ==
+[OK ] resume en la otra instancia: completo, 2 eventos perdidos
+[OK ] Llegan en orden y sin duplicados: el despacho y el precio
+[OK ] Después no queda nada repetido en camino
+== MongoDB caído ==
 [OK ] Suscribirse a una orden: error store_unavailable
 [OK ] La conexión sigue abierta
+== RabbitMQ caído y de vuelta ==
 [OK ] Con RabbitMQ caído la conexión responde
 [OK ] Al volver RabbitMQ los eventos llegan de nuevo
+[OK ] resume desde antes del corte: complete=false (el panel vuelve a leer por REST)
+== Heartbeat ==
 [OK ] Cliente que no envía nada: cerrado con 4408 a los 3.0 s
+Todo como se esperaba.
 ```
 
 (La salida real muestra además, bajo cada paso, el mensaje recibido.)
 
-Las pruebas que cubren lo mismo: `tests/unit/application/test_live.py` (canales y reparto),
-`tests/unit/infrastructure/live/` (validación de cada mensaje, respuestas, límites, cliente lento
-y reintentos de la lectura) y `tests/integration/test_live.py` (uvicorn real con un cliente
-`websockets`, MongoDB y RabbitMQ reales, cada uno caído a través de un proxy TCP, y la cola de
-auditoría intacta).
+Las pruebas que cubren lo mismo: `tests/unit/application/test_live.py` (canales, reparto,
+historial y cálculo de lo perdido), `tests/unit/infrastructure/live/` (validación de cada mensaje,
+avisos del carrito, `resume` y su carrera con los eventos que llegan mientras valida, límites,
+cliente lento y reintentos de la lectura), `tests/integration/test_live.py` y
+`test_live_scaling.py` (uvicorn real con clientes `websockets`, MongoDB y RabbitMQ reales, cada uno
+caído a través de un proxy TCP; tres instancias en procesos separados con reanudación de una a
+otra; avisos que llegan solo a los carritos con ese SKU; la cola de auditoría con una copia de cada
+evento) y, de punta a punta, `e2e/tests/test_live_updates.py` (cambio de precio y ajuste de stock
+por la API de orders-inventory y una orden que vence sin pago: `OrderCancelled` con
+`PAYMENT_EXPIRED` llega por el canal de la orden).
 
 ## Calidad
 

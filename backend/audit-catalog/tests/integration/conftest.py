@@ -64,3 +64,25 @@ def broker_settings() -> RabbitMqSettings:
         queue=f"test.audit.{suffix}",
         retry=RetryPolicy(max_retries=40, first_delay=0.2, max_delay=0.4),
     )
+
+
+@pytest.fixture
+def publisher(broker_settings: RabbitMqSettings) -> Iterator[Any]:
+    """Publica como orders-inventory en el exchange de la prueba; al final borra lo que creó."""
+    from tests.integration.live_support import Publisher
+
+    publisher = Publisher(broker_settings)
+    yield publisher
+    publisher.delete()
+
+
+@pytest.fixture
+def store(mongo_client: MongoClient[dict[str, Any]], test_db) -> MongoClient[dict[str, Any]]:
+    """MongoDB con el ``OrderCreated`` de ``ORDER`` ya registrado."""
+    from audit_catalog.infrastructure.persistence.event_store import MongoEventStore
+    from tests.contracts.event_reader_contract import AT, event
+
+    events = MongoEventStore(mongo_client, TEST_DATABASE)
+    events.prepare()
+    events.add(event("OrderCreated", 1), AT)
+    return mongo_client

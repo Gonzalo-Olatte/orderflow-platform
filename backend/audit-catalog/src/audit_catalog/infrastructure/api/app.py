@@ -50,7 +50,8 @@ Lectura y trazabilidad de OrderFlow: línea de tiempo de auditoría de cada orde
 atributos dinámicos por SKU. Los datos llegan como eventos de dominio desde RabbitMQ.
 
 `/ws` (WebSocket, fuera de este documento) envía esos eventos en vivo a quien se suscribe a una
-orden o al stock; el protocolo está en `docs/live-protocol.md`.
+orden, al stock o a los productos de su carrito, y reanuda tras una desconexión; el protocolo está
+en `docs/live-protocol.md`.
 """
 
 
@@ -88,7 +89,8 @@ def create_app(
     if feed is None:
         feed = rabbitmq_feed(rabbitmq_settings())
     dependencies, follow = checks, feed
-    hub = LiveHub()
+    live = live or LiveSettings()
+    hub = LiveHub(live.history)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -124,7 +126,7 @@ def create_app(
     register_error_handlers(app)
     register_timeline(app, events)
     register_catalog(app, catalog)
-    register_live(app, hub, events, live or LiveSettings())
+    register_live(app, hub, events, live)
 
     @app.get("/health", tags=["operación"])
     async def health() -> Health:

@@ -321,9 +321,12 @@ se mantiene.
   cantidad. Si no queda ninguna: "Sin stock: pediste M y no quedan unidades." con el botón "Quitar".
 - **409 `InvalidCartStateError`** (el carrito ya se compró, por ejemplo desde otra pestaña): "Este
   carrito ya se compró" con enlace a la orden (`order_id` de `GET /carts/{id}`).
-- **En vivo (3.9):** con el carrito abierto, `price_changed` muestra el aviso sin recargar y
-  `stock_changed` avisa "Quedan N unidades; pediste M" (o "Queda 1 unidad", o el texto de "Sin
-  stock" si llega a 0) si ya no alcanza.
+- **En vivo (3.9):** con el carrito abierto, el panel se suscribe al canal `cart` con sus SKU y
+  vuelve a enviar la lista al agregar o quitar productos (`unsubscribe` al vaciarlo o comprarlo).
+  `price_changed` muestra el aviso sin recargar y `stock_changed` avisa "Quedan N unidades; pediste
+  M" (o "Queda 1 unidad", o el texto de "Sin stock" si llega a 0) si `available` ya no alcanza para
+  la cantidad del carrito. Las reservas de otras órdenes no generan aviso (solo los ajustes de
+  bodega y los despachos): el 409 del checkout sigue siendo necesario.
 - **Vacío:** "Tu carrito está vacío" con `images.empty_cart` y enlace al catálogo.
 
 ### 5.3 Órdenes: lista (`/ordenes`)
@@ -416,14 +419,14 @@ se mantiene.
 ## 6. Conexión en vivo
 
 El panel mantiene una conexión WebSocket con audit-catalog (`/ws`; protocolo en
-[`docs/live-protocol.md`](live-protocol.md), 3.8, y reanudación y SKU en la 3.9). Cada vista se
+[`docs/live-protocol.md`](live-protocol.md): protocolo en la 3.8, reanudación y carrito en la 3.9). Cada vista se
 suscribe a lo que muestra: el catálogo al canal de stock, el detalle y la auditoría al canal de la
 orden, el carrito a los SKU de sus productos (3.9).
 
 | Estado | Indicador en la barra lateral | Comportamiento |
 |---|---|---|
 | **Conectado** | punto relleno y "En vivo" | Los cambios llegan solos. |
-| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Los datos visibles se mantienen. Al volver, la vista recarga su dato por REST y se suscribe de nuevo; desde la 3.9 envía en cambio `resume` con el último `event_id` y recupera lo perdido. |
+| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Los datos visibles se mantienen. Al volver, el panel envía `resume` con el último `event_id` recibido y sus suscripciones, y recupera lo perdido sin recargar. Si la respuesta trae `complete: false`, cada vista recarga su dato por REST (ya suscrita). |
 | **Sin conexión** | punto tachado y "Sin conexión"; el banner usa `danger` | Tras 6 intentos fallidos o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". |
 
 - El indicador es un botón: al pulsarlo muestra la hora del último evento recibido y, en

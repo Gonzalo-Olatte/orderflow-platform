@@ -10,6 +10,10 @@ Cierres del servidor (además de los normales del cliente):
 - ``4429`` (cliente lento): tiene ``max_pending`` mensajes (eventos o respuestas) sin enviar
   porque no los está leyendo.
 
+Un cliente que se reconecta envía ``resume`` con el último ``event_id`` que recibió y las
+suscripciones que tenía: el servidor las restaura y le reenvía lo que se perdió, sin duplicados,
+antes de cualquier evento nuevo (todo ocurre sin ceder el bucle de eventos entre medio).
+
 Los comandos que cambian datos (crear, pagar, despachar o cancelar órdenes) no pasan por aquí:
 siguen por la API REST de orders-inventory con ``Idempotency-Key``.
 """
@@ -21,8 +25,17 @@ import uuid
 from dataclasses import dataclass
 
 from fastapi import APIRouter, FastAPI, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
 
-from audit_catalog.application.live import Channel, ChannelKind, LiveHub, find_order_channel
+from audit_catalog.application.live import (
+    Channel,
+    ChannelKind,
+    LiveHub,
+    ResumeUnavailableError,
+    Subscription,
+    SubscriptionKind,
+    find_order_channel,
+)
 from audit_catalog.application.ports import OrderEventReader, StoreUnavailableError
 from audit_catalog.domain.errors import OrderTimelineNotFoundError
 from audit_catalog.domain.events import AuditEvent
@@ -32,6 +45,7 @@ from audit_catalog.infrastructure.live.protocol import (
     ErrorCode,
     Ping,
     ProtocolError,
+    Resume,
     Subscribe,
     Unsubscribe,
 )
@@ -48,7 +62,12 @@ class LiveSettings:
     heartbeat_timeout: float = 45.0
     max_pending: int = 500
     max_subscriptions: int = 50
-    max_message_bytes: int = 4096
+    max_message_bytes: int = 12_288
+    history: int = 10_000
+    """Eventos recientes que guarda la instancia para ``resume``."""
+    max_replay: int = 200
+    """Tope de eventos reenviados en un ``resume``; menor que ``max_pending``, para que el
+    reenvío nunca cierre la conexión con 4429."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,12 +99,29 @@ class LiveConnection:
         self._hub = hub
         self._reader = reader
         self._settings = settings
-        self._channels: set[Channel] = set()
+        self._subscriptions: dict[tuple[SubscriptionKind, str | None], Subscription] = {}
         self._outbox: asyncio.Queue[str] = asyncio.Queue()
         self._overflowed = asyncio.Event()
 
     def deliver(self, channel: Channel, event: AuditEvent) -> None:
-        self._enqueue(protocol.event_message(channel, event))
+        if channel.kind is not ChannelKind.PRODUCT:
+            self._enqueue(protocol.event_message(channel, event))
+            return
+        try:
+            self._enqueue(protocol.cart_message(channel, event))
+        except ValidationError:
+            # orders-inventory siempre manda esos datos: un evento sin ellos no se puede avisar.
+            logger.warning(
+                "live.cart.event_ignored",
+                extra={**self._fields(), "event_id": str(event.event_id)},
+            )
+
+    def _channels(self) -> set[Channel]:
+        return {
+            channel
+            for subscription in self._subscriptions.values()
+            for channel in subscription.channels()
+        }
 
     def _enqueue(self, text: str) -> None:
         if self._overflowed.is_set():
@@ -110,7 +146,7 @@ class LiveConnection:
         finally:
             # Primero lo que no espera: si al servidor lo están apagando, lo que sigue a un
             # await puede no ejecutarse.
-            self._hub.drop(self, self._channels)
+            self._hub.drop(self, self._channels())
             for task in tasks:
                 task.cancel()
             await asyncio.wait(tasks)
@@ -132,7 +168,11 @@ class LiveConnection:
         return _Closed(SLOW_CLIENT_CLOSE, "Cliente lento")
 
     def _fields(self) -> dict[str, object]:
-        return {"connection_id": self.connection_id, "subscriptions": len(self._channels)}
+        return {
+            "connection_id": self.connection_id,
+            "subscriptions": len(self._subscriptions),
+            "last_ack": None if self.last_ack is None else str(self.last_ack),
+        }
 
     async def _send(self) -> None:
         while True:
@@ -175,48 +215,97 @@ class LiveConnection:
         message = protocol.parse_client_message(text)
         match message:
             case Subscribe():
-                channel = await self._channel_to_follow(message)
-                self._channels.add(channel)
-                self._hub.subscribe(self, channel)
-                self._reply(protocol.subscribed(channel, message.id))
+                await self._subscribe(message)
             case Unsubscribe():
-                channel = message.to_channel()
-                self._channels.discard(channel)
-                self._hub.unsubscribe(self, channel)
-                self._reply(protocol.unsubscribed(channel, message.id))
+                subscription = message.to_subscription()
+                removed = self._subscriptions.pop(subscription.key, None)
+                if removed is not None:
+                    self._hub.drop(self, removed.channels())
+                self._reply(protocol.unsubscribed(subscription, message.id))
+            case Resume():
+                await self._resume(message)
             case Ack():
                 self.last_ack = message.event_id
             case Ping():  # pragma: no branch (la unión de mensajes es cerrada)
                 self._reply(protocol.pong(message.id))
 
-    async def _channel_to_follow(self, message: Subscribe) -> Channel:
-        requested = message.to_channel()
-        if requested not in self._channels and len(self._channels) >= (
-            self._settings.max_subscriptions
-        ):
+    async def _subscribe(self, message: Subscribe) -> None:
+        subscription = message.to_subscription()
+        current = self._subscriptions.get(subscription.key)
+        if current is None:
+            self._check_room(len(self._subscriptions) + 1, message.id)
+            if subscription.kind is SubscriptionKind.ORDER:
+                await self._check_order(subscription, message.id)
+        # Recién aquí, sin ceder el bucle hasta encolar la respuesta: lo que sigue es atómico.
+        previous = current.channels() if current is not None else frozenset()
+        wanted = subscription.channels()
+        self._hub.drop(self, previous - wanted)
+        for channel in wanted - previous:
+            self._hub.subscribe(self, channel)
+        self._subscriptions[subscription.key] = subscription
+        self._reply(protocol.subscribed(subscription, message.id))
+
+    async def _resume(self, message: Resume) -> None:
+        if self._subscriptions:
+            raise ProtocolError(
+                ErrorCode.RESUME_NOT_ALLOWED,
+                "resume va antes de cualquier suscripción de la conexión",
+                message.id,
+            )
+        subscriptions = [request.to_subscription() for request in message.subscriptions]
+        self._check_room(len(subscriptions), message.id)
+        for subscription in subscriptions:
+            if subscription.kind is SubscriptionKind.ORDER:
+                await self._check_order(subscription, message.id)
+        # Sin ceder el bucle desde aquí: ningún evento puede llegar entre el cálculo de lo
+        # perdido y la suscripción, así que nada se pierde ni se repite.
+        channels = frozenset(
+            channel for subscription in subscriptions for channel in subscription.channels()
+        )
+        try:
+            missed = self._hub.missed(message.event_id, channels, self._settings.max_replay)
+            complete = True
+        except ResumeUnavailableError as reason:
+            missed, complete = [], False
+            logger.info("live.resume.incomplete", extra={**self._fields(), "reason": str(reason)})
+        for subscription in subscriptions:
+            self._subscriptions[subscription.key] = subscription
+        for channel in channels:
+            self._hub.subscribe(self, channel)
+        self._reply(protocol.resumed(subscriptions, complete, len(missed), message.id))
+        for channel, event in missed:
+            self.deliver(channel, event)
+        logger.info(
+            "live.connection.resumed",
+            extra={**self._fields(), "complete": complete, "replayed": len(missed)},
+        )
+
+    def _check_room(self, wanted: int, request_id: str | None) -> None:
+        if wanted > self._settings.max_subscriptions:
             raise ProtocolError(
                 ErrorCode.TOO_MANY_SUBSCRIPTIONS,
                 f"Máximo {self._settings.max_subscriptions} suscripciones por conexión",
-                message.id,
+                request_id,
             )
-        if requested.kind is ChannelKind.STOCK or requested in self._channels:
-            return requested
-        assert message.order_id is not None
+
+    async def _check_order(self, subscription: Subscription, request_id: str | None) -> None:
+        """Que la auditoría conozca la orden; si no, ``order_not_found`` o ``store_unavailable``."""
+        assert subscription.order_id is not None
         try:
             # En un hilo: el driver de MongoDB es síncrono.
-            return await asyncio.to_thread(find_order_channel, self._reader, message.order_id)
+            await asyncio.to_thread(find_order_channel, self._reader, subscription.order_id)
         except OrderTimelineNotFoundError as error:
             raise ProtocolError(
                 ErrorCode.ORDER_NOT_FOUND,
                 "La auditoría no tiene eventos de esa orden: no existe o aún no llegan",
-                message.id,
+                request_id,
             ) from error
         except StoreUnavailableError as error:
             logger.warning("live.store.unavailable", extra={**self._fields(), "error": str(error)})
             raise ProtocolError(
                 ErrorCode.STORE_UNAVAILABLE,
                 "La auditoría no está disponible; reintentar",
-                message.id,
+                request_id,
             ) from error
 
 

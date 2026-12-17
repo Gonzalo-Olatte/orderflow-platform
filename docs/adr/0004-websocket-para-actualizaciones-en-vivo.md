@@ -2,7 +2,8 @@
 
 - **Estado:** Aceptado
 - **Fecha:** 17 de diciembre de 2026
-- **Tarea:** 3.8 (protocolo base); la 3.9 agrega reanudación, escalado a N instancias y avisos del carrito.
+- **Tarea:** 3.8 (protocolo base); la 3.9 agregó reanudación, escalado a N instancias y avisos del
+  carrito ([ADR 0005](0005-reanudacion-del-canal-en-vivo.md)).
 
 ## Contexto
 
@@ -50,11 +51,13 @@ auditoría y la cola desaparece con la instancia.
   respuesta repite) y heartbeat sobre una sola conexión. El protocolo es explícito y validado: un
   mensaje inválido recibe un `error` y la conexión sigue abierta.
 - **Estado por conexión:** cada instancia guarda en memoria quién está suscrito a qué. Como cada
-  una lee su propia cola, todas reciben todos los eventos; comprobarlo con N instancias y la
-  reanudación tras una desconexión (`resume` con el último `event_id`) son de la 3.9.
-- **Sin entrega garantizada:** un evento publicado mientras el navegador o la instancia están
-  desconectados no llega por el WebSocket. La fuente de verdad sigue siendo REST, y el panel vuelve
-  a leer al reconectar (spec §6).
+  una lee su propia cola, todas reciben todos los eventos (probado con tres instancias en procesos
+  separados en la 3.9); la reanudación con `resume` está en el
+  [ADR 0005](0005-reanudacion-del-canal-en-vivo.md).
+- **Sin entrega garantizada:** un evento publicado mientras la instancia está desconectada de
+  RabbitMQ no llega por el WebSocket. Desde la 3.9, el navegador que se reconecta recupera lo que
+  se perdió con `resume`; si la instancia no puede saberlo, se lo dice y el panel vuelve a leer por
+  REST, que sigue siendo la fuente de verdad (spec §6).
 - **Seguridad pendiente:** `/ws` no autentica, igual que el resto de la API hasta la 4.11. Además,
   los navegadores no aplican CORS al WebSocket: una página de otro sitio puede abrir `/ws` desde el
   navegador de un usuario y leer el stock y los eventos de una orden cuyo id conozca, algo que por

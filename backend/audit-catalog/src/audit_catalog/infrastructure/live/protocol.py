@@ -2,11 +2,12 @@
 
 Cada mensaje es un objeto JSON en un frame de texto con un campo ``type``.
 
-Cliente → servidor: ``subscribe`` y ``unsubscribe`` (``channel`` ``order`` con ``order_id``, o
-``stock``), ``ack`` (``event_id`` del último evento procesado) y ``ping``.
-Servidor → cliente: ``subscribed``, ``unsubscribed``, ``event``, ``error`` (con ``code``) y
-``pong``. ``id`` es opcional en los mensajes del cliente: la respuesta lo repite, para que el
-cliente sepa a qué pedido responde.
+Cliente → servidor: ``subscribe`` y ``unsubscribe`` (``channel`` ``order`` con ``order_id``,
+``stock``, o ``cart`` con los ``skus`` del carrito), ``resume`` (el último ``event_id`` recibido y
+las suscripciones a restaurar), ``ack`` (``event_id`` del último evento procesado) y ``ping``.
+Servidor → cliente: ``subscribed``, ``unsubscribed``, ``resumed``, ``event``, ``price_changed`` y
+``stock_changed`` (canal ``cart``), ``error`` (con ``code``) y ``pong``. ``id`` es opcional en los
+mensajes del cliente: la respuesta lo repite, para que el cliente sepa a qué pedido responde.
 
 Un mensaje inválido recibe un ``error`` y la conexión sigue abierta. El detalle del error nombra
 el campo, pero nunca repite el valor recibido.
@@ -14,18 +15,34 @@ el campo, pero nunca repite el valor recibido.
 
 import json
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, ClassVar, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StrictStr,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_core import ErrorDetails
 
-from audit_catalog.application.live import Channel, ChannelKind
+from audit_catalog.application.live import Channel, ChannelKind, Subscription, SubscriptionKind
+from audit_catalog.domain.catalog import Sku
+from audit_catalog.domain.errors import DomainError
 from audit_catalog.domain.events import AuditEvent
 
 MAX_ID_LENGTH = 64
 MAX_ORDER_ID_LENGTH = 64
+MAX_SKU_LENGTH = 64
+MAX_CART_SKUS = 150
+"""Los productos distintos que admite un carrito en orders-inventory."""
+MAX_RESUME_SUBSCRIPTIONS = 50
 
 RequestId = Annotated[
     str | None,
@@ -43,6 +60,7 @@ class ErrorCode(StrEnum):
     ORDER_NOT_FOUND = "order_not_found"
     STORE_UNAVAILABLE = "store_unavailable"
     TOO_MANY_SUBSCRIPTIONS = "too_many_subscriptions"
+    RESUME_NOT_ALLOWED = "resume_not_allowed"
 
 
 class _ClientMessage(BaseModel):
@@ -51,34 +69,100 @@ class _ClientMessage(BaseModel):
     id: RequestId = None
 
 
-class _ChannelRequest(_ClientMessage):
-    channel: ChannelKind
+class SubscriptionRequest(BaseModel):
+    """Una suscripción pedida: en ``subscribe`` y en cada elemento de ``resume``."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    channel: SubscriptionKind
     order_id: str | None = Field(
         default=None,
         min_length=1,
         max_length=MAX_ORDER_ID_LENGTH,
-        description="Obligatorio en el canal order; no va en el canal stock",
+        description="Obligatorio en el canal order; no va en los demás",
+    )
+    skus: tuple[Annotated[str, Field(max_length=MAX_SKU_LENGTH)], ...] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_CART_SKUS,
+        description="Los SKU del carrito: obligatorio en el canal cart; no va en los demás",
+    )
+
+    @field_validator("skus")
+    @classmethod
+    def _valid_skus(cls, skus: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        if skus is None:
+            return None
+        try:
+            return tuple(Sku(sku).value for sku in skus)
+        except DomainError:
+            raise ValueError(
+                "cada SKU debe tener de 3 a 32 caracteres: letras, dígitos o guiones"
+            ) from None
+
+    @model_validator(mode="after")
+    def _fields_match_channel(self) -> Self:
+        if (self.channel is SubscriptionKind.ORDER) != (self.order_id is not None):
+            raise ValueError("order_id va solo, y siempre, con channel order")
+        if (self.channel is SubscriptionKind.CART) != (self.skus is not None):
+            raise ValueError("skus va solo, y siempre, con channel cart")
+        return self
+
+    def to_subscription(self) -> Subscription:
+        """La suscripción pedida, con la orden y los SKU ya en su forma canónica."""
+        match self.channel:
+            case SubscriptionKind.ORDER:
+                assert self.order_id is not None
+                return Subscription.order(self.order_id)
+            case SubscriptionKind.STOCK:
+                return Subscription.stock()
+            case SubscriptionKind.CART:  # pragma: no branch (la enumeración es cerrada)
+                assert self.skus is not None
+                return Subscription.cart(self.skus)
+
+
+class Subscribe(_ClientMessage, SubscriptionRequest):
+    type: Literal["subscribe"]
+
+
+class Unsubscribe(_ClientMessage):
+    type: Literal["unsubscribe"]
+    channel: SubscriptionKind
+    order_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_ORDER_ID_LENGTH,
+        description="Obligatorio en el canal order; no va en los demás",
     )
 
     @model_validator(mode="after")
     def _order_id_matches_channel(self) -> Self:
-        if (self.channel is ChannelKind.ORDER) != (self.order_id is not None):
+        if (self.channel is SubscriptionKind.ORDER) != (self.order_id is not None):
             raise ValueError("order_id va solo, y siempre, con channel order")
         return self
 
-    def to_channel(self) -> Channel:
-        """El canal pedido; el de una orden con su identificador ya canónico."""
-        if self.order_id is None:
-            return Channel(ChannelKind.STOCK)
-        return Channel.of_order(self.order_id)
+    def to_subscription(self) -> Subscription:
+        """La suscripción a quitar; en el carrito, sin SKU (se quita entera)."""
+        if self.order_id is not None:
+            return Subscription.order(self.order_id)
+        return Subscription(self.channel)
 
 
-class Subscribe(_ChannelRequest):
-    type: Literal["subscribe"]
+class Resume(_ClientMessage):
+    type: Literal["resume"]
+    event_id: uuid.UUID = Field(description="El último evento que el cliente recibió")
+    subscriptions: tuple[SubscriptionRequest, ...] = Field(
+        min_length=1,
+        max_length=MAX_RESUME_SUBSCRIPTIONS,
+        description="Las suscripciones que tenía el cliente, a restaurar",
+    )
 
-
-class Unsubscribe(_ChannelRequest):
-    type: Literal["unsubscribe"]
+    @model_validator(mode="after")
+    def _no_repeated_subscriptions(self) -> Self:
+        keys = [request.to_subscription().key for request in self.subscriptions]
+        if len(set(keys)) != len(keys):
+            raise ValueError("subscriptions: hay una suscripción repetida")
+        return self
 
 
 class Ack(_ClientMessage):
@@ -90,7 +174,9 @@ class Ping(_ClientMessage):
     type: Literal["ping"]
 
 
-ClientMessage = Annotated[Subscribe | Unsubscribe | Ack | Ping, Field(discriminator="type")]
+ClientMessage = Annotated[
+    Subscribe | Unsubscribe | Resume | Ack | Ping, Field(discriminator="type")
+]
 _client_message: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)
 
 
@@ -171,18 +257,55 @@ class _ServerMessage(BaseModel):
         )
 
 
-class _ChannelReply(_ServerMessage):
-    channel: ChannelKind
+class SubscriptionReply(BaseModel):
+    channel: SubscriptionKind
     order_id: str | None
+    skus: list[str] | None = Field(
+        default=None, description="Solo al suscribirse al canal cart, ordenados"
+    )
+
+    @classmethod
+    def of(cls, subscription: Subscription) -> Self:
+        skus = sorted(subscription.skus) if subscription.skus else None
+        return cls(channel=subscription.kind, order_id=subscription.order_id, skus=skus)
+
+    def fields(self) -> dict[str, Any]:
+        """``skus`` aparece solo en el carrito."""
+        fields = self.model_dump(mode="json")
+        if fields["skus"] is None:
+            del fields["skus"]
+        return fields
+
+
+class _ChannelReply(_ServerMessage):
+    message_type: ClassVar[str]
+    subscription: SubscriptionReply
     id: str | None
+
+    def to_json(self) -> str:
+        return json.dumps(
+            {"type": self.message_type, **self.subscription.fields(), "id": self.id},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
 
 
 class Subscribed(_ChannelReply):
-    type: Literal["subscribed"] = "subscribed"
+    message_type = "subscribed"
 
 
 class Unsubscribed(_ChannelReply):
-    type: Literal["unsubscribed"] = "unsubscribed"
+    message_type = "unsubscribed"
+
+
+class Resumed(_ServerMessage):
+    type: Literal["resumed"] = "resumed"
+    complete: bool = Field(
+        description="false: la instancia no sabe qué se perdió; el cliente vuelve a leer por REST"
+    )
+    replayed: int = Field(description="Cuántos eventos perdidos siguen a este mensaje")
+    subscriptions: list[dict[str, Any]]
+    id: str | None
 
 
 class EventMessage(_ServerMessage):
@@ -190,6 +313,29 @@ class EventMessage(_ServerMessage):
     channel: ChannelKind
     order_id: str | None
     event: LiveEvent
+
+
+class _CartMessage(_ServerMessage):
+    """Aviso del carrito: los datos de un evento de un producto, más su ``event_id`` para
+    reanudar."""
+
+    sku: str
+    event_id: str
+    position: int | None
+    occurred_at: datetime
+
+
+class PriceChanged(_CartMessage):
+    type: Literal["price_changed"] = "price_changed"
+    old_price: StrictStr
+    old_currency: StrictStr
+    new_price: StrictStr
+    new_currency: StrictStr
+
+
+class StockChanged(_CartMessage):
+    type: Literal["stock_changed"] = "stock_changed"
+    available: StrictInt = Field(description="Unidades disponibles para nuevas órdenes")
 
 
 class ErrorMessage(_ServerMessage):
@@ -202,18 +348,35 @@ class ErrorMessage(_ServerMessage):
 class Pong(_ServerMessage):
     type: Literal["pong"] = "pong"
     id: str | None
+    server_time: datetime = Field(
+        description="Hora del servidor, para corregir el reloj del navegador en las cuentas "
+        "regresivas"
+    )
 
 
-def subscribed(channel: Channel, request_id: str | None) -> str:
-    return Subscribed(channel=channel.kind, order_id=channel.order_id, id=request_id).to_json()
+def subscribed(subscription: Subscription, request_id: str | None) -> str:
+    return Subscribed(subscription=SubscriptionReply.of(subscription), id=request_id).to_json()
 
 
-def unsubscribed(channel: Channel, request_id: str | None) -> str:
-    return Unsubscribed(channel=channel.kind, order_id=channel.order_id, id=request_id).to_json()
+def unsubscribed(subscription: Subscription, request_id: str | None) -> str:
+    return Unsubscribed(subscription=SubscriptionReply.of(subscription), id=request_id).to_json()
 
 
-def pong(request_id: str | None) -> str:
-    return Pong(id=request_id).to_json()
+def resumed(
+    subscriptions: list[Subscription], complete: bool, replayed: int, request_id: str | None
+) -> str:
+    return Resumed(
+        complete=complete,
+        replayed=replayed,
+        subscriptions=[
+            SubscriptionReply.of(subscription).fields() for subscription in subscriptions
+        ],
+        id=request_id,
+    ).to_json()
+
+
+def pong(request_id: str | None, now: datetime | None = None) -> str:
+    return Pong(id=request_id, server_time=now or datetime.now(UTC)).to_json()
 
 
 def error(problem: ProtocolError) -> str:
@@ -235,3 +398,29 @@ def event_message(channel: Channel, event: AuditEvent) -> str:
             payload=dict(event.payload),
         ),
     ).to_json()
+
+
+def cart_message(channel: Channel, event: AuditEvent) -> str:
+    """``price_changed`` o ``stock_changed`` de un SKU del carrito.
+
+    ``ValidationError`` si al ``payload`` le falta un dato del aviso o tiene otro tipo.
+    """
+    assert channel.sku is not None
+    common: dict[str, Any] = {
+        "sku": channel.sku,
+        "event_id": str(event.event_id),
+        "position": event.position,
+        "occurred_at": event.occurred_at,
+    }
+    payload = event.payload
+    if event.event_type == "ProductPriceChanged":
+        return PriceChanged.model_validate(
+            {
+                **common,
+                "old_price": payload.get("old_price"),
+                "old_currency": payload.get("old_currency"),
+                "new_price": payload.get("new_price"),
+                "new_currency": payload.get("new_currency"),
+            }
+        ).to_json()
+    return StockChanged.model_validate({**common, "available": payload.get("available")}).to_json()

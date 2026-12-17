@@ -3,6 +3,7 @@
 import asyncio
 import json
 import queue
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -29,7 +30,9 @@ ORDER = "9b2f7c1e-0000-4000-8000-000000000042"
 AT = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
 
-def event(event_type: str = "OrderPaid", aggregate_id: str = ORDER) -> AuditEvent:
+def event(
+    event_type: str = "OrderPaid", aggregate_id: str = ORDER, payload: dict[str, Any] | None = None
+) -> AuditEvent:
     return AuditEvent(
         event_id=uuid.uuid4(),
         event_type=event_type,
@@ -37,8 +40,30 @@ def event(event_type: str = "OrderPaid", aggregate_id: str = ORDER) -> AuditEven
         aggregate_id=aggregate_id,
         occurred_at=AT,
         position=1,
-        payload={"n": 1},
+        payload={"n": 1} if payload is None else payload,
         correlation_id=None,
+    )
+
+
+def price(sku: str, old: str = "10000", new: str = "12000") -> AuditEvent:
+    return event(
+        "ProductPriceChanged",
+        sku,
+        {
+            "sku": sku,
+            "old_price": old,
+            "old_currency": "CLP",
+            "new_price": new,
+            "new_currency": "CLP",
+        },
+    )
+
+
+def stock(sku: str, available: int) -> AuditEvent:
+    return event(
+        "StockAdjusted",
+        sku,
+        {"sku": sku, "change": -1, "on_hand": available, "reserved": 0, "available": available},
     )
 
 
@@ -87,8 +112,10 @@ def ask(ws: Any, message: dict[str, Any] | str) -> dict[str, Any]:
 
 def test_ping_gets_pong_with_the_same_id(server):
     with server.connect() as ws:
-        assert ask(ws, {"type": "ping", "id": "p-1"}) == {"type": "pong", "id": "p-1"}
-        assert ask(ws, {"type": "ping"}) == {"type": "pong", "id": None}
+        pong = ask(ws, {"type": "ping", "id": "p-1"})
+        assert (pong["type"], pong["id"]) == ("pong", "p-1")
+        assert datetime.fromisoformat(pong["server_time"]).tzinfo is not None
+        assert ask(ws, {"type": "ping"})["id"] is None
 
 
 def test_subscribing_to_stock_delivers_stock_adjustments(server):
@@ -143,7 +170,7 @@ def test_invalid_messages_answer_an_error_and_keep_the_connection(server):
             "detail": "Solo se aceptan mensajes de texto",
             "id": None,
         }
-        assert ask(ws, {"type": "ping", "padding": "x" * 5000})["code"] == "message_too_large"
+        assert ask(ws, {"type": "ping", "padding": "x" * 13_000})["code"] == "message_too_large"
         assert ask(ws, {"type": "ping"})["type"] == "pong"
 
 
@@ -170,7 +197,7 @@ def test_unsubscribing_from_a_channel_never_followed_is_confirmed(server):
 def test_ack_needs_no_answer(server):
     with server.connect() as ws:
         ws.send_text(json.dumps({"type": "ack", "event_id": str(uuid.uuid4())}))
-        assert ask(ws, {"type": "ping", "id": "after"}) == {"type": "pong", "id": "after"}
+        assert ask(ws, {"type": "ping", "id": "after"})["id"] == "after"
 
 
 def test_a_store_that_does_not_answer_is_reported_without_closing():
@@ -340,3 +367,239 @@ def test_the_last_ack_is_remembered():
         return client
 
     assert asyncio.run(scenario()).last_ack == event_id
+
+
+def test_a_cart_receives_the_price_and_stock_notices_of_its_skus_only(server):
+    with server.connect() as holder, server.connect() as other:
+        reply = ask(
+            holder, {"type": "subscribe", "channel": "cart", "skus": ["tsh-001", "MUG-002"]}
+        )
+        assert reply == {
+            "type": "subscribed",
+            "channel": "cart",
+            "order_id": None,
+            "skus": ["MUG-002", "TSH-001"],
+            "id": None,
+        }
+        ask(other, {"type": "subscribe", "channel": "cart", "skus": ["SOC-003"]})
+        raised = price("TSH-001")
+        server.feed.events.put(raised)
+        server.feed.events.put(stock("MUG-002", 1))
+        server.feed.events.put(price("HAT-004"))  # de nadie
+        server.feed.events.put(stock("SOC-003", 0))
+
+        notice = holder.receive_json()
+        assert notice["type"] == "price_changed"
+        assert (notice["sku"], notice["old_price"], notice["new_price"]) == (
+            "TSH-001",
+            "10000",
+            "12000",
+        )
+        assert notice["event_id"] == str(raised.event_id)
+        assert holder.receive_json()["available"] == 1
+        out_of_stock = other.receive_json()
+        assert (out_of_stock["type"], out_of_stock["sku"], out_of_stock["available"]) == (
+            "stock_changed",
+            "SOC-003",
+            0,
+        )
+        # Nada más para ninguno: el ping se contesta sin avisos de por medio.
+        assert ask(holder, {"type": "ping"})["type"] == "pong"
+        assert ask(other, {"type": "ping"})["type"] == "pong"
+
+
+def test_subscribing_the_cart_again_replaces_its_skus(server):
+    with server.connect() as ws:
+        ask(ws, {"type": "subscribe", "channel": "cart", "skus": ["TSH-001", "MUG-002"]})
+        reply = ask(ws, {"type": "subscribe", "channel": "cart", "skus": ["MUG-002", "SOC-003"]})
+        assert reply["skus"] == ["MUG-002", "SOC-003"]
+        server.feed.events.put(price("TSH-001"))  # ya no está en el carrito
+        kept, added = stock("MUG-002", 4), stock("SOC-003", 2)
+        server.feed.events.put(kept)
+        server.feed.events.put(added)
+        assert ws.receive_json()["event_id"] == str(kept.event_id)
+        assert ws.receive_json()["event_id"] == str(added.event_id)
+
+        assert ask(ws, {"type": "unsubscribe", "channel": "cart", "id": "u"}) == {
+            "type": "unsubscribed",
+            "channel": "cart",
+            "order_id": None,
+            "id": "u",
+        }
+        server.feed.events.put(stock("MUG-002", 3))
+        assert ask(ws, {"type": "ping"})["type"] == "pong"
+
+
+def test_the_cart_counts_as_one_subscription():
+    current = live(LiveSettings(max_subscriptions=2))
+    with current.client, current.connect() as ws:
+        skus = [f"SKU-{n:03d}" for n in range(150)]
+        assert ask(ws, {"type": "subscribe", "channel": "cart", "skus": skus})["type"] == (
+            "subscribed"
+        )
+        assert ask(ws, {"type": "subscribe", "channel": "stock"})["type"] == "subscribed"
+        assert ask(ws, {"type": "subscribe", "channel": "cart", "skus": ["A-1"]})["type"] == (
+            "subscribed"
+        )
+
+
+def test_a_product_event_without_its_data_is_not_notified(server, caplog):
+    with server.connect() as ws:
+        ask(ws, {"type": "subscribe", "channel": "cart", "skus": ["TSH-001"]})
+        server.feed.events.put(event("StockAdjusted", "TSH-001", {}))
+        good = stock("TSH-001", 5)
+        server.feed.events.put(good)
+        assert ws.receive_json()["event_id"] == str(good.event_id)
+    assert any(record.getMessage() == "live.cart.event_ignored" for record in caplog.records)
+
+
+def resume(event_id: uuid.UUID, *subscriptions: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {
+        "type": "resume",
+        "event_id": str(event_id),
+        "subscriptions": list(subscriptions),
+        **extra,
+    }
+
+
+ORDER_SUB = {"channel": "order", "order_id": ORDER}
+STOCK_SUB = {"channel": "stock"}
+
+
+def test_resume_restores_the_subscriptions_and_replays_what_was_missed(server):
+    seen = event()
+    server.feed.events.put(seen)
+    with server.connect() as first:  # la conexión anterior: recibe ``seen`` y se corta
+        ask(first, {"type": "ping"})
+    missed_paid, missed_price = event("OrderDispatched"), price("TSH-001")
+    for each in (event(aggregate_id=str(uuid.uuid4())), missed_paid, missed_price):
+        server.feed.events.put(each)
+    with server.connect() as ws:
+        ws.send_text("{}")  # espera a que el feed reparta lo anterior
+        ws.receive_json()
+        reply = ask(
+            ws,
+            resume(
+                seen.event_id,
+                ORDER_SUB,
+                {"channel": "cart", "skus": ["TSH-001"]},
+                id="r",
+            ),
+        )
+        assert reply == {
+            "type": "resumed",
+            "complete": True,
+            "replayed": 2,
+            "subscriptions": [
+                {"channel": "order", "order_id": ORDER},
+                {"channel": "cart", "order_id": None, "skus": ["TSH-001"]},
+            ],
+            "id": "r",
+        }
+        assert ws.receive_json()["event"]["event_id"] == str(missed_paid.event_id)
+        assert ws.receive_json()["event_id"] == str(missed_price.event_id)
+        live_one = event("OrderDelivered")
+        server.feed.events.put(live_one)
+        assert ws.receive_json()["event"]["event_id"] == str(live_one.event_id)
+
+
+def test_resume_from_an_event_the_instance_does_not_keep_still_subscribes(server):
+    with server.connect() as ws:
+        reply = ask(ws, resume(uuid.uuid4(), STOCK_SUB))
+        assert (reply["complete"], reply["replayed"]) == (False, 0)
+        adjusted = stock("TSH-001", 3)
+        server.feed.events.put(adjusted)
+        assert ws.receive_json()["event"]["event_id"] == str(adjusted.event_id)
+
+
+def test_resume_that_missed_too_much_is_incomplete():
+    current = live(LiveSettings(max_replay=1))
+    with current.client, current.connect() as ws:
+        seen = stock("TSH-001", 9)
+        for each in (seen, stock("TSH-001", 8), stock("TSH-001", 7)):
+            current.feed.events.put(each)
+        ws.send_text("{}")
+        ws.receive_json()
+        reply = ask(ws, resume(seen.event_id, STOCK_SUB))
+        assert (reply["complete"], reply["replayed"]) == (False, 0)
+
+
+def test_resume_goes_before_any_subscription(server):
+    with server.connect() as ws:
+        ask(ws, {"type": "subscribe", "channel": "stock"})
+        reply = ask(ws, resume(uuid.uuid4(), ORDER_SUB, id="late"))
+        assert reply == {
+            "type": "error",
+            "code": "resume_not_allowed",
+            "detail": "resume va antes de cualquier suscripción de la conexión",
+            "id": "late",
+        }
+
+
+def test_resume_with_too_many_subscriptions_is_refused():
+    current = live(LiveSettings(max_subscriptions=1))
+    with current.client, current.connect() as ws:
+        reply = ask(ws, resume(uuid.uuid4(), STOCK_SUB, {"channel": "cart", "skus": ["A-1"]}))
+        assert reply["code"] == "too_many_subscriptions"
+        assert ask(ws, resume(uuid.uuid4(), STOCK_SUB))["type"] == "resumed"
+
+
+def test_resume_of_an_unknown_order_subscribes_nothing(server):
+    with server.connect() as ws:
+        unknown = {"channel": "order", "order_id": str(uuid.uuid4())}
+        assert ask(ws, resume(uuid.uuid4(), STOCK_SUB, unknown))["code"] == "order_not_found"
+        server.feed.events.put(stock("TSH-001", 1))
+        # Nada quedó suscrito: puede reanudar de nuevo y no le llegó el ajuste.
+        assert ask(ws, resume(uuid.uuid4(), STOCK_SUB))["type"] == "resumed"
+
+
+def test_resume_with_the_store_down_answers_store_unavailable():
+    store = InMemoryEventStore(StoreUnavailableError("sin MongoDB"))
+    current = live(store=store)
+    with current.client, current.connect() as ws:
+        assert ask(ws, resume(uuid.uuid4(), ORDER_SUB))["code"] == "store_unavailable"
+
+
+def test_events_that_arrive_while_resume_checks_the_order_are_sent_once_and_in_order():
+    """Fuerza la carrera: llegan eventos mientras ``resume`` consulta la orden en otro hilo."""
+
+    class SlowStore(InMemoryEventStore):
+        def __init__(
+            self, hub: LiveHub, arriving: list[AuditEvent], loop: asyncio.AbstractEventLoop
+        ) -> None:
+            super().__init__()
+            self.hub, self.arriving, self.loop = hub, arriving, loop
+
+        def events_of_order(self, order_id: str) -> Any:
+            for each in self.arriving:
+                self.loop.call_soon_threadsafe(self.hub.publish, each)
+            time.sleep(0.2)  # el bucle reparte lo que llegó mientras tanto
+            return super().events_of_order(order_id)
+
+    seen, during = event("OrderCreated"), [event("OrderPaid"), event("OrderDispatched")]
+
+    async def scenario() -> list[dict[str, Any]]:
+        hub = LiveHub()
+        store = SlowStore(hub, during, asyncio.get_running_loop())
+        store.add(seen, AT)
+        hub.publish(seen)
+        websocket = FakeWebSocket()
+        client = LiveConnection(websocket, hub, store, LiveSettings())  # type: ignore[arg-type]
+        await websocket.incoming.put(
+            {"type": "websocket.receive", "text": json.dumps(resume(seen.event_id, ORDER_SUB))}
+        )
+        serving = asyncio.create_task(client.serve())
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if len(websocket.sent) >= 3:
+                break
+        await websocket.incoming.put({"type": "websocket.disconnect", "code": 1000})
+        await asyncio.wait_for(serving, 5)
+        return websocket.sent
+
+    sent = asyncio.run(scenario())
+    assert sent[0]["type"] == "resumed"
+    assert sent[0]["replayed"] == 2
+    assert [message["event"]["event_id"] for message in sent[1:]] == [
+        str(each.event_id) for each in during
+    ]
