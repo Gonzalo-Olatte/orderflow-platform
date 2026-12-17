@@ -69,6 +69,12 @@ class LiveSettings:
     """Tope de eventos reenviados en un ``resume``; menor que ``max_pending``, para que el
     reenvío nunca cierre la conexión con 4429."""
 
+    def __post_init__(self) -> None:
+        if self.history < 1:
+            raise ValueError("history debe ser al menos 1")
+        if not 0 <= self.max_replay < self.max_pending:
+            raise ValueError("max_replay debe ser de 0 a max_pending - 1")
+
 
 @dataclass(frozen=True, slots=True)
 class _Closed:
@@ -104,17 +110,23 @@ class LiveConnection:
         self._overflowed = asyncio.Event()
 
     def deliver(self, channel: Channel, event: AuditEvent) -> None:
+        text = self._render(channel, event)
+        if text is not None:
+            self._enqueue(text)
+
+    def _render(self, channel: Channel, event: AuditEvent) -> str | None:
+        """El mensaje del evento en ese canal; ``None`` si no se puede avisar."""
         if channel.kind is not ChannelKind.PRODUCT:
-            self._enqueue(protocol.event_message(channel, event))
-            return
+            return protocol.event_message(channel, event)
         try:
-            self._enqueue(protocol.cart_message(channel, event))
+            return protocol.cart_message(channel, event)
         except ValidationError:
             # orders-inventory siempre manda esos datos: un evento sin ellos no se puede avisar.
             logger.warning(
                 "live.cart.event_ignored",
                 extra={**self._fields(), "event_id": str(event.event_id)},
             )
+            return None
 
     def _channels(self) -> set[Channel]:
         return {
@@ -263,7 +275,12 @@ class LiveConnection:
             channel for subscription in subscriptions for channel in subscription.channels()
         )
         try:
-            missed = self._hub.missed(message.event_id, channels, self._settings.max_replay)
+            missed = self._hub.missed(
+                message.event_id,
+                channels,
+                self._settings.max_replay,
+                received_on=message.received_on(),
+            )
             complete = True
         except ResumeUnavailableError as reason:
             missed, complete = [], False
@@ -272,12 +289,15 @@ class LiveConnection:
             self._subscriptions[subscription.key] = subscription
         for channel in channels:
             self._hub.subscribe(self, channel)
-        self._reply(protocol.resumed(subscriptions, complete, len(missed), message.id))
-        for channel, event in missed:
-            self.deliver(channel, event)
+        replay = [
+            text for channel, event in missed if (text := self._render(channel, event)) is not None
+        ]
+        self._reply(protocol.resumed(subscriptions, complete, len(replay), message.id))
+        for text in replay:
+            self._enqueue(text)
         logger.info(
             "live.connection.resumed",
-            extra={**self._fields(), "complete": complete, "replayed": len(missed)},
+            extra={**self._fields(), "complete": complete, "replayed": len(replay)},
         )
 
     def _check_room(self, wanted: int, request_id: str | None) -> None:

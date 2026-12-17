@@ -190,11 +190,15 @@ def test_every_instance_receives_every_event_and_resume_works_across_instances(
             publisher.publish(event_type="OrderPaid", aggregate_id=ORDER),
             price(publisher, "TSH-001", "12000", "11000"),
         ]
-        # Cada instancia lee todos los eventos: los tres observadores de stock ven los dos ajustes.
+        # Un ajuste más, de ningún carrito, como marca: RabbitMQ entrega en orden, así que cuando
+        # un observador lo recibe, su instancia ya leyó todo lo anterior.
+        mark = stock(publisher, "MARK-001", 1)
+        # Cada instancia lee todos los eventos: los tres observadores de stock ven los ajustes.
         for ws in watchers:
-            assert [event_id(message) for message in collect(ws, 2)] == [
+            assert [event_id(message) for message in collect(ws, 3)] == [
                 missed[0]["event_id"],
                 missed[1]["event_id"],
+                mark["event_id"],
             ]
 
         # Se reconecta a otra instancia y reanuda desde el último evento que recibió.
@@ -219,7 +223,7 @@ def test_every_instance_receives_every_event_and_resume_works_across_instances(
             assert until_pong(shopper) == []
 
         # La cola de auditoría guarda una copia de cada evento, no una por instancia.
-        total = warm_up + 1 + len(missed) + 1
+        total = warm_up + 1 + len(missed) + 1 + 1
         eventually(lambda: publisher.count(publisher.settings.queue) >= total)
         assert publisher.count(publisher.settings.queue) == total
     for instance in instances:
@@ -236,9 +240,10 @@ def test_price_and_stock_notices_reach_only_the_carts_that_hold_the_sku(store, p
             ask(taza, {"type": "subscribe", "channel": "cart", "skus": ["MUG-002"]})
             ask(both, {"type": "subscribe", **CART})
 
+            # Primero uno de ningún carrito: si llegara a alguno, sería su primer mensaje.
+            price(publisher, "HAT-004")
             raised = price(publisher, "TSH-001")
             sold_out = stock(publisher, "MUG-002", 0)
-            price(publisher, "HAT-004")  # de ningún carrito
 
             assert [event_id(message) for message in collect(polera, 1)] == [raised["event_id"]]
             assert [event_id(message) for message in collect(taza, 1)] == [sold_out["event_id"]]
@@ -295,6 +300,10 @@ def test_after_a_rabbitmq_outage_resume_from_before_it_asks_to_reload(store, pub
                 broker_proxy.down()  # la cola en vivo se borra: lo de ahora no llega
                 eventually(lambda: not publisher.has_queue(live_queue(instance)))
                 stock(publisher, "TSH-001", 4)
+                # Durante el corte tampoco puede reanudar: no sabe qué se está perdiendo.
+                with server.client() as during:
+                    resumed = ask(during, resume(seen["event_id"], STOCK_SUB))
+                    assert (resumed["complete"], resumed["replayed"]) == (False, 0)
                 broker_proxy.up()
                 eventually(lambda: publisher.has_queue(live_queue(instance)))
 

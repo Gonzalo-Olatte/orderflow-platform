@@ -283,6 +283,13 @@ def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker
     publisher.publish("OrderDispatched", ORDER)
     missed = price(publisher, "TSH-001", "12000", "11000")
     print("      (el cliente se desconectó; se publicaron un despacho y un cambio de precio)")
+    with connect(other, open_timeout=10) as watcher:
+        # Una marca al final: RabbitMQ entrega en orden, así que cuando llega a la otra
+        # instancia, esta ya leyó el despacho y el precio.
+        ask(watcher, {"type": "subscribe", "channel": "stock"})
+        mark = publisher.publish("StockAdjusted", "MARK-001")
+        while (arrived := receive(watcher, timeout=10)) is not None and not is_event(arrived, mark):
+            pass
     with connect(other, open_timeout=10) as ws:
         resume = {
             "type": "resume",
@@ -329,6 +336,14 @@ def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker
             "Con RabbitMQ caído la conexión responde",
             pong is not None and pong["type"] == "pong",
             pong,
+        )
+        time.sleep(1)  # la API nota el corte
+        with connect(url, open_timeout=10) as during:
+            reply = ask(during, {**resume, "id": "durante-el-corte"})
+        run.step(
+            "resume durante el corte: complete=false (no sabe qué se pierde)",
+            reply is not None and reply.get("complete") is False,
+            reply,
         )
         broker.up()
         ask(ws, {"type": "subscribe", "channel": "stock"})

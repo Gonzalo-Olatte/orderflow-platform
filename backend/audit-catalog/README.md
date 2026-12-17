@@ -548,8 +548,10 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   separados (`tests/integration/test_live_scaling.py`).
 - **Reanudación.** Cada instancia guarda los últimos 10 000 eventos que leyó, en el orden de su
   cola (el mismo en todas). `resume` restaura las suscripciones y reenvía hasta 200 eventos
-  perdidos; si no puede (evento desconocido, la instancia perdió RabbitMQ después de él, o son
-  más), responde `complete: false` y el panel vuelve a leer por REST.
+  perdidos; si no puede (evento desconocido, RabbitMQ caído o perdido después de él, o son
+  más), responde `complete: false` y el panel vuelve a leer por REST. El cliente informa también
+  el canal por el que recibió su último evento, para no perder el aviso del carrito de un
+  `StockAdjusted` cortado entre sus dos entregas.
 - **Capas.** `application/live.py` decide a qué canales va cada evento, reparte entre los
   suscriptores y calcula lo que se perdió un cliente (`LiveHub`, `RecentEvents`, sin dependencias
   de infraestructura). `infrastructure/live/` tiene el
@@ -560,8 +562,10 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   siguen funcionando, porque no pasan por MongoDB.
 - **Con RabbitMQ caído:** la conexión sigue abierta y responde. La instancia registra
   `live.feed.unavailable` y vuelve a conectar con una espera que se duplica de 1 a 30 s
-  (`live.feed.ready` al lograrlo). Los eventos publicados durante la caída no le llegan: al volver
-  olvida su historial, y un `resume` desde antes del corte responde `complete: false`.
+  (`live.feed.ready` al lograrlo). Los eventos publicados durante la caída no le llegan: olvida su
+  historial al cortarse, un `resume` durante la caída o desde antes de ella responde
+  `complete: false`, y las conexiones que siguieron abiertas no reciben lo del intervalo (ver los
+  límites en `docs/live-protocol.md`).
 - **Límites por conexión:** 50 suscripciones (el carrito cuenta como una, con hasta 150 SKU),
   mensajes de hasta 12 288 bytes (uvicorn se levanta con
   `--ws-max-size 16384` para no recibir frames enormes) y 500 mensajes sin enviar: un cliente que no
@@ -628,6 +632,7 @@ con `Todo como se esperaba.` o con código 1:
 [OK ] La conexión sigue abierta
 == RabbitMQ caído y de vuelta ==
 [OK ] Con RabbitMQ caído la conexión responde
+[OK ] resume durante el corte: complete=false (no sabe qué se pierde)
 [OK ] Al volver RabbitMQ los eventos llegan de nuevo
 [OK ] resume desde antes del corte: complete=false (el panel vuelve a leer por REST)
 == Heartbeat ==

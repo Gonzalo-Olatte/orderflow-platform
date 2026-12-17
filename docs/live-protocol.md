@@ -36,7 +36,7 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
 |---|---|---|
 | `subscribe` | `channel`, `order_id` (solo y siempre en `order`), `skus` (solo y siempre en `cart`), `id` | `subscribed` o `error` |
 | `unsubscribe` | `channel`, `order_id` (solo y siempre en `order`), `id` | `unsubscribed` (también si no estaba suscrito) |
-| `resume` | `event_id` (el último evento recibido), `subscriptions` (las que tenía, de 1 a 50, cada una con `channel` y `order_id` o `skus`), `id` | `resumed` y los eventos perdidos, o `error` |
+| `resume` | `event_id` (el último evento recibido), `channel` (opcional: por dónde llegó, `order`, `stock` o `cart`), `subscriptions` (las que tenía, de 1 a 50, cada una con `channel` y `order_id` o `skus`), `id` | `resumed` y los eventos perdidos, o `error` |
 | `ack` | `event_id` (UUID del último evento procesado), `id` | ninguna; el servidor lo valida, lo guarda mientras dure la conexión y lo registra en sus logs. No interviene en la reanudación: el cliente puede volver por otra instancia, así que es él quien guarda su último `event_id` |
 | `ping` | `id` | `pong` |
 
@@ -53,7 +53,7 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
 {"type": "subscribe", "channel": "stock", "id": "catalogo"}
 {"type": "subscribe", "channel": "cart", "skus": ["TSH-001", "MUG-002"], "id": "carrito"}
 {"type": "unsubscribe", "channel": "cart"}
-{"type": "resume", "event_id": "42c84aa6-0703-4839-8c1c-81c5b872026c", "id": "volver",
+{"type": "resume", "event_id": "42c84aa6-0703-4839-8c1c-81c5b872026c", "channel": "stock", "id": "volver",
  "subscriptions": [{"channel": "order", "order_id": "5f877441-6c1e-4d5e-9a3b-0b2c7d4e8f10"},
                    {"channel": "cart", "skus": ["TSH-001", "MUG-002"]}]}
 {"type": "ack", "event_id": "42c84aa6-0703-4839-8c1c-81c5b872026c"}
@@ -91,7 +91,9 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
   carrito con ese SKU recibe el ajuste dos veces: como `event` del canal `stock` y como
   `stock_changed` del carrito.
 - Cada `event`, `price_changed` y `stock_changed` trae su `event_id`: el cliente guarda el último
-  que recibió, de cualquier canal, para reanudar.
+  que recibió, de cualquier canal, y por cuál llegó (`order` o `stock` según el `channel` del
+  `event`; `cart` en los avisos del carrito), para reanudar.
+- Un mismo evento puede llegar también por REST: el panel descarta por `event_id` lo que ya tiene.
 - `pong` trae `server_time`: el panel calcula con él la diferencia entre su reloj y el del
   servidor para las cuentas regresivas.
 
@@ -112,8 +114,14 @@ valor recibido.
 ## Reanudación
 
 Al reconectar (spec de UI §6), el panel abre una conexión nueva y envía **un** `resume` con el
-último `event_id` que recibió y todas las suscripciones que tenía, antes de cualquier otro
-`subscribe`. Cualquier instancia de audit-catalog sirve.
+último `event_id` que recibió, el canal por el que le llegó y todas las suscripciones que tenía,
+antes de cualquier otro `subscribe`. Cualquier instancia de audit-catalog sirve. Si nunca recibió un
+evento (no tiene `event_id`), no reanuda: se suscribe con `subscribe` y lee por REST.
+
+El canal importa en un caso: un `StockAdjusted` se entrega primero por `stock` y después, como
+`stock_changed`, por el carrito. Si la conexión se cortó entre las dos entregas, el cliente tiene
+ese `event_id` pero le falta el aviso del carrito; con `"channel": "stock"` el servidor lo reenvía
+también. Sin `channel`, reenvía solo lo posterior a `event_id`.
 
 1. El servidor valida el mensaje y las órdenes (como en `subscribe`). Si algo falla responde
    `error` y no suscribe nada: el panel puede reintentar o suscribirse una por una.
@@ -132,8 +140,10 @@ Al reconectar (spec de UI §6), el panel abre una conexión nueva y envía **un*
 
 - no conserva ese `event_id`: guarda los últimos **10 000** eventos que leyó; uno anterior, uno que
   nunca leyó (la instancia arrancó después) o un `event_id` inventado no sirven;
-- perdió su conexión con RabbitMQ después de ese evento: lo publicado durante el corte no le llegó,
-  así que al reconectar olvida todo lo anterior;
+- perdió su conexión con RabbitMQ después de ese evento, o la tiene caída ahora: lo publicado
+  durante el corte no le llega, así que mientras dura no reanuda y al reconectar olvida todo lo
+  anterior. Entre el corte y el momento en que la instancia lo detecta (al instante si se cierra
+  el socket; hasta el heartbeat de AMQP si la red queda colgada) aún responde `complete: true`;
 - tendría que reenviar más de **200** eventos (por debajo del tope de 500 mensajes pendientes,
   para que el reenvío nunca cierre la conexión con 4429).
 
@@ -176,9 +186,14 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
 
 - Un cliente recibe los eventos de sus suscripciones en el orden en que se publicaron, sin
   duplicados dentro de cada canal.
+- Una reentrega de RabbitMQ de un evento que la instancia ya repartió no se entrega de nuevo.
 - Si la instancia se atrasa, los eventos esperan en su cola de RabbitMQ (como máximo 10 000; se
   descartan los más antiguos), no en la memoria del proceso. Si se llegara a descartar alguno, la
-  instancia no lo sabe: la fuente de verdad sigue siendo REST.
+  instancia no lo sabe: ni las conexiones abiertas ni un `resume` (que respondería `complete: true`
+  con un hueco) se enteran. La fuente de verdad sigue siendo REST.
+- Las conexiones que siguen abiertas durante un corte de RabbitMQ no reciben lo publicado en ese
+  intervalo, y el servidor no se lo avisa (igual que en la 3.8): solo un `resume` posterior
+  responde `complete: false`. Avisarles está pendiente de decidir.
 - Si RabbitMQ se cae, la conexión sigue abierta (responde `ping` y acepta suscripciones) y la
   instancia vuelve a conectarse sola con una espera creciente de 1 a 30 s.
 - `stock_changed` solo refleja `StockAdjusted`: ajustes manuales de bodega y despachos. Las

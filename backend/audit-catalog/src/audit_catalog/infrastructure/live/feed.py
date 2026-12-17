@@ -13,9 +13,9 @@ mensaje que no es un evento válido se descarta con un log; la cola de auditorí
 apartarlo en ``.dead``.
 
 Si RabbitMQ se cae, ``run`` vuelve a conectar con una espera creciente. Los eventos publicados
-mientras tanto no llegan a esta instancia: al volver a leer, olvida sus eventos recientes, y un
-``resume`` desde antes del corte responde que no puede reanudar (el cliente vuelve a leer por
-REST).
+mientras tanto no llegan a esta instancia: al cortarse olvida sus eventos recientes, y un
+``resume`` durante el corte o desde antes de él responde que no puede reanudar (el cliente vuelve
+a leer por REST).
 """
 
 import asyncio
@@ -92,7 +92,7 @@ def rabbitmq_feed(settings: RabbitMqSettings, instance: str | None = None) -> Li
             # consumidor sin cerrar también la conexión.
             async with queue.iterator() as deliveries:
                 # Lo anterior a esta cola nueva tiene un hueco: no sirve para reanudar.
-                hub.recent.forget()
+                hub.start_reading()
                 on_ready()
                 closer = asyncio.create_task(close_when_any(deliveries, stop))
                 try:
@@ -100,6 +100,8 @@ def rabbitmq_feed(settings: RabbitMqSettings, instance: str | None = None) -> Li
                         publish_message(hub, message.body, message.correlation_id)
                         await message.ack()
                 finally:
+                    # Desde aquí hasta la próxima cola no sabe qué eventos se pierden.
+                    hub.stop_reading()
                     closer.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await closer

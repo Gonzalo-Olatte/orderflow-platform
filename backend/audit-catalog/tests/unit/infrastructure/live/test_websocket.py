@@ -74,6 +74,7 @@ class QueueFeed:
         self.events: queue.Queue[AuditEvent] = queue.Queue()
 
     async def __call__(self, hub: LiveHub, stop: asyncio.Event, ready: Callable[[], None]) -> None:
+        hub.start_reading()
         ready()
         while not stop.is_set():
             while not self.events.empty():
@@ -281,7 +282,8 @@ def connection(websocket: FakeWebSocket, **settings: Any) -> LiveConnection:
         websocket,  # type: ignore[arg-type]
         LiveHub(),
         InMemoryEventStore(),
-        LiveSettings(**settings),
+        # Con max_pending tan bajo, el reenvío de un resume debe ser 0.
+        LiveSettings(**{"max_replay": 0, **settings}),
     )
 
 
@@ -580,6 +582,7 @@ def test_events_that_arrive_while_resume_checks_the_order_are_sent_once_and_in_o
 
     async def scenario() -> list[dict[str, Any]]:
         hub = LiveHub()
+        hub.start_reading()
         store = SlowStore(hub, during, asyncio.get_running_loop())
         store.add(seen, AT)
         hub.publish(seen)
@@ -603,3 +606,84 @@ def test_events_that_arrive_while_resume_checks_the_order_are_sent_once_and_in_o
     assert [message["event"]["event_id"] for message in sent[1:]] == [
         str(each.event_id) for each in during
     ]
+
+
+def test_resume_after_a_stock_message_also_replays_the_cart_notice_of_that_event(server):
+    """Un ``StockAdjusted`` sale por stock y luego por el carrito: si la conexión se cortó entre
+    los dos, ``channel`` le dice al servidor que también falta el aviso del carrito."""
+    cut = stock("TSH-001", 4)
+    server.feed.events.put(cut)
+    with server.connect() as ws:
+        ws.send_text("{}")
+        ws.receive_json()
+        reply = ask(
+            ws,
+            resume(
+                cut.event_id,
+                STOCK_SUB,
+                {"channel": "cart", "skus": ["TSH-001"]},
+                channel="stock",
+            ),
+        )
+        assert (reply["complete"], reply["replayed"]) == (True, 1)
+        notice = ws.receive_json()
+        assert (notice["type"], notice["event_id"], notice["available"]) == (
+            "stock_changed",
+            str(cut.event_id),
+            4,
+        )
+
+
+def test_replayed_counts_only_the_messages_that_are_sent(server, caplog):
+    seen = stock("TSH-001", 9)
+    unusable = event("StockAdjusted", "TSH-001", {})
+    good = stock("TSH-001", 8)
+    for each in (seen, unusable, good):
+        server.feed.events.put(each)
+    with server.connect() as ws:
+        ws.send_text("{}")
+        ws.receive_json()
+        reply = ask(ws, resume(seen.event_id, {"channel": "cart", "skus": ["TSH-001"]}))
+        assert (reply["complete"], reply["replayed"]) == (True, 1)
+        assert ws.receive_json()["event_id"] == str(good.event_id)
+    assert any(record.getMessage() == "live.cart.event_ignored" for record in caplog.records)
+
+
+def test_resume_while_the_instance_is_not_reading_is_incomplete():
+    """RabbitMQ caído: la instancia no sabe qué se pierde, aunque conserve el cursor."""
+
+    async def scenario() -> list[dict[str, Any]]:
+        hub = LiveHub()
+        hub.start_reading()
+        seen = stock("TSH-001", 2)
+        hub.publish(seen)
+        hub.stop_reading()
+        websocket = FakeWebSocket()
+        client = LiveConnection(websocket, hub, InMemoryEventStore(), LiveSettings())  # type: ignore[arg-type]
+        await websocket.incoming.put(
+            {"type": "websocket.receive", "text": json.dumps(resume(seen.event_id, STOCK_SUB))}
+        )
+        serving = asyncio.create_task(client.serve())
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if websocket.sent:
+                break
+        await websocket.incoming.put({"type": "websocket.disconnect", "code": 1000})
+        await asyncio.wait_for(serving, 5)
+        return websocket.sent
+
+    sent = asyncio.run(scenario())
+    assert (sent[0]["type"], sent[0]["complete"], sent[0]["replayed"]) == ("resumed", False, 0)
+
+
+@pytest.mark.parametrize(
+    ("settings", "problem"),
+    [
+        ({"history": 0}, "history debe ser al menos 1"),
+        ({"max_replay": 500, "max_pending": 500}, "max_replay debe ser de 0 a max_pending - 1"),
+        ({"max_replay": -1}, "max_replay debe ser de 0 a max_pending - 1"),
+    ],
+)
+def test_live_settings_reject_values_that_break_resume(settings, problem):
+    with pytest.raises(ValueError, match=problem):
+        LiveSettings(**settings)

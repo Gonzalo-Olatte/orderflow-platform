@@ -16,6 +16,7 @@ from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import islice
 from typing import Protocol, Self
 from uuid import UUID
 
@@ -149,8 +150,7 @@ class RecentEvents:
     orders-inventory puede confirmarse después que otra con una posición mayor.
 
     Si la instancia deja de leer (RabbitMQ se cayó y su cola en vivo se borró), los eventos de ese
-    intervalo no están; ``forget`` vacía el historial al reconectar, para no responder nunca
-    con un hueco.
+    intervalo no están; ``forget`` vacía el historial, para no responder nunca con un hueco.
     """
 
     def __init__(self, capacity: int) -> None:
@@ -158,25 +158,34 @@ class RecentEvents:
         self._sequence_of: dict[UUID, int] = {}
         self._next = 0
 
-    def append(self, event: AuditEvent) -> None:
+    def append(self, event: AuditEvent) -> bool:
+        """``False`` si ya lo conocía: es una reentrega del mismo evento."""
         if event.event_id in self._sequence_of:
-            return  # una reentrega del mismo evento: ya está
+            return False
         if len(self._events) == self._events.maxlen:
             _, oldest = self._events[0]
             del self._sequence_of[oldest.event_id]
         self._events.append((self._next, event))
         self._sequence_of[event.event_id] = self._next
         self._next += 1
+        return True
+
+    def find(self, event_id: UUID) -> AuditEvent:
+        """El evento ``event_id``; ``ResumeUnavailableError`` si no está."""
+        return self._events[self._index_of(event_id)][1]
 
     def after(self, event_id: UUID) -> list[AuditEvent]:
         """Los eventos leídos después de ``event_id``; ``ResumeUnavailableError`` si no está."""
+        index = self._index_of(event_id)
+        return [event for _, event in islice(self._events, index + 1, None)]
+
+    def _index_of(self, event_id: UUID) -> int:
         sequence = self._sequence_of.get(event_id)
         if sequence is None:
             raise ResumeUnavailableError(
                 "La instancia no conserva ese evento: es muy antiguo, no lo leyó o se reinició"
             )
-        first = self._events[0][0]
-        return [event for _, event in list(self._events)[sequence - first + 1 :]]
+        return sequence - self._events[0][0]
 
     def forget(self) -> None:
         self._events.clear()
@@ -187,11 +196,30 @@ class RecentEvents:
 
 
 class LiveHub:
-    """Suscripciones de los clientes conectados a esta instancia y sus eventos recientes."""
+    """Suscripciones de los clientes conectados a esta instancia y sus eventos recientes.
+
+    Solo responde ``missed`` mientras lee su cola (``start_reading``/``stop_reading``): durante un
+    corte de RabbitMQ no sabe qué eventos se está perdiendo.
+    """
 
     def __init__(self, history: int = 10_000) -> None:
         self._subscribers: dict[Channel, set[Subscriber]] = {}
         self.recent = RecentEvents(history)
+        self._reading = False
+
+    @property
+    def reading(self) -> bool:
+        return self._reading
+
+    def start_reading(self) -> None:
+        """La cola en vivo acaba de declararse: lo anterior pudo perderse, se olvida."""
+        self.recent.forget()
+        self._reading = True
+
+    def stop_reading(self) -> None:
+        """Se perdió la cola en vivo: hasta volver a leer no puede decir qué se perdió nadie."""
+        self._reading = False
+        self.recent.forget()
 
     def subscribe(self, subscriber: Subscriber, channel: Channel) -> None:
         self._subscribers.setdefault(channel, set()).add(subscriber)
@@ -215,8 +243,10 @@ class LiveHub:
 
     def publish(self, event: AuditEvent) -> int:
         """Lo recuerda y lo entrega a los suscriptores de sus canales; devuelve cuántas entregas
-        hizo (un cliente suscrito a dos de sus canales lo recibe por cada uno)."""
-        self.recent.append(event)
+        hizo (un cliente suscrito a dos de sus canales lo recibe por cada uno). Una reentrega de
+        un evento que ya repartió no se entrega de nuevo."""
+        if not self.recent.append(event):
+            return 0
         delivered = 0
         for channel in channels_of(event):
             # Copia: un suscriptor puede desuscribirse mientras se reparte.
@@ -227,13 +257,32 @@ class LiveHub:
         return delivered
 
     def missed(
-        self, after: UUID, channels: frozenset[Channel], limit: int
+        self,
+        after: UUID,
+        channels: frozenset[Channel],
+        limit: int,
+        received_on: ChannelKind | None = None,
     ) -> list[tuple[Channel, AuditEvent]]:
         """Lo que recibió esta instancia después de ``after`` en esos canales, en orden.
 
-        ``ResumeUnavailableError`` si no conserva ``after`` o si son más de ``limit`` entregas.
+        ``received_on`` es la clase de canal por la que el cliente recibió ``after``: un
+        ``StockAdjusted`` sale primero por el canal de stock y después por el de su producto, y
+        si la conexión se cortó entre las dos entregas, la segunda también se perdió.
+
+        ``ResumeUnavailableError`` si no está leyendo su cola, si no conserva ``after`` o si son
+        más de ``limit`` entregas.
         """
-        missed = [
+        if not self._reading:
+            raise ResumeUnavailableError("La instancia no está leyendo eventos (RabbitMQ caído)")
+        cursor = self.recent.find(after)
+        later = list(channels_of(cursor))
+        kinds = [channel.kind for channel in later]
+        pending = (
+            later[kinds.index(received_on) + 1 :]
+            if received_on is not None and received_on in kinds
+            else []
+        )
+        missed = [(channel, cursor) for channel in pending if channel in channels] + [
             (channel, event)
             for event in self.recent.after(after)
             for channel in channels_of(event)

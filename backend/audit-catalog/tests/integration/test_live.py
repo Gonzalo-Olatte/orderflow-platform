@@ -198,7 +198,11 @@ def test_a_client_that_does_not_read_is_closed_with_4429(caplog):
 
     caplog.set_level(logging.INFO, "audit_catalog.live")
     app = create_app(
-        {}, InMemoryEventStore(), InMemoryCatalog(), flood, LiveSettings(max_pending=50)
+        {},
+        InMemoryEventStore(),
+        InMemoryCatalog(),
+        flood,
+        LiveSettings(max_pending=50, max_replay=0),
     )
     with Api(app) as server, connect(server.url, open_timeout=5, max_queue=1) as ws:
         ws.send(json.dumps({"type": "subscribe", "channel": "stock"}))

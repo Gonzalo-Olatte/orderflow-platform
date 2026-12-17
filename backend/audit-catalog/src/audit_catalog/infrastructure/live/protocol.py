@@ -43,6 +43,12 @@ MAX_SKU_LENGTH = 64
 MAX_CART_SKUS = 150
 """Los productos distintos que admite un carrito en orders-inventory."""
 MAX_RESUME_SUBSCRIPTIONS = 50
+_CHANNEL_KIND = {
+    SubscriptionKind.ORDER: ChannelKind.ORDER,
+    SubscriptionKind.STOCK: ChannelKind.STOCK,
+    SubscriptionKind.CART: ChannelKind.PRODUCT,
+}
+"""Por qué clase de canal llega lo que pide cada suscripción."""
 
 RequestId = Annotated[
     str | None,
@@ -156,6 +162,19 @@ class Resume(_ClientMessage):
         max_length=MAX_RESUME_SUBSCRIPTIONS,
         description="Las suscripciones que tenía el cliente, a restaurar",
     )
+    channel: SubscriptionKind | None = Field(
+        default=None,
+        description=(
+            "El canal por el que llegó event_id; un StockAdjusted llega por stock y luego por "
+            "cart, y con él se reenvía también la entrega que siguió en el mismo evento"
+        ),
+    )
+
+    def received_on(self) -> ChannelKind | None:
+        """La clase de canal por la que el cliente recibió ``event_id``."""
+        if self.channel is None:
+            return None
+        return _CHANNEL_KIND[self.channel]
 
     @model_validator(mode="after")
     def _no_repeated_subscriptions(self) -> Self:

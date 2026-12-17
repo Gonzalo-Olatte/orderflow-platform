@@ -40,9 +40,13 @@ las instancias, el mismo `event_id` sirve en cualquiera de ellas.
   (una prueba fuerza esa carrera y la versión que suscribe antes de consultar la orden falla).
 - Si la instancia no puede saber qué se perdió el cliente, responde `resumed` con
   `complete: false`, deja las suscripciones activas y el panel vuelve a leer por REST: el
-  `event_id` no está (muy antiguo, la instancia es más nueva), la instancia perdió RabbitMQ después
-  de él (al reconectar vacía el historial, porque lo publicado durante el corte no le llegó), o hay
-  más de 200 eventos que reenviar.
+  `event_id` no está (muy antiguo, la instancia es más nueva), la instancia tiene RabbitMQ caído o
+  lo perdió después de él (al cortarse y al reconectar vacía el historial, porque lo publicado
+  durante el corte no le llegó), o hay más de 200 eventos que reenviar.
+- Un `StockAdjusted` se entrega por dos canales (stock y el producto del carrito). El cliente
+  informa en `resume` el canal por el que recibió su último `event_id`, y la instancia reenvía
+  también las entregas de ese mismo evento que venían después: un corte entre las dos no pierde
+  el aviso del carrito.
 
 ## Alternativas consideradas
 
@@ -58,12 +62,15 @@ las instancias, el mismo `event_id` sirve en cualquiera de ellas.
 - **Positivas:** reanudación sin recargar por REST en el caso común (cortes breves de red,
   reinicio del navegador, otra instancia), sin dependencias nuevas, sin afinidad de sesión y sin
   duplicados. El protocolo dice explícitamente cuándo no pudo reanudar.
-- **Memoria:** 10 000 eventos por instancia (unos pocos MB con los payloads actuales).
+- **Memoria:** 10 000 eventos por instancia: del orden de decenas de MB con los payloads actuales
+  (cada `AuditEvent` con su diccionario y sus cadenas ocupa unos pocos KB en CPython).
   `LiveSettings.history` lo ajusta.
 - **Instancia recién arrancada:** no conoce eventos anteriores a su arranque; sus clientes reciben
   `complete: false` y vuelven a leer por REST.
 - **Descartes de la cola en vivo:** si una instancia se atrasa más de 10 000 mensajes, RabbitMQ
-  descarta los más antiguos de su cola y la instancia no lo detecta: su historial tendría un hueco.
+  descarta los más antiguos de su cola y la instancia no lo detecta: su historial tendría un hueco
+  y un `resume` sobre él respondería `complete: true` sin estarlo (la única excepción a esa
+  garantía).
   Con el reparto actual (sin E/S por evento) no es esperable; si llegara a serlo, la cola puede
   enviar lo descartado a un dead-letter exchange y la instancia vaciar su historial al verlo.
 - **Avisos del carrito:** `stock_changed` refleja solo `StockAdjusted`. Las reservas y

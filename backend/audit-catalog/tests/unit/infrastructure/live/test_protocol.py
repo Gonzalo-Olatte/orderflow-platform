@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from audit_catalog.application.live import Channel, Subscription, SubscriptionKind
+from audit_catalog.application.live import Channel, ChannelKind, Subscription, SubscriptionKind
 from audit_catalog.domain.events import AuditEvent
 from audit_catalog.infrastructure.live import protocol
 from audit_catalog.infrastructure.live.protocol import (
@@ -102,6 +102,26 @@ def test_reads_a_resume_with_the_subscriptions_to_restore():
         Subscription.stock(),
         Subscription.cart(["TSH-001"]),
     ]
+    assert resume.received_on() is None
+
+
+@pytest.mark.parametrize(
+    ("channel", "kind"),
+    [("order", ChannelKind.ORDER), ("stock", ChannelKind.STOCK), ("cart", ChannelKind.PRODUCT)],
+)
+def test_resume_may_say_the_channel_its_event_arrived_on(channel, kind):
+    resume = parse_client_message(
+        json.dumps(
+            {
+                "type": "resume",
+                "event_id": str(uuid.uuid4()),
+                "subscriptions": [{"channel": "stock"}],
+                "channel": channel,
+            }
+        )
+    )
+    assert isinstance(resume, Resume)
+    assert resume.received_on() is kind
 
 
 @pytest.mark.parametrize("text", ["no es json", "NaN", '{"type": "ping"', "[" * 100_000])
