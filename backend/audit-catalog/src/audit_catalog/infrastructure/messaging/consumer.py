@@ -68,7 +68,9 @@ class BrokerConnectionLostError(ConnectionError):
 
 
 async def connect(
-    settings: RabbitMqSettings, timeout: float = DEFAULT_TIMEOUT_SECONDS
+    settings: RabbitMqSettings,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    name: str = "audit-catalog",
 ) -> AbstractConnection:
     return await aio_pika.connect(
         host=settings.host,
@@ -78,7 +80,7 @@ async def connect(
         virtualhost=settings.virtualhost,
         timeout=timeout,
         heartbeat=HEARTBEAT_SECONDS,
-        client_properties={"connection_name": "audit-catalog"},
+        client_properties={"connection_name": name},
     )
 
 
@@ -148,7 +150,7 @@ async def handle(
             unbind_request_id(token)
 
 
-async def _close_when_any(deliveries: AbstractQueueIterator, *events: asyncio.Event) -> None:
+async def close_when_any(deliveries: AbstractQueueIterator, *events: asyncio.Event) -> None:
     """Termina la iteración al primer evento; los mensajes en espera vuelven a la cola."""
     waiting = [asyncio.create_task(event.wait()) for event in events]
     try:
@@ -183,7 +185,7 @@ async def consume(
         await asyncio.to_thread(store.prepare)
         async with queue.iterator() as deliveries:
             on_ready()
-            closer = asyncio.create_task(_close_when_any(deliveries, stop, cancelled))
+            closer = asyncio.create_task(close_when_any(deliveries, stop, cancelled))
             try:
                 async for message in deliveries:
                     await handle(message, store, redelivery)

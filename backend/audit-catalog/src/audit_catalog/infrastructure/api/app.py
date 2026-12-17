@@ -4,12 +4,14 @@ Se levanta con ``uv run uvicorn audit_catalog.infrastructure.api.app:create_app 
 La documentación OpenAPI queda en ``/docs`` (Swagger UI) y ``/openapi.json``.
 """
 
+import asyncio
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
 from audit_catalog import __version__
+from audit_catalog.application.live import LiveHub
 from audit_catalog.application.ports import CatalogRepository, OrderEventReader
 from audit_catalog.infrastructure.api.catalog import register_catalog
 from audit_catalog.infrastructure.api.errors import register_error_handlers
@@ -22,6 +24,10 @@ from audit_catalog.infrastructure.api.health import (
     rabbitmq_check,
 )
 from audit_catalog.infrastructure.api.timeline import register_timeline
+from audit_catalog.infrastructure.live.feed import LiveFeed, rabbitmq_feed
+from audit_catalog.infrastructure.live.websocket import LiveSettings, register_live
+from audit_catalog.infrastructure.live.websocket import logger as live_logger
+from audit_catalog.infrastructure.messaging.process import run
 from audit_catalog.infrastructure.messaging.settings import rabbitmq_settings
 from audit_catalog.infrastructure.observability.json_logging import configure_logging
 from audit_catalog.infrastructure.observability.request_logging import RequestLoggingMiddleware
@@ -29,9 +35,22 @@ from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogR
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore, create_client
 from audit_catalog.infrastructure.persistence.settings import mongo_settings
 
+FEED_STOP_SECONDS = 5.0
+
+
+def _report_feed_failure(reading: asyncio.Task[None]) -> None:
+    """La lectura en vivo solo termina sola por un error que ``run`` no sabe reintentar."""
+    if reading.cancelled() or reading.exception() is None:
+        return
+    live_logger.error("live.feed.failed", exc_info=reading.exception())
+
+
 DESCRIPTION = """
 Lectura y trazabilidad de OrderFlow: línea de tiempo de auditoría de cada orden y catálogo con
 atributos dinámicos por SKU. Los datos llegan como eventos de dominio desde RabbitMQ.
+
+`/ws` (WebSocket, fuera de este documento) envía esos eventos en vivo a quien se suscribe a una
+orden o al stock; el protocolo está en `docs/live-protocol.md`.
 """
 
 
@@ -39,13 +58,18 @@ def create_app(
     checks: Mapping[str, Check] | None = None,
     events: OrderEventReader | None = None,
     catalog: CatalogRepository | None = None,
+    feed: LiveFeed | None = None,
+    live: LiveSettings | None = None,
 ) -> FastAPI:
     """Arma la aplicación con logs JSON y el registro de cada petición HTTP.
 
-    Arrancar no abre conexiones a MongoDB ni a RabbitMQ: la API arranca aunque estén caídos. Las
-    variables de conexión sí son obligatorias, salvo que se entreguen otras ``checks``, otro
-    lector de ``events`` y otro ``catalog``. Ninguna operación de MongoDB espera más de
+    Arrancar no espera a MongoDB ni a RabbitMQ: la API arranca aunque estén caídos. Las variables
+    de conexión sí son obligatorias, salvo que se entreguen otras ``checks``, otro lector de
+    ``events``, otro ``catalog`` y otro ``feed``. Ninguna operación de MongoDB espera más de
     ``CHECK_TIMEOUT_SECONDS``.
+
+    Mientras la aplicación está arriba, ``feed`` lee los eventos que reparte ``/ws``; si RabbitMQ
+    no responde, vuelve a intentarlo con una espera creciente (logs ``live.feed.*``).
     """
     configure_logging()
     client = None
@@ -61,13 +85,34 @@ def create_app(
             events = MongoEventStore(client, settings.database)
         if catalog is None:
             catalog = MongoCatalogRepository(client, settings.database)
-    dependencies = checks
+    if feed is None:
+        feed = rabbitmq_feed(rabbitmq_settings())
+    dependencies, follow = checks, feed
+    hub = LiveHub()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        yield
-        if client is not None:
-            client.close()
+        stop = asyncio.Event()
+        reading = asyncio.create_task(
+            run(
+                lambda halt, ready: follow(hub, halt, ready),
+                stop,
+                log=live_logger,
+                prefix="live.feed",
+            )
+        )
+        reading.add_done_callback(_report_feed_failure)
+        try:
+            yield
+        finally:
+            stop.set()
+            # Una conexión a RabbitMQ en curso puede tardar en rendirse: no se la espera.
+            _done, pending = await asyncio.wait({reading}, timeout=FEED_STOP_SECONDS)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(reading, return_exceptions=True)
+            if client is not None:
+                client.close()
 
     app = FastAPI(
         title="OrderFlow · audit-catalog",
@@ -79,6 +124,7 @@ def create_app(
     register_error_handlers(app)
     register_timeline(app, events)
     register_catalog(app, catalog)
+    register_live(app, hub, events, live or LiveSettings())
 
     @app.get("/health", tags=["operación"])
     async def health() -> Health:

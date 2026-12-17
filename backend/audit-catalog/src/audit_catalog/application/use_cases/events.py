@@ -25,6 +25,19 @@ class RecordEvent:
     payload: Mapping[str, object]
     correlation_id: str | None
 
+    def to_event(self) -> AuditEvent:
+        """El evento de dominio que describe; ``InvalidEventError`` si no cumple sus reglas."""
+        return AuditEvent(
+            event_id=self.event_id,
+            event_type=self.event_type,
+            event_version=self.event_version,
+            aggregate_id=self.aggregate_id,
+            occurred_at=self.occurred_at,
+            position=self.position,
+            payload=self.payload,
+            correlation_id=self.correlation_id,
+        )
+
 
 @logged_use_case("record_event")
 def record_event(
@@ -35,14 +48,4 @@ def record_event(
     No consulta antes de escribir: la unicidad la decide el almacén al insertar, así que dos
     entregas simultáneas del mismo evento tampoco lo duplican.
     """
-    event = AuditEvent(
-        event_id=command.event_id,
-        event_type=command.event_type,
-        event_version=command.event_version,
-        aggregate_id=command.aggregate_id,
-        occurred_at=command.occurred_at,
-        position=command.position,
-        payload=command.payload,
-        correlation_id=command.correlation_id,
-    )
-    return store.add(event, clock())
+    return store.add(command.to_event(), clock())

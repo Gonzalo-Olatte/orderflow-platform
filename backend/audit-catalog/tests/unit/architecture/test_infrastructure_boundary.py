@@ -14,7 +14,7 @@ from tests.unit.architecture.test_domain_purity import imported_modules
 PACKAGE = Path(__file__).resolve().parents[3] / "src" / "audit_catalog"
 PERSISTENCE_LIBRARIES = ("pymongo", "motor", "bson")
 MESSAGING_LIBRARIES = ("aio_pika", "aiormq", "pamqp", "pika")
-WEB_LIBRARIES = ("fastapi", "starlette", "pydantic", "uvicorn")
+WEB_LIBRARIES = ("fastapi", "starlette", "pydantic", "uvicorn", "websockets")
 
 
 def imports_from(source: str, libraries: tuple[str, ...]) -> set[str]:

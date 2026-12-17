@@ -9,7 +9,7 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api audit-api consume relay expire verify-catalog lint format test test-unit test-integration e2e mutation
+.PHONY: help up down migrate seed api audit-api consume relay expire verify-catalog verify-live lint format test test-unit test-integration e2e mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -30,7 +30,7 @@ api: ## Levanta la API de orders-inventory en http://localhost:8000/docs (Ctrl+C
 	cd backend/orders-inventory && uv run uvicorn orders_inventory.infrastructure.api.app:create_app --factory
 
 audit-api: ## Levanta la API de audit-catalog en http://localhost:8001/docs (Ctrl+C para detener)
-	cd backend/audit-catalog && uv run uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001
+	cd backend/audit-catalog && uv run uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001 --ws-max-size 16384
 
 consume: ## Registra en MongoDB los eventos que llegan a RabbitMQ (Ctrl+C para detener)
 	cd backend/audit-catalog && uv run audit-catalog-consumer
@@ -44,6 +44,10 @@ expire: ## Vence las órdenes impagas de orders-inventory y libera su stock (Ctr
 verify-catalog: ## Recorre el catálogo de audit-catalog: CRUD, tipos y MongoDB/RabbitMQ caídos
 	docker compose up -d --wait
 	cd backend/audit-catalog && uv run python -m scripts.verify_catalog
+
+verify-live: ## Recorre la conexión en vivo /ws de audit-catalog: protocolo, eventos, caídas y heartbeat
+	docker compose up -d --wait
+	cd backend/audit-catalog && uv run python -m scripts.verify_live
 
 lint: ## Ruff (lint y formato) y mypy en cada servicio y en las pruebas de extremo a extremo
 	@set -e; for svc in $(BACKEND) e2e; do \
