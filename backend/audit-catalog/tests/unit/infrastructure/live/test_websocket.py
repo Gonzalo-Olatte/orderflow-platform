@@ -68,7 +68,8 @@ def stock(sku: str, available: int) -> AuditEvent:
 
 
 class QueueFeed:
-    """Fuente en vivo controlada por la prueba: lo que se pone en ``events`` se reparte."""
+    """Fuente en vivo controlada por la prueba: lo que se pone en ``events`` se reparte, y
+    ``events.join()`` espera a que esté repartido."""
 
     def __init__(self) -> None:
         self.events: queue.Queue[AuditEvent] = queue.Queue()
@@ -79,6 +80,7 @@ class QueueFeed:
         while not stop.is_set():
             while not self.events.empty():
                 hub.publish(self.events.get())
+                self.events.task_done()
             await asyncio.sleep(0.005)
 
 
@@ -476,9 +478,8 @@ def test_resume_restores_the_subscriptions_and_replays_what_was_missed(server):
     missed_paid, missed_price = event("OrderDispatched"), price("TSH-001")
     for each in (event(aggregate_id=str(uuid.uuid4())), missed_paid, missed_price):
         server.feed.events.put(each)
+    server.feed.events.join()  # el feed ya repartió lo anterior
     with server.connect() as ws:
-        ws.send_text("{}")  # espera a que el feed reparta lo anterior
-        ws.receive_json()
         reply = ask(
             ws,
             resume(
@@ -520,8 +521,7 @@ def test_resume_that_missed_too_much_is_incomplete():
         seen = stock("TSH-001", 9)
         for each in (seen, stock("TSH-001", 8), stock("TSH-001", 7)):
             current.feed.events.put(each)
-        ws.send_text("{}")
-        ws.receive_json()
+        current.feed.events.join()
         reply = ask(ws, resume(seen.event_id, STOCK_SUB))
         assert (reply["complete"], reply["replayed"]) == (False, 0)
 
@@ -613,9 +613,8 @@ def test_resume_after_a_stock_message_also_replays_the_cart_notice_of_that_event
     los dos, ``channel`` le dice al servidor que también falta el aviso del carrito."""
     cut = stock("TSH-001", 4)
     server.feed.events.put(cut)
+    server.feed.events.join()
     with server.connect() as ws:
-        ws.send_text("{}")
-        ws.receive_json()
         reply = ask(
             ws,
             resume(
@@ -640,9 +639,8 @@ def test_replayed_counts_only_the_messages_that_are_sent(server, caplog):
     good = stock("TSH-001", 8)
     for each in (seen, unusable, good):
         server.feed.events.put(each)
+    server.feed.events.join()
     with server.connect() as ws:
-        ws.send_text("{}")
-        ws.receive_json()
         reply = ask(ws, resume(seen.event_id, {"channel": "cart", "skus": ["TSH-001"]}))
         assert (reply["complete"], reply["replayed"]) == (True, 1)
         assert ws.receive_json()["event_id"] == str(good.event_id)
