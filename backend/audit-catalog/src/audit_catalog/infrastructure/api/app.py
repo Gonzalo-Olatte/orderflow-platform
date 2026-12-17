@@ -37,6 +37,14 @@ from audit_catalog.infrastructure.persistence.settings import mongo_settings
 
 FEED_STOP_SECONDS = 5.0
 
+
+def _report_feed_failure(reading: asyncio.Task[None]) -> None:
+    """La lectura en vivo solo termina sola por un error que ``run`` no sabe reintentar."""
+    if reading.cancelled() or reading.exception() is None:
+        return
+    live_logger.error("live.feed.failed", exc_info=reading.exception())
+
+
 DESCRIPTION = """
 Lectura y trazabilidad de OrderFlow: línea de tiempo de auditoría de cada orden y catálogo con
 atributos dinámicos por SKU. Los datos llegan como eventos de dominio desde RabbitMQ.
@@ -93,6 +101,7 @@ def create_app(
                 prefix="live.feed",
             )
         )
+        reading.add_done_callback(_report_feed_failure)
         try:
             yield
         finally:

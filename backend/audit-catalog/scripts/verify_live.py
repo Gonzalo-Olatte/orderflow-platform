@@ -125,7 +125,7 @@ def serving(port: int) -> Iterator[None]:
     """La API en un hilo de este proceso; sus logs JSON van a un búfer, no a la pantalla."""
     app = create_app(live=LiveSettings(heartbeat_timeout=HEARTBEAT_SECONDS))
     configure_logging("WARNING", io.StringIO())
-    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning", ws_max_size=16384))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 30

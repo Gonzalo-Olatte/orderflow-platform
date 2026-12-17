@@ -55,8 +55,11 @@ auditoría y la cola desaparece con la instancia.
 - **Sin entrega garantizada:** un evento publicado mientras el navegador o la instancia están
   desconectados no llega por el WebSocket. La fuente de verdad sigue siendo REST, y el panel vuelve
   a leer al reconectar (spec §6).
-- **Seguridad pendiente:** `/ws` no autentica, igual que el resto de la API hasta la 4.11. Solo
-  expone eventos que ya son legibles por REST. Cuando exista autenticación, el handshake deberá
-  validar el token y el `Origin` (los navegadores no aplican CORS al WebSocket).
+- **Seguridad pendiente:** `/ws` no autentica, igual que el resto de la API hasta la 4.11. Además,
+  los navegadores no aplican CORS al WebSocket: una página de otro sitio puede abrir `/ws` desde el
+  navegador de un usuario y leer el stock y los eventos de una orden cuyo id conozca, algo que por
+  REST el navegador le impide leer. Mientras el servicio no se publique, el riesgo es bajo; antes de
+  exponerlo, el handshake debe validar el `Origin` contra una lista de orígenes permitidos y, con la
+  4.11, el token del usuario.
 - **Operación:** los proxys y balanceadores delante de audit-catalog deben permitir el `Upgrade` y
   un tiempo de inactividad mayor que el heartbeat (45 s).

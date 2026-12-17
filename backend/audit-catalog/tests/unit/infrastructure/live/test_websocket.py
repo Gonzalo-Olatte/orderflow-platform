@@ -16,6 +16,7 @@ from audit_catalog.application.live import STOCK, Channel, LiveHub
 from audit_catalog.application.ports import StoreUnavailableError
 from audit_catalog.domain.events import AuditEvent
 from audit_catalog.infrastructure.api.app import create_app
+from audit_catalog.infrastructure.live import websocket as websocket_module
 from audit_catalog.infrastructure.live.websocket import (
     HEARTBEAT_TIMEOUT_CLOSE,
     SLOW_CLIENT_CLOSE,
@@ -218,12 +219,14 @@ def test_a_silent_client_is_closed():
 class FakeWebSocket:
     """Lo mínimo de ``WebSocket`` que usa ``LiveConnection``."""
 
-    def __init__(self, send_error: Exception | None = None) -> None:
+    def __init__(self, send_error: Exception | None = None, blocked: bool = False) -> None:
         self.incoming: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.sent: list[dict[str, Any]] = []
         self.closed: tuple[int, str] | None = None
         self.close_error: Exception | None = None
+        self.close_blocks = False
         self._send_error = send_error
+        self._blocked = blocked
 
     async def accept(self) -> None:
         return None
@@ -234,11 +237,15 @@ class FakeWebSocket:
     async def send_text(self, text: str) -> None:
         if self._send_error is not None:
             raise self._send_error
+        if self._blocked:  # como un cliente que no lee: el envío nunca termina
+            await asyncio.Event().wait()
         self.sent.append(json.loads(text))
 
     async def close(self, code: int, reason: str) -> None:
         if self.close_error is not None:
             raise self.close_error
+        if self.close_blocks:
+            await asyncio.Event().wait()
         self.closed = (code, reason)
 
 
@@ -251,18 +258,49 @@ def connection(websocket: FakeWebSocket, **settings: Any) -> LiveConnection:
     )
 
 
-def test_a_client_that_does_not_keep_up_is_closed():
+def test_a_client_that_does_not_read_its_events_is_closed():
+    """El envío queda bloqueado (buffer TCP lleno): el cierre no puede esperar a la cola."""
+
     async def scenario() -> FakeWebSocket:
-        websocket = FakeWebSocket()
+        websocket = FakeWebSocket(blocked=True)
         client = connection(websocket, max_pending=2)
-        for _ in range(4):
+        serving = asyncio.create_task(client.serve())
+        for _ in range(10):
             client.deliver(STOCK, event("StockAdjusted", "TSH-001"))
-        await asyncio.wait_for(client.serve(), 5)
+            await asyncio.sleep(0)
+        await asyncio.wait_for(serving, 5)
         return websocket
 
     websocket = asyncio.run(scenario())
-    assert [message["type"] for message in websocket.sent] == ["event", "event"]
     assert websocket.closed == (SLOW_CLIENT_CLOSE, "Cliente lento")
+
+
+def test_a_client_that_sends_but_does_not_read_its_answers_is_closed():
+    async def scenario() -> FakeWebSocket:
+        websocket = FakeWebSocket(blocked=True)
+        for _ in range(10):
+            await websocket.incoming.put({"type": "websocket.receive", "text": '{"type": "ping"}'})
+        await asyncio.wait_for(connection(websocket, max_pending=3).serve(), 5)
+        return websocket
+
+    assert asyncio.run(scenario()).closed == (SLOW_CLIENT_CLOSE, "Cliente lento")
+
+
+def test_a_client_that_does_not_accept_the_close_is_not_waited_for(monkeypatch):
+    monkeypatch.setattr(websocket_module, "CLOSE_TIMEOUT_SECONDS", 0.05)
+
+    async def scenario() -> FakeWebSocket:
+        websocket = FakeWebSocket(blocked=True)
+        websocket.close_blocks = True
+        client = connection(websocket, max_pending=1)
+        serving = asyncio.create_task(client.serve())
+        for _ in range(3):
+            client.deliver(STOCK, event("StockAdjusted", "TSH-001"))
+            await asyncio.sleep(0)
+        await asyncio.wait_for(serving, 5)
+        return websocket
+
+    assert asyncio.run(scenario()).closed is None
 
 
 def test_a_client_that_left_while_receiving_ends_the_connection():

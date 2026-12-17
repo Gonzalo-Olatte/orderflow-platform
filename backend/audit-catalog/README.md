@@ -35,7 +35,7 @@ make audit-api   # desde la raíz: http://localhost:8001/docs
 ```
 
 Sin `make`, desde esta carpeta:
-`uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001`.
+`uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001 --ws-max-size 16384`.
 
 - `GET /health` comprueba MongoDB y RabbitMQ, cada uno con un tope de 2 segundos:
   `{"status": "ok", "dependencies": {"mongodb": "up", "rabbitmq": "up"}}`. Si falta alguno,
@@ -537,8 +537,10 @@ WebSocket frente a Server-Sent Events, en el
 - **De dónde salen los eventos.** Cada instancia de la API declara al arrancar su propia cola
   `audit-catalog.live.<id>`, exclusiva y no durable, enlazada a `orders-inventory.#` en el mismo
   exchange que la cola de auditoría: cada evento llega a las dos, así que la conexión en vivo no
-  le quita nada a la auditoría. RabbitMQ borra la cola cuando la instancia se desconecta. Guarda
-  como máximo 10 000 mensajes y descarta los más antiguos.
+  le quita nada a la auditoría. RabbitMQ borra la cola cuando la instancia se desconecta. Cada
+  mensaje se confirma al repartirlo y el broker entrega como máximo 100 sin confirmar: si la
+  instancia se atrasa, lo pendiente espera en la cola (hasta 10 000 mensajes; se descartan los más
+  antiguos) y no en la memoria del proceso.
 - **Capas.** `application/live.py` decide a qué canal va cada evento y reparte entre los
   suscriptores (`LiveHub`, sin dependencias de infraestructura). `infrastructure/live/` tiene el
   protocolo validado con pydantic (`protocol.py`), la conexión de cada cliente (`websocket.py`) y
@@ -550,7 +552,11 @@ WebSocket frente a Server-Sent Events, en el
   `live.feed.unavailable` y vuelve a conectar con una espera que se duplica de 1 a 30 s
   (`live.feed.ready` al lograrlo). Los eventos publicados durante la caída no se reenvían: la
   reanudación es de la 3.9.
-- **Logs:** `live.connection.opened`, `live.connection.closed`, `live.connection.closed_by_server`
+- **Límites por conexión:** 50 suscripciones, mensajes de hasta 4096 bytes (uvicorn se levanta con
+  `--ws-max-size 16384` para no recibir frames enormes) y 500 mensajes sin enviar: un cliente que no
+  lee se cierra con 4429.
+- **Logs:** `live.feed.failed` (`ERROR`) si la lectura de RabbitMQ termina por un error que no es
+  de conexión: la API sigue arriba, pero no reparte eventos hasta reiniciarla. `live.connection.opened`, `live.connection.closed`, `live.connection.closed_by_server`
   (con `close_code` 4408 o 4429), `live.message.rejected` (con `code`) y
   `live.store.unavailable`, cada uno con `connection_id`. Nunca registran el contenido de los
   mensajes.

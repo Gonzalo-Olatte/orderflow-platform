@@ -107,7 +107,7 @@ def test_dropping_a_client_removes_all_its_subscriptions():
     hub.subscribe(gone, STOCK)
     hub.subscribe(gone, Channel.of_order(ORDER))
     hub.subscribe(stays, STOCK)
-    hub.drop(gone)
+    hub.drop(gone, [STOCK, Channel.of_order(ORDER), Channel.of_order(str(uuid.uuid4()))])
     assert hub.channels() == 1
     hub.publish(event())
     hub.publish(event("StockAdjusted", "TSH-001"))

@@ -6,6 +6,7 @@ registran directo, sin pasar por el proxy.
 
 import asyncio
 import json
+import logging
 import threading
 import time
 import uuid
@@ -23,7 +24,11 @@ from websockets.sync.client import ClientConnection, connect
 from audit_catalog.application.live import LiveHub
 from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.live.feed import LIVE_QUEUE_PREFIX, rabbitmq_feed
-from audit_catalog.infrastructure.live.websocket import HEARTBEAT_TIMEOUT_CLOSE, LiveSettings
+from audit_catalog.infrastructure.live.websocket import (
+    HEARTBEAT_TIMEOUT_CLOSE,
+    SLOW_CLIENT_CLOSE,
+    LiveSettings,
+)
 from audit_catalog.infrastructure.messaging import consumer
 from audit_catalog.infrastructure.messaging.process import run
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
@@ -32,7 +37,7 @@ from audit_catalog.infrastructure.persistence.event_store import MongoEventStore
 from tests.contracts.event_reader_contract import AT, ORDER, event
 from tests.integration.conftest import TEST_DATABASE, mongo_test_settings
 from tests.integration.proxy import TcpProxy
-from tests.unit.fakes import envelope
+from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore, envelope
 
 
 class Api:
@@ -299,7 +304,7 @@ def test_without_rabbitmq_the_connection_works_and_events_resume_when_it_returns
             assert receive(ws)["event"]["event_id"] == second["event_id"]
 
 
-def test_run_reconnects_the_feed_until_stopped(publisher):
+def test_run_starts_the_feed_and_stops_it_on_request(publisher):
     """``run`` con la cola en vivo: arranca, queda lista y se detiene a pedido."""
     feed = rabbitmq_feed(publisher.settings)
     ready_count = 0
@@ -317,3 +322,41 @@ def test_run_reconnects_the_feed_until_stopped(publisher):
 
     asyncio.run(scenario())
     assert ready_count == 1
+
+
+def drain(ws: ClientConnection) -> None:
+    """Lee todo lo que quedó en camino hasta el cierre."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        ws.recv(timeout=5)
+
+
+def test_a_client_that_does_not_read_is_closed_with_4429(caplog):
+    """Cliente real que deja de leer: su buffer TCP se llena y el envío del servidor se bloquea."""
+    big = {"blob": "x" * 20_000}
+
+    async def flood(hub: LiveHub, stop: asyncio.Event, ready: Callable[[], None]) -> None:
+        ready()
+        while not stop.is_set():
+            for _ in range(50):
+                hub.publish(replace(event("StockAdjusted", 1, aggregate_id="TSH-001"), payload=big))
+            await asyncio.sleep(0.001)
+
+    def closed_by_server() -> bool:
+        return any(
+            record.getMessage() == "live.connection.closed_by_server"
+            and getattr(record, "close_code", None) == SLOW_CLIENT_CLOSE
+            for record in list(caplog.records)
+        )
+
+    caplog.set_level(logging.INFO, "audit_catalog.live")
+    app = create_app(
+        {}, InMemoryEventStore(), InMemoryCatalog(), flood, LiveSettings(max_pending=50)
+    )
+    with Api(app) as server, connect(server.url, open_timeout=5, max_queue=1) as ws:
+        ws.send(json.dumps({"type": "subscribe", "channel": "stock"}))
+        eventually(closed_by_server, timeout=60)  # sin leer nada
+        with pytest.raises(ConnectionClosed) as closed:
+            drain(ws)
+    assert closed.value.rcvd is not None
+    assert closed.value.rcvd.code == SLOW_CLIENT_CLOSE

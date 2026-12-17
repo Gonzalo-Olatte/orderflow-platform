@@ -7,7 +7,8 @@ Cierres del servidor (además de los normales del cliente):
 
 - ``4408`` (sin heartbeat): el cliente no envió ningún mensaje en ``heartbeat_timeout``
   segundos. El cliente envía ``ping`` cada 15 s; cualquier mensaje cuenta como señal de vida.
-- ``4429`` (cliente lento): tiene más de ``max_pending`` eventos sin enviar.
+- ``4429`` (cliente lento): tiene ``max_pending`` mensajes (eventos o respuestas) sin enviar
+  porque no los está leyendo.
 
 Los comandos que cambian datos (crear, pagar, despachar o cancelar órdenes) no pasan por aquí:
 siguen por la API REST de orders-inventory con ``Idempotency-Key``.
@@ -39,6 +40,7 @@ logger = logging.getLogger("audit_catalog.live")
 
 HEARTBEAT_TIMEOUT_CLOSE = 4408
 SLOW_CLIENT_CLOSE = 4429
+CLOSE_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,14 +59,13 @@ class _Closed:
     reason: str
 
 
-@dataclass(frozen=True, slots=True)
-class _Outgoing:
-    text: str
-    is_event: bool
-
-
 class LiveConnection:
-    """Un cliente conectado: es el ``Subscriber`` que ve ``LiveHub``."""
+    """Un cliente conectado: es el ``Subscriber`` que ve ``LiveHub``.
+
+    Todo lo que se le envía (eventos y respuestas) pasa por ``_outbox``. Si acumula
+    ``max_pending`` mensajes, el cliente no está leyendo: se lo cierra sin esperar a que la cola se
+    vacíe, porque con el buffer TCP lleno el envío en curso no termina nunca.
+    """
 
     def __init__(
         self,
@@ -80,32 +81,36 @@ class LiveConnection:
         self._reader = reader
         self._settings = settings
         self._channels: set[Channel] = set()
-        self._outbox: asyncio.Queue[_Outgoing | _Closed] = asyncio.Queue()
-        self._pending_events = 0
-        self._overflowed = False
+        self._outbox: asyncio.Queue[str] = asyncio.Queue()
+        self._overflowed = asyncio.Event()
 
     def deliver(self, channel: Channel, event: AuditEvent) -> None:
-        if self._overflowed:
+        self._enqueue(protocol.event_message(channel, event))
+
+    def _enqueue(self, text: str) -> None:
+        if self._overflowed.is_set():
             return
-        if self._pending_events >= self._settings.max_pending:
-            self._overflowed = True
-            self._outbox.put_nowait(_Closed(SLOW_CLIENT_CLOSE, "Cliente lento"))
+        if self._outbox.qsize() >= self._settings.max_pending:
+            self._overflowed.set()
             return
-        self._pending_events += 1
-        self._outbox.put_nowait(_Outgoing(protocol.event_message(channel, event), is_event=True))
+        self._outbox.put_nowait(text)
 
     async def serve(self) -> None:
         """Atiende la conexión hasta que el cliente o el servidor la cierran."""
         await self._websocket.accept()
         logger.info("live.connection.opened", extra=self._fields())
-        tasks = [asyncio.create_task(self._receive()), asyncio.create_task(self._send())]
+        tasks = [
+            asyncio.create_task(self._receive()),
+            asyncio.create_task(self._send()),
+            asyncio.create_task(self._overflow()),
+        ]
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             closed = next(iter(done)).result()
         finally:
             # Primero lo que no espera: si al servidor lo están apagando, lo que sigue a un
             # await puede no ejecutarse.
-            self._hub.drop(self)
+            self._hub.drop(self, self._channels)
             for task in tasks:
                 task.cancel()
             await asyncio.wait(tasks)
@@ -116,21 +121,24 @@ class LiveConnection:
             "live.connection.closed_by_server",
             extra={**self._fields(), "close_code": closed.code, "reason": closed.reason},
         )
-        with contextlib.suppress(RuntimeError):
-            await self._websocket.close(closed.code, closed.reason)
+        # Un cliente que no lee puede no aceptar ni el frame de cierre: no se lo espera más de
+        # CLOSE_TIMEOUT_SECONDS. Al volver, el servidor corta la conexión igual.
+        with contextlib.suppress(RuntimeError, OSError, WebSocketDisconnect, TimeoutError):
+            async with asyncio.timeout(CLOSE_TIMEOUT_SECONDS):
+                await self._websocket.close(closed.code, closed.reason)
+
+    async def _overflow(self) -> _Closed:
+        await self._overflowed.wait()
+        return _Closed(SLOW_CLIENT_CLOSE, "Cliente lento")
 
     def _fields(self) -> dict[str, object]:
         return {"connection_id": self.connection_id, "subscriptions": len(self._channels)}
 
-    async def _send(self) -> _Closed | None:
+    async def _send(self) -> None:
         while True:
-            item = await self._outbox.get()
-            if isinstance(item, _Closed):
-                return item
-            if item.is_event:
-                self._pending_events -= 1
+            text = await self._outbox.get()
             try:
-                await self._websocket.send_text(item.text)
+                await self._websocket.send_text(text)
             except (WebSocketDisconnect, OSError, RuntimeError):
                 # El cliente se fue mientras se le escribía: lo mismo que desconectarse.
                 return None
@@ -154,7 +162,7 @@ class LiveConnection:
                 self._reply(protocol.error(problem))
 
     def _reply(self, text: str) -> None:
-        self._outbox.put_nowait(_Outgoing(text, is_event=False))
+        self._enqueue(text)
 
     async def _answer(self, text: str | None) -> None:
         if text is None:

@@ -30,7 +30,7 @@ api: ## Levanta la API de orders-inventory en http://localhost:8000/docs (Ctrl+C
 	cd backend/orders-inventory && uv run uvicorn orders_inventory.infrastructure.api.app:create_app --factory
 
 audit-api: ## Levanta la API de audit-catalog en http://localhost:8001/docs (Ctrl+C para detener)
-	cd backend/audit-catalog && uv run uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001
+	cd backend/audit-catalog && uv run uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001 --ws-max-size 16384
 
 consume: ## Registra en MongoDB los eventos que llegan a RabbitMQ (Ctrl+C para detener)
 	cd backend/audit-catalog && uv run audit-catalog-consumer

@@ -10,6 +10,8 @@ El WebSocket **solo avisa**: los comandos que cambian datos (crear, pagar, despa
 ## Formato
 
 Cada mensaje es un objeto JSON en un frame de **texto** (máximo 4096 bytes) con un campo `type`.
+uvicorn acepta frames más grandes y el servidor los rechaza después de recibirlos; en producción se
+limita también en uvicorn con `--ws-max-size 16384` (así lo levanta `make audit-api`).
 Los campos desconocidos se rechazan. `id` es opcional en los mensajes del cliente (texto de 1 a
 64 caracteres): la respuesta lo repite para que el cliente sepa a qué pedido responde.
 
@@ -28,7 +30,7 @@ Los campos desconocidos se rechazan. `id` es opcional en los mensajes del client
 |---|---|---|
 | `subscribe` | `channel`, `order_id` (solo y siempre en `order`), `id` | `subscribed` o `error` |
 | `unsubscribe` | igual que `subscribe` | `unsubscribed` (también si no estaba suscrito) |
-| `ack` | `event_id` (UUID del último evento procesado), `id` | ninguna; el servidor lo recuerda para la reanudación de la 3.9 |
+| `ack` | `event_id` (UUID del último evento procesado), `id` | ninguna; el servidor lo valida y lo guarda solo mientras dure la conexión. La 3.9 decide su uso (la reanudación se pide con `resume` y el `event_id` que guarda el cliente) |
 | `ping` | `id` | `pong` |
 
 Suscribirse a una orden exige que la auditoría tenga al menos un evento de ella. Una orden recién
@@ -77,8 +79,9 @@ valor recibido.
 
 - El cliente envía `ping` cada 15 s. Cualquier mensaje cuenta como señal de vida.
 - Si el servidor no recibe nada en **45 s**, cierra con el código **4408**.
-- Si un cliente acumula más de **500** eventos sin poder enviarse (no los está leyendo), el
-  servidor lo cierra con **4429** en vez de retener memoria sin límite.
+- Si un cliente acumula **500** mensajes sin poder enviarse (eventos o respuestas: no los está
+  leyendo), el servidor lo cierra con **4429** sin esperar a vaciar la cola, en vez de retener
+  memoria sin límite. Si tampoco acepta el frame de cierre en 5 s, corta la conexión.
 - Del lado del cliente, un `pong` que no llega a tiempo pasa el indicador a "Reconectando…"
   (spec de UI §6).
 
@@ -86,6 +89,8 @@ valor recibido.
 
 - Un cliente recibe los eventos de sus canales en el orden en que la instancia los leyó de
   RabbitMQ, y solo los que llegan mientras está suscrito.
+- Si la instancia se atrasa, los eventos esperan en su cola de RabbitMQ (como máximo 10 000; se
+  descartan los más antiguos), no en la memoria del proceso.
 - No hay entrega garantizada: si RabbitMQ, la instancia o el navegador se desconectan, los eventos
   publicados mientras tanto no se reenvían. La 3.9 agrega `resume` con el último `event_id`. La
   fuente de verdad sigue siendo REST: al reconectar, la vista vuelve a leer su dato.

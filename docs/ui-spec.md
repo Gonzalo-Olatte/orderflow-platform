@@ -407,7 +407,9 @@ se mantiene.
 - **404:** `images.empty_timeline` y "Aún no hay eventos de esta orden. Si la acabas de crear, aparecerán en unos segundos" (la
   auditoría no distingue una orden inexistente de una cuyos eventos no llegan). La suscripción en
   vivo a esa orden responde `order_not_found` por el mismo motivo: el panel la reintenta a los 1, 2
-  y 4 s, y el primer evento que llega reemplaza este estado.
+  y 4 s y, cuando recibe `subscribed`, vuelve a leer la línea de tiempo por REST (el evento que hizo
+  existir a la orden ya pasó y no llega por la conexión en vivo). Si el tercer reintento también
+  falla, la vista queda en este estado con "Reintentar", que vuelve a leer y a suscribirse.
 - **503:** "La auditoría no está disponible en este momento" con "Reintentar"; el detalle de la orden
   sigue funcionando.
 
@@ -421,7 +423,7 @@ orden, el carrito a los SKU de sus productos (3.9).
 | Estado | Indicador en la barra lateral | Comportamiento |
 |---|---|---|
 | **Conectado** | punto relleno y "En vivo" | Los cambios llegan solos. |
-| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Al volver envía `resume` con el último `event_id` y recupera lo perdido (3.9). Los datos visibles se mantienen. |
+| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Los datos visibles se mantienen. Al volver, la vista recarga su dato por REST y se suscribe de nuevo; desde la 3.9 envía en cambio `resume` con el último `event_id` y recupera lo perdido. |
 | **Sin conexión** | punto tachado y "Sin conexión"; el banner usa `danger` | Tras 6 intentos fallidos o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". |
 
 - El indicador es un botón: al pulsarlo muestra la hora del último evento recibido y, en

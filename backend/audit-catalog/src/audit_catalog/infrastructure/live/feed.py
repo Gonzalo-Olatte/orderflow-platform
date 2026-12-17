@@ -5,10 +5,12 @@ durabilidad y enlazada a ``orders-inventory.#`` en el mismo exchange que la cola
 RabbitMQ la borra cuando la conexión se cierra. Así la conexión en vivo no le quita mensajes a la
 cola durable ``audit-catalog.events``: cada evento llega a las dos.
 
-La cola guarda como máximo ``MAX_LIVE_BACKLOG`` mensajes (descarta los más antiguos): la conexión
-en vivo es una ayuda, la fuente de verdad sigue siendo la línea de tiempo por REST. Los mensajes
-se reciben sin ack: si el proceso cae, no se vuelven a entregar. Un mensaje que no es un evento
-válido se descarta con un log; la cola de auditoría se encarga de apartarlo en ``.dead``.
+Cada mensaje se confirma (ack) apenas se reparte, y el broker no entrega más de ``PREFETCH`` sin
+confirmar: si la instancia se atrasa, lo pendiente espera en RabbitMQ y no en la memoria del
+proceso. La cola guarda como máximo ``MAX_LIVE_BACKLOG`` mensajes y descarta los más antiguos: la
+conexión en vivo es una ayuda, la fuente de verdad sigue siendo la línea de tiempo por REST. Un
+mensaje que no es un evento válido se descarta con un log; la cola de auditoría se encarga de
+apartarlo en ``.dead``.
 
 Si RabbitMQ se cae, ``run`` vuelve a conectar con una espera creciente; los eventos publicados
 mientras tanto no se reparten (la reanudación es de la 3.9).
@@ -86,12 +88,13 @@ def rabbitmq_feed(settings: RabbitMqSettings, instance: str | None = None) -> Li
             await queue.bind(exchange, BINDING_KEY)
             # La cola es exclusiva: nadie más puede borrarla, así que el broker no cancela al
             # consumidor sin cerrar también la conexión.
-            async with queue.iterator(no_ack=True) as deliveries:
+            async with queue.iterator() as deliveries:
                 on_ready()
                 closer = asyncio.create_task(close_when_any(deliveries, stop))
                 try:
                     async for message in deliveries:
                         publish_message(hub, message.body, message.correlation_id)
+                        await message.ack()
                 finally:
                     closer.cancel()
                     with contextlib.suppress(asyncio.CancelledError):

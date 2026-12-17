@@ -9,6 +9,7 @@ La reanudación tras una desconexión y el reparto entre varias instancias son d
 suscriptor solo recibe los eventos que llegan mientras está suscrito.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, Self
@@ -88,9 +89,9 @@ class LiveHub:
         if not subscribers:
             del self._subscribers[channel]
 
-    def drop(self, subscriber: Subscriber) -> None:
-        """Quita todas las suscripciones de un cliente que se desconectó."""
-        for channel in list(self._subscribers):
+    def drop(self, subscriber: Subscriber, channels: Iterable[Channel]) -> None:
+        """Quita las suscripciones (``channels``) de un cliente que se desconectó."""
+        for channel in list(channels):
             self.unsubscribe(subscriber, channel)
 
     def channels(self) -> int:

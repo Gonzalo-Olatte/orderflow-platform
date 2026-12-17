@@ -94,3 +94,18 @@ def test_a_feed_that_does_not_stop_is_cancelled(monkeypatch):
     with TestClient(create_app({}, InMemoryEventStore(), InMemoryCatalog(), stubborn)):
         pass
     assert cancelled == [True]
+
+
+def test_a_feed_that_fails_unexpectedly_is_reported(caplog):
+    async def broken(hub: LiveHub, stop: asyncio.Event, ready: Callable[[], None]) -> None:
+        raise ValueError("error de programación")
+
+    caplog.set_level(logging.INFO, "audit_catalog.live")
+    with TestClient(create_app({}, InMemoryEventStore(), InMemoryCatalog(), broken)):
+        deadline = time.monotonic() + 5
+        while not any(record.getMessage() == "live.feed.failed" for record in caplog.records):
+            assert time.monotonic() < deadline, "no se informó la falla"
+            time.sleep(0.01)
+    failed = next(record for record in caplog.records if record.getMessage() == "live.feed.failed")
+    assert failed.levelno == logging.ERROR
+    assert failed.exc_info is not None
