@@ -163,7 +163,8 @@ def test_repeating_the_checkout_returns_the_same_order(client):
     first, second = checkout(client, cart_id), checkout(client, cart_id)
 
     assert second.status_code == 201
-    assert second.json() == first.json()
+    # La misma orden; la respuesta guardada no trae cuenta regresiva (se lee GET /orders/{id}).
+    assert second.json() == {**first.json(), "seconds_left": None}
 
 
 def test_checkout_requires_the_idempotency_key(client):

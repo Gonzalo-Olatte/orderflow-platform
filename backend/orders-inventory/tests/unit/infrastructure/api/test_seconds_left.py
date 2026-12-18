@@ -40,9 +40,22 @@ def test_a_pending_order_says_how_long_is_left_to_pay_each_time_it_is_read(
     later(monkeypatch, response_instant, 60)
     read = client.get(f"/orders/{created['order_id']}").json()
     assert read["seconds_left"] == window - 60
-    # Repetir la creación con la misma clave devuelve la misma orden, con el tiempo de ahora.
-    again = client.post("/orders", json=TWO_SHIRTS, headers={"Idempotency-Key": "k-1"}).json()
-    assert (again["order_id"], again["seconds_left"]) == (created["order_id"], window - 60)
+
+
+def test_repeating_the_key_returns_the_stored_order_without_a_countdown(client, shirts):
+    """La respuesta guardada describe la orden al crearse: aunque ya esté pagada o cancelada
+    diría PENDING_PAYMENT, así que no trae una cuenta regresiva que el panel pueda creer."""
+    headers = {"Idempotency-Key": "k-4"}
+    created = client.post("/orders", json=TWO_SHIRTS, headers=headers).json()
+    client.post(f"/orders/{created['order_id']}/cancellation", json={"reason": "CUSTOMER"})
+    again = client.post("/orders", json=TWO_SHIRTS, headers=headers).json()
+    assert (again["order_id"], again["status"], again["seconds_left"]) == (
+        created["order_id"],
+        "PENDING_PAYMENT",
+        None,
+    )
+    current = client.get(f"/orders/{created['order_id']}").json()
+    assert (current["status"], current["seconds_left"]) == ("CANCELLED", None)
 
 
 def test_an_order_that_is_no_longer_pending_has_no_countdown(client, shirts):

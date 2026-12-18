@@ -145,9 +145,10 @@ def create_and_cancel(stack: Stack, sku: str, run: str) -> str:
     order_id: str = created.body["order_id"]
     assert available(stack, sku) == INITIAL_STOCK - QUANTITY
 
-    # Reintento del cliente con la misma clave: misma respuesta y ninguna orden ni evento nuevos.
+    # Reintento del cliente con la misma clave: la respuesta guardada (sin cuenta regresiva, que se
+    # lee con GET /orders/{id}) y ninguna orden ni evento nuevos.
     replay = create_order(stack, sku, key, f"e2e-retry-{run}")
-    assert (replay.status, replay.body) == (created.status, created.body)
+    assert (replay.status, replay.body) == (created.status, {**created.body, "seconds_left": None})
 
     cancelled = cancel_order(stack, order_id, f"e2e-cancel-{run}")
     assert cancelled.status == 200, cancelled.body

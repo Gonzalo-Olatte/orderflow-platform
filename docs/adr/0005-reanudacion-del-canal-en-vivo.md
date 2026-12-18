@@ -51,8 +51,8 @@ las instancias, el mismo `event_id` sirve en cualquiera de ellas.
 - **Se restaura lo que se puede.** Una orden que no se puede validar (no existe todavía en la
   auditoría o MongoDB no responde) no impide restaurar el stock, el carrito ni las otras órdenes:
   `resumed` la lista en `failed` con su error y el panel la reintenta con `subscribe`. Con
-  MongoDB caído, las órdenes siguientes no se consultan, para no sumar esperas de 2 s que pasarían
-  el heartbeat.
+  MongoDB caído, las órdenes siguientes no se consultan, para no sumar esperas de 2 s que atrasarían
+  `resumed` y el `pong` que espera el panel.
 - **El tiempo restante lo calcula el servidor.** Las cuentas regresivas (plazo de pago y
   vencimiento del carrito) parten de `seconds_left`, calculado al responder por REST y al enviar
   `OrderCreated` por la conexión en vivo, y el panel lo descuenta con un reloj monótono. Corregir

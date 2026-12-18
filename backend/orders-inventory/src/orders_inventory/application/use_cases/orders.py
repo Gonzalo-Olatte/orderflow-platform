@@ -29,7 +29,7 @@ registrado la primera vez, sin aplicar el pago dos veces ni pedir dos reembolsos
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -115,6 +115,9 @@ class OrderView:
     Los datos del ciclo de vida (pago, despacho, plazo de retracto y motivo de cancelación)
     son opcionales: las respuestas guardadas con una ``Idempotency-Key`` antes de que
     existieran se siguen leyendo sin ellos.
+
+    ``replayed`` marca la respuesta guardada que se devuelve al repetir una clave: describe la
+    orden como se creó, no como está ahora, así que no sirve para la cuenta regresiva.
     """
 
     order_id: str
@@ -128,6 +131,7 @@ class OrderView:
     tracking_number: str | None = None
     retract_until: datetime | None = None
     cancel_reason: str | None = None
+    replayed: bool = field(default=False, compare=False)
 
     @classmethod
     def of(cls, order: Order) -> "OrderView":
@@ -203,7 +207,7 @@ def replay(stored: IdempotencyRecord, body_hash: str) -> OrderView:
         raise IdempotencyKeyReusedError(
             f"La clave de idempotencia {stored.key} ya se usó con otro cuerpo"
         )
-    return OrderView.from_json(stored.response_body)
+    return replace(OrderView.from_json(stored.response_body), replayed=True)
 
 
 @logged_use_case("create_order")

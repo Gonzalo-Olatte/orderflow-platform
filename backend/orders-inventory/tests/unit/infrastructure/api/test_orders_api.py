@@ -64,7 +64,8 @@ def test_repeating_the_request_returns_the_same_order(client, store):
     second = client.post("/orders", json=TWO_SHIRTS, headers=headers)
 
     assert (first.status_code, second.status_code) == (201, 201)
-    assert first.json() == second.json()
+    # La misma orden; la respuesta guardada no trae cuenta regresiva (se lee GET /orders/{id}).
+    assert second.json() == {**first.json(), "seconds_left": None}
     assert len(store.orders) == 1
     assert stock(client) == (5, 2)
 

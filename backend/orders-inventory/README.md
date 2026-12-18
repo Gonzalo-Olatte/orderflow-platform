@@ -301,8 +301,10 @@ cumplido como si ya se cerró como `EXPIRED`.
 
 Toda respuesta con un carrito o una orden trae `seconds_left`: los segundos enteros que faltan
 para que venza el carrito (`null` si ya se compró) o el plazo de pago de la orden (`null` si ya no
-está en `PENDING_PAYMENT`), calculados al responder y nunca negativos. También una respuesta
-repetida con la misma `Idempotency-Key`, que no devuelve el valor de la primera vez. El panel
+está en `PENDING_PAYMENT`), calculados al responder y nunca negativos. La respuesta repetida con
+la misma `Idempotency-Key` es la guardada al crear la orden y trae `seconds_left: null`: describe
+la orden como se creó, aunque ya esté pagada o cancelada; el estado vigente sale de
+`GET /orders/{id}`. El panel
 cuenta hacia atrás desde ahí con un reloj monótono y, al recargar o volver a la pestaña, lo vuelve
 a pedir: la hora del equipo del cliente no interviene. El vencimiento real lo sigue decidiendo el
 servidor (carrito vencido: 410; orden impaga: el job de vencimiento).

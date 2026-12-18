@@ -6,7 +6,7 @@ import queue
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -747,3 +747,49 @@ def test_resume_while_the_instance_is_not_reading_is_incomplete():
 def test_live_settings_reject_values_that_break_resume(settings, problem):
     with pytest.raises(ValueError, match=problem):
         LiveSettings(**settings)
+
+
+def test_the_replay_limit_applies_after_compacting():
+    """Tres ajustes del mismo SKU son un solo mensaje: con tope 1 la reanudación es completa."""
+    current = live(LiveSettings(max_replay=1))
+    with current.client, current.connect() as ws:
+        seen = stock("TSH-001", 9)
+        latest = stock("TSH-001", 6)
+        for each in (seen, stock("TSH-001", 8), stock("TSH-001", 7), latest):
+            current.feed.events.put(each)
+        current.feed.events.join()
+        reply = ask(ws, resume(seen.event_id, STOCK_SUB))
+        assert (reply["complete"], reply["replayed"]) == (True, 1)
+        assert ws.receive_json()["event"]["event_id"] == str(latest.event_id)
+
+
+@pytest.mark.parametrize(("changed", "complete"), [(2, True), (3, False)])
+def test_exactly_the_limit_is_replayed_and_one_more_is_not(changed, complete):
+    current = live(LiveSettings(max_replay=2))
+    with current.client, current.connect() as ws:
+        seen = stock("TSH-001", 9)
+        current.feed.events.put(seen)
+        for sku in ("MUG-002", "SOC-003", "HAT-004")[:changed]:
+            current.feed.events.put(stock(sku, 1))
+        current.feed.events.join()
+        reply = ask(ws, resume(seen.event_id, STOCK_SUB))
+        assert (reply["complete"], reply["replayed"]) == (complete, changed if complete else 0)
+
+
+def test_a_replayed_order_created_carries_the_seconds_left_at_replay_time(server):
+    pay_until = datetime.now(UTC) + timedelta(seconds=600)
+    seen = event("OrderCreated")
+    created = event("OrderCreated", payload={"pay_until": pay_until.isoformat()})
+    server.feed.events.put(seen)
+    server.feed.events.put(created)
+    server.feed.events.join()
+    with server.connect() as ws:
+        before = datetime.now(UTC)
+        reply = ask(ws, resume(seen.event_id, ORDER_SUB))
+        after = datetime.now(UTC)
+        assert (reply["complete"], reply["replayed"]) == (True, 1)
+        replayed = ws.receive_json()
+        # Calculado al reenviarlo: lo que falta ahora, no un valor guardado.
+        assert replayed["event"]["event_id"] == str(created.event_id)
+        latest, earliest = (int((pay_until - at).total_seconds()) for at in (after, before))
+        assert latest <= replayed["seconds_left"] <= earliest

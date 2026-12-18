@@ -373,7 +373,7 @@ se mantiene.
 
 | Estado | Insignia | Acciones visibles |
 |---|---|---|
-| `PENDING_PAYMENT` | "Pendiente de pago", `warning` | Pagar (solo mientras `now < pay_until`), Cancelar |
+| `PENDING_PAYMENT` | "Pendiente de pago", `warning` | Pagar (solo mientras `seconds_left > 0`), Cancelar |
 | `AWAITING_DISPATCH` | "Pagada, por despachar", `info` | Despachar, Cancelar |
 | `IN_DISPATCH` | "En despacho", `info` | Marcar entregada |
 | `DELIVERED` | "Entregada", `success` | Retracto (solo mientras `now < retract_until`) |

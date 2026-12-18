@@ -133,9 +133,10 @@ también. Sin `channel`, reenvía solo lo posterior a `event_id`.
    `resumed`, cada una con su `code` (`order_not_found` o `store_unavailable`) y su `detail`. Lo
    demás (otras órdenes, stock, carrito) se restaura igual. Si MongoDB no responde en una orden,
    las siguientes se dan por fallidas sin volver a consultarlo: cada consulta espera hasta 2 s, y
-   en serie varias pasarían el heartbeat. El panel reintenta cada orden fallida con `subscribe`
-   (la conexión ya tiene suscripciones, así que no con `resume`) y lee su línea de tiempo por REST:
-   de esas órdenes no se reenvía nada.
+   en serie atrasarían `resumed` y el `pong` que espera el panel, que lo haría reconectar. El
+   panel reintenta cada orden fallida con `subscribe` (si se restauró otra suscripción, la conexión
+   ya no acepta `resume`; si fallaron todas, puede volver a enviar `resume`) y lee su línea de
+   tiempo por REST: de esas órdenes no se reenvía nada.
 3. Sin ceder el control entre medio, busca en los eventos recientes que leyó la instancia los
    posteriores a `event_id` que van a las suscripciones restauradas, activa esas suscripciones y
    encola `resumed` seguido del **estado de lo que cambió**, en el orden en que se publicó:
@@ -147,8 +148,13 @@ también. Sin `channel`, reenvía solo lo posterior a `event_id`.
    - de cada orden, todos sus eventos: son su línea de tiempo (una orden tiene a lo sumo unos 8).
 
    Si el último aviso de un SKU no se puede armar (al evento le falta un dato), se reenvía el
-   anterior que sí. Lo que llega después va detrás. Así nada se pierde, y el último mensaje que
-   recibe el cliente es su nuevo cursor.
+   anterior que sí: es lo mismo que habría recibido conectado, porque en vivo ese aviso tampoco se
+   envía. Lo que llega después va detrás. Así nada se pierde, y el último mensaje que recibe el
+   cliente es su nuevo cursor.
+
+   El canal `stock` es estado, no historial: el `event` de `StockAdjusted` reenviado trae el
+   `available` y el `on_hand` vigentes, pero su `change` es solo el del último ajuste. Los
+   movimientos intermedios se leen por REST.
 4. `resumed` dice si la reanudación fue completa:
    - `complete: true`: `replayed` mensajes siguen a `resumed` y el panel no necesita volver a leer
      nada por REST (salvo las órdenes de `failed`).
@@ -165,8 +171,8 @@ también. Sin `channel`, reenvía solo lo posterior a `event_id`.
   anterior. Entre el corte y el momento en que la instancia lo detecta (al instante si se cierra
   el socket; hasta el heartbeat de AMQP si la red queda colgada) aún responde `complete: true`;
 - tendría que reenviar más de **50** mensajes ya compactados. Con un carrito, el stock y unas
-  pocas órdenes, 50 cubre un corte de minutos con actividad normal (cada SKU cuenta a lo sumo dos
-  veces, por cambiado que esté). Pasado eso, el cliente tiene muchas cosas desactualizadas a la
+  pocas órdenes, 50 cubre un corte de minutos con actividad normal (cada SKU cuenta a lo sumo tres
+  veces, por cambiado que esté: el `event` de `stock`, `stock_changed` y `price_changed`). Pasado eso, el cliente tiene muchas cosas desactualizadas a la
   vez, y leerlas por REST (el carrito, el catálogo y las órdenes, una petición cada uno) cuesta
   menos y deja la vista coherente de una vez, en lugar de decenas de avisos sueltos. También
   queda lejos del tope de 500 mensajes pendientes, para que el reenvío nunca cierre la conexión
@@ -189,8 +195,17 @@ cliente no interviene. El servidor no envía un mensaje por segundo.
   - el `event` de `OrderCreated` por la conexión en vivo, calculado al enviarlo (también si se
     reenvía en un `resume`).
 
-  Una respuesta repetida con la misma `Idempotency-Key` lo calcula de nuevo: no repite el de la
-  primera vez.
+  Una respuesta repetida con la misma `Idempotency-Key` es la guardada al crear la orden: la
+  describe como se creó, aunque ya esté pagada o cancelada, así que trae `seconds_left: null`. El
+  estado y la cuenta salen de `GET /orders/{id}`.
+
+  Para suscribirse a una orden, la auditoría ya debe tener su `OrderCreated`; por eso es de
+  esperar que por `/ws` llegue sobre todo en reenvíos de `resume`, y que la fuente habitual sea
+  REST. Las dos fuentes son servidores distintos: se asume que sus relojes están sincronizados
+  (por ejemplo con NTP en el despliegue), y el panel toma el último valor recibido.
+- **Reenvíos:** si en un mismo reenvío llegan `OrderCreated` y después `OrderPaid` u
+  `OrderCancelled`, el panel aplica toda la línea de tiempo antes de mostrar la cuenta: la orden
+  ya no está pendiente y no hay cuenta que mostrar.
 - **Cómo cuenta el panel:** al recibir `seconds_left` guarda `performance.now()` y muestra
   `seconds_left - (performance.now() - entonces) / 1000`. `performance.now()` es un reloj
   monótono: no salta si el usuario o el sistema cambian la hora del equipo.

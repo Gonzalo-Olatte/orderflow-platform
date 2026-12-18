@@ -379,8 +379,7 @@ class Pong(_ServerMessage):
     type: Literal["pong"] = "pong"
     id: str | None
     server_time: datetime = Field(
-        description="Hora del servidor, para corregir el reloj del navegador en las cuentas "
-        "regresivas"
+        description="Hora del servidor, para diagnóstico; las cuentas regresivas usan seconds_left"
     )
 
 

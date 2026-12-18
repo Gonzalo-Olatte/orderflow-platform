@@ -277,7 +277,8 @@ class LiveConnection:
         )
         try:
             replay = self._compacted(
-                self._hub.missed(message.event_id, channels, received_on=message.received_on())
+                self._hub.missed(message.event_id, channels, received_on=message.received_on()),
+                self._settings.max_replay,
             )
             if len(replay) > self._settings.max_replay:
                 raise ResumeUnavailableError(
@@ -310,7 +311,7 @@ class LiveConnection:
         """Las suscripciones que se pueden restaurar y las órdenes que no, con su error.
 
         Con MongoDB caído, las órdenes que siguen fallan sin consultarlo: cada consulta espera
-        hasta su tope y, en serie, varias superarían el heartbeat.
+        hasta su tope y, en serie, atrasarían ``resumed`` y el ``pong`` que espera el panel.
         """
         restored: list[Subscription] = []
         failed: list[tuple[Subscription, ProtocolError]] = []
@@ -330,9 +331,12 @@ class LiveConnection:
             restored.append(subscription)
         return restored, failed
 
-    def _compacted(self, missed: list[tuple[Channel, AuditEvent]]) -> list[str]:
+    def _compacted(self, missed: list[tuple[Channel, AuditEvent]], limit: int) -> list[str]:
         """Los mensajes a reenviar: de cada SKU, solo el último de cada tipo que se pueda avisar;
-        de cada orden, todos sus eventos. En el orden en que se publicaron."""
+        de cada orden, todos sus eventos. En el orden en que se publicaron.
+
+        Deja de armar mensajes al pasar ``limit``: con más, no se reenvía nada.
+        """
         kept: list[str] = []
         superseded: set[tuple[Channel, str, str]] = set()
         for channel, event in reversed(missed):
@@ -345,6 +349,8 @@ class LiveConnection:
             if key is not None:
                 superseded.add(key)
             kept.append(text)
+            if len(kept) > limit:
+                break
         kept.reverse()
         return kept
 

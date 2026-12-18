@@ -109,13 +109,17 @@ class OrderOut(BaseModel):
         description="PAYMENT_REJECTED, PAYMENT_EXPIRED, CUSTOMER o STORE, si se canceló",
     )
 
+    replayed: bool = Field(default=False, exclude=True)
+
     @computed_field(  # type: ignore[prop-decorator]
         description="Segundos que quedan para pagar, calculados al responder; null si la orden "
-        "no está en PENDING_PAYMENT. El panel cuenta hacia atrás desde aquí"
+        "no está en PENDING_PAYMENT o si es la respuesta guardada de una Idempotency-Key "
+        "repetida (describe la orden al crearse: leer GET /orders/{id}). El panel cuenta hacia "
+        "atrás desde aquí"
     )
     @property
     def seconds_left(self) -> int | None:
-        if self.status != "PENDING_PAYMENT":
+        if self.replayed or self.status != "PENDING_PAYMENT":
             return None
         return seconds_until(self.pay_until)
 
