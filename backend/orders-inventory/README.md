@@ -109,8 +109,8 @@ moneda y existencias), así la API no conoce los agregados:
 ### Una sola moneda por tenant
 
 Cada tenant (la tienda) vende en una sola moneda y un producto nunca cambia de moneda. La regla
-vive en el dominio y se exige en cada lugar donde podría romperse, siempre con
-`CurrencyMismatchError` (422) y sin cambiar nada:
+vive en el dominio y se exige en cada lugar donde podría romperse, con `CurrencyMismatchError`
+(422) y sin cambiar nada:
 
 | Dónde | Qué impide |
 |---|---|
@@ -119,8 +119,12 @@ vive en el dominio y se exige en cada lugar donde podría romperse, siempre con
 | `Product.change_price` | Pasar un producto a otra moneda. |
 | `Cart.add_item` y `Cart.accept_price` | Que un producto ya agregado cambie de moneda dentro del carrito. |
 
-La moneda del tenant de la instalación sale de `TENANT_CURRENCY` (CLP si falta; un código inválido
-detiene el arranque) y se elige al instalar. El constructor de `Product` no la comprueba, para que
+Un carrito o una orden con productos de dos monedas también se rechaza (422), con
+`InvalidCartError` o `InvalidOrderError`.
+
+La moneda del tenant de la instalación sale de `TENANT_CURRENCY` (CLP si falta; un código que no
+existe en ISO 4217 detiene el arranque) y se elige al instalar. Los productos de ejemplo de
+`make seed` están en CLP: en una tienda con otra moneda no carga ninguno y lo avisa. El constructor de `Product` no la comprueba, para que
 todo producto guardado se pueda leer. Por eso, si se edita la variable con productos ya cargados,
 ellos conservan su moneda y solo las altas nuevas usan la otra: la moneda todavía no se guarda en
 la base de datos.

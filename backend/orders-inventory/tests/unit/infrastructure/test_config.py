@@ -95,8 +95,9 @@ def test_the_tenant_currency_is_read_from_the_environment(monkeypatch):
     assert tenant() == Tenant("PEN")
 
 
-def test_an_invalid_tenant_currency_stops_the_start():
+@pytest.mark.parametrize("raw", ["pesos", "CPL"])
+def test_an_invalid_tenant_currency_stops_the_start(raw):
     with pytest.raises(
-        OrderPolicyConfigError, match="TENANT_CURRENCY no es un código de moneda ISO 4217: 'pesos'"
+        OrderPolicyConfigError, match=f"TENANT_CURRENCY no es un código de moneda ISO 4217: '{raw}'"
     ):
-        tenant({"TENANT_CURRENCY": "pesos"})
+        tenant({"TENANT_CURRENCY": raw})

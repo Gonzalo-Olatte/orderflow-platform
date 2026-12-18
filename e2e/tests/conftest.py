@@ -60,6 +60,7 @@ def infra() -> dict[str, str]:
     for name, value in DEFAULTS.items():
         if not env.get(name, "").strip():
             env[name] = value
+    env["TENANT_CURRENCY"] = "CLP"  # la de los productos de estas pruebas
     return env
 
 

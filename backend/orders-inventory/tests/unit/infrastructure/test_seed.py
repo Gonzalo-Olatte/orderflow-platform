@@ -1,5 +1,7 @@
 """Seed de datos de ejemplo sobre la unidad de trabajo en memoria."""
 
+import pytest
+
 from orders_inventory.application.use_cases.products import (
     AdjustStock,
     ChangePrice,
@@ -119,3 +121,21 @@ def test_main_seeds_postgres_and_prints_a_summary(monkeypatch, capsys):
         "  + TSH-001",
         "  = MUG-003",
     ]
+
+
+def test_main_explains_that_the_catalog_needs_a_clp_store(monkeypatch):
+    engine, store = FakeEngine(), InMemoryStore()
+    monkeypatch.setattr(module, "configure_logging", lambda: None)
+    monkeypatch.setattr(module, "create_database_engine", lambda: engine)
+    monkeypatch.setattr(module, "SqlAlchemyUnitOfWork", lambda _: InMemoryUnitOfWork(store))
+    monkeypatch.setenv("TENANT_CURRENCY", "USD")
+
+    with pytest.raises(SystemExit) as stop:
+        module.main()
+
+    assert stop.value.code == (
+        "Seed: los productos de ejemplo están en CLP. "
+        "La tienda vende solo en USD: no admite precios en CLP."
+    )
+    assert store.products == {}
+    assert engine.disposed

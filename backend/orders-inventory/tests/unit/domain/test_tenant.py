@@ -25,6 +25,12 @@ def test_rejects_an_invalid_currency(currency):
         Tenant(currency)
 
 
+@pytest.mark.parametrize("currency", ["CPL", "XYZ"])
+def test_rejects_a_currency_that_does_not_exist(currency):
+    with raises_exactly(InvalidMoneyError, f"La moneda {currency} no existe en ISO 4217"):
+        Tenant(currency)
+
+
 def test_its_currency_cannot_be_changed():
     tenant = Tenant("CLP")
     with pytest.raises(dataclasses.FrozenInstanceError):
