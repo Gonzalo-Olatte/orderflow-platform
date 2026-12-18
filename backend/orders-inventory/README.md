@@ -297,6 +297,16 @@ Cada ítem guarda el precio que vio el cliente. `checkout_cart` es todo o nada y
 Un carrito vencido responde siempre `CartExpiredError`, tanto si sigue `ACTIVE` con el plazo
 cumplido como si ya se cerró como `EXPIRED`.
 
+### Tiempo restante (`seconds_left`)
+
+Toda respuesta con un carrito o una orden trae `seconds_left`: los segundos enteros que faltan
+para que venza el carrito (`null` si ya se compró) o el plazo de pago de la orden (`null` si ya no
+está en `PENDING_PAYMENT`), calculados al responder y nunca negativos. También una respuesta
+repetida con la misma `Idempotency-Key`, que no devuelve el valor de la primera vez. El panel
+cuenta hacia atrás desde ahí con un reloj monótono y, al recargar o volver a la pestaña, lo vuelve
+a pedir: la hora del equipo del cliente no interviene. El vencimiento real lo sigue decidiendo el
+servidor (carrito vencido: 410; orden impaga: el job de vencimiento).
+
 ## Ciclo de vida de la orden
 
 Pensado para una tienda online en Chile. Los plazos viven en `OrderPolicy` (configurable por

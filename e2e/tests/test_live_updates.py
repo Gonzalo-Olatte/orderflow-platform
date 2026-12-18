@@ -4,7 +4,8 @@ Un cliente WebSocket real conectado a ``/ws`` de audit-catalog recibe lo que hac
 por su API y su job de vencimiento, a través del outbox, el relay y RabbitMQ:
 
 - ``price_changed`` y ``stock_changed`` de un SKU de su carrito (y nada de otro SKU).
-- ``OrderCancelled`` con motivo ``PAYMENT_EXPIRED`` por el canal de la orden cuando vence sin pago.
+- ``OrderCancelled`` con motivo ``PAYMENT_EXPIRED`` por el canal de la orden cuando vence sin pago,
+  y ``seconds_left`` de la orden por REST (el plazo al crearla; ``null`` una vez cancelada).
 
 El plazo de pago es de 1 minuto (el mínimo que admite la configuración), así que la prueba espera
 a que venza de verdad: el job corre cada segundo.
@@ -116,6 +117,8 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
             )
             assert created.status == 201, created.body
             order_id, pay_until = created.body["order_id"], created.body["pay_until"]
+            # El servidor dice cuánto falta (ventana de 1 minuto): el panel cuenta desde aquí.
+            assert 0 < created.body["seconds_left"] <= 60
             subscribe_order(ws, order_id)
 
             deadline = time.monotonic() + EXPIRY_SECONDS
@@ -138,4 +141,7 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
             )
             pong = ask(ws, {"type": "ping"})
             assert pong["type"] == "pong"
+            # Al recargar, el panel relee la orden: ya no hay cuenta regresiva.
+            read = http("GET", f"{stack.orders_url}/orders/{order_id}")
+            assert (read.body["status"], read.body["seconds_left"]) == ("CANCELLED", None)
             assert datetime.fromisoformat(pong["server_time"]).tzinfo is not None

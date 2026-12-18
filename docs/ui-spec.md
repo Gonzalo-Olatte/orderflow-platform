@@ -293,8 +293,10 @@ se mantiene.
 ### 5.2 Carrito (`/carrito`)
 
 - Muestra productos, cantidades, subtotales, total y la cuenta regresiva del carrito
-  ("Tu carrito vence en 1 h 42 min"), calculada en el navegador desde `expires_at` y resincronizada
-  con cada respuesta de la API o evento en vivo. Bajo 10 minutos la cuenta pasa a `warning`.
+  ("Tu carrito vence en 1 h 42 min"), contada en el navegador desde `seconds_left` (lo calcula el
+  servidor en cada respuesta del carrito) con el reloj monótono `performance.now()`, nunca con la
+  hora del equipo. Se retoma con cada respuesta de la API, al recargar y al volver a la pestaña
+  (`visibilitychange`), releyendo el carrito. Bajo 10 minutos la cuenta pasa a `warning`.
 - **Cambio de precio** (`price_change` del ítem): aviso sobre el producto con el precio anterior y el
   nuevo, con estos textos exactos:
   - Subida: _"El precio de Polera subió de $10.000 a $12.000 desde que la agregaste. Acéptalo para
@@ -355,8 +357,10 @@ se mantiene.
 
 ### 5.5 Órdenes: detalle (`/ordenes/:id`)
 
-- Cabecera: número de orden, insignia de estado, total, y según el estado "Pagar antes de" (cuenta
-  regresiva desde `pay_until`) o "Retracto hasta", en hora del tenant. `retract_until` es la
+- Cabecera: número de orden, insignia de estado, total, y según el estado "Pagar antes de" (la hora
+  de `pay_until` en hora del tenant, con la cuenta regresiva contada desde `seconds_left` como en
+  §5.2; al llegar a 0 muestra "Venciendo…" hasta que llega `OrderCancelled` o la relectura) o
+  "Retracto hasta", en hora del tenant. `retract_until` es la
   medianoche que cierra el último día del plazo: se muestra como ese último día ("Retracto hasta el
   22-12-2026, 23:59"), nunca como "23-12-2026 00:00".
 - Líneas con precio unitario congelado y subtotal; datos de pago (`payment_ref`), de despacho
