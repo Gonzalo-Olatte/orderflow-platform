@@ -8,8 +8,8 @@ del producto, aunque el cliente haya visto otro antes. Si alguna línea no tiene
 reserva nada (todo o nada).
 
 La creación exige una ``Idempotency-Key`` (ver ``application.idempotency``): antes de bloquear
-productos se toma la clave; si ya tiene una respuesta guardada, se devuelve esa misma (o se
-rechaza si el cuerpo es otro) sin crear otra orden. La clave se guarda en la misma transacción
+productos se toma la clave; si ya se usó, se devuelve la misma orden con su estado actual (o se
+rechaza si el cuerpo es otro) sin crear otra. La clave se guarda en la misma transacción
 que la orden.
 
 ``cancel_order`` bloquea primero la orden y después sus productos (en el mismo orden por SKU):
@@ -116,8 +116,8 @@ class OrderView:
     son opcionales: las respuestas guardadas con una ``Idempotency-Key`` antes de que
     existieran se siguen leyendo sin ellos.
 
-    ``replayed`` marca la respuesta guardada que se devuelve al repetir una clave: describe la
-    orden como se creó, no como está ahora, así que no sirve para la cuenta regresiva.
+    ``replayed`` marca la respuesta a una ``Idempotency-Key`` repetida (la API lo indica con el
+    encabezado ``Idempotent-Replayed``).
     """
 
     order_id: str
@@ -201,13 +201,22 @@ def _optional_moment(raw: str | None) -> datetime | None:
     return None if raw is None else datetime.fromisoformat(raw)
 
 
-def replay(stored: IdempotencyRecord, body_hash: str) -> OrderView:
-    """La orden guardada con la clave; con otro cuerpo, ``IdempotencyKeyReusedError``."""
+def replay(uow: UnitOfWork, stored: IdempotencyRecord, body_hash: str) -> OrderView:
+    """La orden creada con la clave, como está ahora; con otro cuerpo, error de clave reusada.
+
+    No crea otra orden ni toca el stock. Responde con el estado actual (pagada, cancelada…) para
+    que el cliente no muestre una orden pendiente que ya no lo está. La clave se guarda en la misma
+    transacción que su orden (``order_id`` con clave foránea), así que la orden siempre existe;
+    si no, ``OrderNotFoundError`` antes que una cuenta regresiva desde datos viejos.
+    """
     if stored.request_hash != body_hash:
         raise IdempotencyKeyReusedError(
             f"La clave de idempotencia {stored.key} ya se usó con otro cuerpo"
         )
-    return replace(OrderView.from_json(stored.response_body), replayed=True)
+    order = None if stored.order_id is None else uow.orders.get(OrderId.parse(stored.order_id))
+    if order is None:
+        raise OrderNotFoundError(f"La clave de idempotencia {stored.key} no tiene una orden")
+    return replace(OrderView.of(order), replayed=True)
 
 
 @logged_use_case("create_order")
@@ -217,7 +226,8 @@ def create_order(
     """Crea la orden en PENDING_PAYMENT con su stock reservado hasta ``now + payment_window``.
 
     ``policy`` llega desde la configuración (``infrastructure.config.order_policy``). Con una
-    clave ya usada devuelve la respuesta guardada, sin bloquear productos ni crear otra orden.
+    clave ya usada devuelve la misma orden con su estado actual, sin bloquear productos ni crear
+    otra.
     """
     key = validated_key(command.idempotency_key)
     items = [(Sku(item.sku), Quantity(item.quantity)) for item in command.items]
@@ -225,7 +235,7 @@ def create_order(
     with uow:
         stored = uow.idempotency_keys.claim(key)
         if stored is not None:
-            return replay(stored, body_hash)
+            return replay(uow, stored, body_hash)
         products = uow.products.get_many_for_update(sku for sku, _ in items)
         order = place_order(OrderId.new(), items, products, clock(), policy)
         view = OrderView.of(order)
@@ -240,7 +250,7 @@ def create_order(
             stored = uow.idempotency_keys.claim(key)
             if stored is None:
                 raise
-            return replay(stored, body_hash)
+            return replay(uow, stored, body_hash)
     return view
 
 

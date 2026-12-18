@@ -563,9 +563,10 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   conexión (la orden no se puede validar), y un `resume` restaura todo lo demás y lista esas
   órdenes en `failed`; el canal `stock`, el carrito, el `ping` y la entrega de eventos siguen
   funcionando, porque no pasan por MongoDB.
-- **Cuentas regresivas:** el `event` de `OrderCreated` trae `seconds_left`, los segundos que
-  quedan para pagar calculados al enviarlo; el panel cuenta hacia atrás desde ahí con un reloj
-  monótono (detalle en `docs/live-protocol.md`).
+- **Cuentas regresivas:** el tiempo restante no viaja por la conexión en vivo; sale de
+  `seconds_left` en las respuestas REST de orders-inventory. `OrderPaid` y `OrderCancelled`
+  (`PAYMENT_EXPIRED`) por el canal de la orden detienen la cuenta (detalle en
+  `docs/live-protocol.md`).
 - **Con RabbitMQ caído:** la conexión sigue abierta y responde. La instancia registra
   `live.feed.unavailable` y vuelve a conectar con una espera que se duplica de 1 a 30 s
   (`live.feed.ready` al lograrlo). Los eventos publicados durante la caída no le llegan: olvida su

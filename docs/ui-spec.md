@@ -451,7 +451,8 @@ orden, el carrito a los SKU de sus productos (3.9).
 2. "Crear orden" envía `POST /orders` con esa clave y deshabilita el botón ("Creando…").
 3. Si el resultado no se conoce (corte de red, timeout de 15 s o 5xx), el panel reintenta hasta 3
    veces con **la misma clave y el mismo cuerpo**; la API devuelve la orden ya creada si el primer
-   intento sí llegó. El usuario ve una sola orden.
+   intento sí llegó, con su estado actual y `Idempotent-Replayed: true`. El usuario ve una sola
+   orden.
 4. Si tras los reintentos el resultado sigue sin conocerse, el formulario **queda bloqueado** con
    "No sabemos si la orden se creó" y el único botón "Reintentar" (misma clave y mismo cuerpo). La
    clave y el cuerpo se guardan en el navegador para reintentar aunque se recargue la página.

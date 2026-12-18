@@ -71,8 +71,7 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
 {"type": "event", "channel": "stock", "order_id": null, "event": {
   "event_id": "42c84aa6-0703-4839-8c1c-81c5b872026c", "event_type": "StockAdjusted", "event_version": 1,
   "aggregate_id": "TSH-001", "position": 812, "occurred_at": "2026-12-17T18:42:46.413994Z",
-  "correlation_id": "c0a8…", "payload": {"sku": "TSH-001", "change": 5, "on_hand": 25, "reserved": 3, "available": 22}},
- "seconds_left": null}
+  "correlation_id": "c0a8…", "payload": {"sku": "TSH-001", "change": 5, "on_hand": 25, "reserved": 3, "available": 22}}}
 {"type": "price_changed", "sku": "TSH-001", "event_id": "9e1d…", "position": 813,
  "occurred_at": "2026-12-17T18:43:10.002110Z", "old_price": "10000", "old_currency": "CLP",
  "new_price": "12000", "new_currency": "CLP"}
@@ -86,9 +85,7 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
 
 - `event` trae los mismos campos que la línea de tiempo REST salvo `recorded_at`: el evento se
   reenvía al llegar a RabbitMQ, sin esperar a que la auditoría lo guarde. `aggregate_id` es la
-  orden o, en `StockAdjusted`, el SKU. `seconds_left` solo tiene valor en `OrderCreated`: los
-  segundos que quedan para pagar, calculados al enviar el mensaje (ver
-  [Cuentas regresivas](#cuentas-regresivas)); en los demás eventos es `null`.
+  orden o, en `StockAdjusted`, el SKU.
 - `price_changed` sale de `ProductPriceChanged` y `stock_changed` de `StockAdjusted`. `available`
   es lo disponible para nuevas órdenes; el panel compara con la cantidad del carrito (la conoce él,
   no el servidor) y avisa si ya no alcanza (spec de UI §5.2). Un cliente suscrito al stock y a un
@@ -99,7 +96,7 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
   `event`; `cart` en los avisos del carrito), para reanudar.
 - Un mismo evento puede llegar también por REST: el panel descarta por `event_id` lo que ya tiene.
 - `pong` trae `server_time`, la hora del servidor. Sirve para diagnóstico; las cuentas regresivas
-  no dependen de ella (usan `seconds_left`).
+  no dependen de ella (usan `seconds_left` de la API REST).
 
 ### Códigos de error
 
@@ -184,28 +181,24 @@ Por qué funciona en cualquier instancia y no se usa `position`: está en el
 ## Cuentas regresivas
 
 Las dibuja el navegador, pero **cuánto falta lo dice el servidor**: el reloj del equipo del
-cliente no interviene. El servidor no envía un mensaje por segundo.
+cliente no interviene. El servidor no envía un mensaje por segundo, y la conexión en vivo no
+envía el tiempo: su única fuente es la API REST de orders-inventory.
 
 - **`seconds_left`:** segundos enteros que faltan, calculados por el servidor en el momento de
   responder, nunca negativos. Lo traen:
   - toda respuesta de orders-inventory con una orden (`POST /orders`, `GET /orders/{id}`, pago,
     cancelación…): lo que falta para pagar; `null` si la orden ya no está en `PENDING_PAYMENT`;
   - toda respuesta con un carrito (`GET /carts/{id}` y las que lo modifican): lo que falta para
-    que venza por inactividad (2 h desde el último cambio); `null` si ya se compró;
-  - el `event` de `OrderCreated` por la conexión en vivo, calculado al enviarlo (también si se
-    reenvía en un `resume`).
+    que venza por inactividad (2 h desde el último cambio); `null` si ya se compró.
 
-  Una respuesta repetida con la misma `Idempotency-Key` es la guardada al crear la orden: la
-  describe como se creó, aunque ya esté pagada o cancelada, así que trae `seconds_left: null`. El
-  estado y la cuenta salen de `GET /orders/{id}`.
+  El reintento con la misma `Idempotency-Key` responde la misma orden con su estado actual (y
+  `Idempotent-Replayed: true`), así que su `seconds_left` también es el de ahora.
 
-  Para suscribirse a una orden, la auditoría ya debe tener su `OrderCreated`; por eso es de
-  esperar que por `/ws` llegue sobre todo en reenvíos de `resume`, y que la fuente habitual sea
-  REST. Las dos fuentes son servidores distintos: se asume que sus relojes están sincronizados
-  (por ejemplo con NTP en el despliegue), y el panel toma el último valor recibido.
-- **Reenvíos:** si en un mismo reenvío llegan `OrderCreated` y después `OrderPaid` u
-  `OrderCancelled`, el panel aplica toda la línea de tiempo antes de mostrar la cuenta: la orden
-  ya no está pendiente y no hay cuenta que mostrar.
+  Por qué no viaja por `/ws`: para suscribirse a una orden la auditoría ya debe tener su
+  `OrderCreated`, así que ese evento casi nunca llegaría en vivo, y lo calcularía otro servidor con
+  su propio reloj. Una sola fuente evita que la cuenta salte entre dos valores.
+- **Eventos de la orden:** `OrderPaid` u `OrderCancelled` por la conexión en vivo detienen la
+  cuenta: la orden ya no está pendiente.
 - **Cómo cuenta el panel:** al recibir `seconds_left` guarda `performance.now()` y muestra
   `seconds_left - (performance.now() - entonces) / 1000`. `performance.now()` es un reloj
   monótono: no salta si el usuario o el sistema cambian la hora del equipo.

@@ -33,26 +33,47 @@ IdempotencyKey = Annotated[
     ),
 ]
 
+REPLAYED_HEADER = "Idempotent-Replayed"
+REPLAYED = {
+    REPLAYED_HEADER: {
+        "description": "true cuando la clave ya se había usado: la orden es la de entonces, "
+        "con su estado actual, y no se creó otra",
+        "schema": {"type": "string", "enum": ["true"]},
+    }
+}
+
+
+def answered(view: orders.OrderView, response: Response) -> orders.OrderView:
+    """Marca con ``Idempotent-Replayed`` la respuesta a una clave repetida."""
+    if view.replayed:
+        response.headers[REPLAYED_HEADER] = "true"
+    return view
+
 
 @router.post(
     "",
     status_code=orders.ORDER_CREATED,
     response_model=OrderOut,
-    responses=error_responses(400, 404, 409, 422),
+    responses={**error_responses(400, 404, 409, 422), 201: {"headers": REPLAYED}},
 )
 def create_order(
-    body: OrderIn, request: Request, uow: Uow, idempotency_key: IdempotencyKey = None
+    body: OrderIn,
+    request: Request,
+    response: Response,
+    uow: Uow,
+    idempotency_key: IdempotencyKey = None,
 ) -> orders.OrderView:
     """Crea la orden en PENDING_PAYMENT y reserva su stock (todo o nada).
 
     400 sin ``Idempotency-Key``; 404 si un SKU no existe; 409 si falta stock (nada se
-    reserva); 422 si la clave ya se usó con otro cuerpo.
+    reserva); 422 si la clave ya se usó con otro cuerpo. Con una clave ya usada responde la
+    misma orden con su estado actual y el encabezado ``Idempotent-Replayed: true``.
     """
     command = orders.CreateOrder(
         idempotency_key=idempotency_key or "",
         items=[orders.OrderItem(sku=item.sku, quantity=item.quantity) for item in body.items],
     )
-    return orders.create_order(uow, command, request.app.state.order_policy)
+    return answered(orders.create_order(uow, command, request.app.state.order_policy), response)
 
 
 @router.get("/{order_id}", response_model=OrderOut, responses=error_responses(404, 422))

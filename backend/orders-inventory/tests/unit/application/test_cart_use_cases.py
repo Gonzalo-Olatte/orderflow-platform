@@ -397,11 +397,13 @@ def test_if_another_checkout_saved_the_key_first_its_order_is_returned(store, mo
     cart_id = filled(other)
     store.carts.update(copy.deepcopy(other.carts))
     winner = buy(other, cart_id)
+    store.orders.update(copy.deepcopy(other.orders))  # la orden que confirmó la otra petición
     racing = stored_meanwhile(store, other.idempotency_keys["compra-1"])
     monkeypatch.setattr(fakes, "InMemoryIdempotencyKeyRepository", racing)
 
-    assert buy(store, cart_id) == winner
-    assert store.orders == {}
+    again = buy(store, cart_id)
+    assert (again, again.replayed) == (winner, True)
+    assert list(store.orders) == list(other.orders)  # no creó otra
     assert stock(store)["TSH-001"] == (5, 0)
 
 

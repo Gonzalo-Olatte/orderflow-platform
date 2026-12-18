@@ -6,7 +6,7 @@ import queue
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -774,22 +774,3 @@ def test_exactly_the_limit_is_replayed_and_one_more_is_not(changed, complete):
         current.feed.events.join()
         reply = ask(ws, resume(seen.event_id, STOCK_SUB))
         assert (reply["complete"], reply["replayed"]) == (complete, changed if complete else 0)
-
-
-def test_a_replayed_order_created_carries_the_seconds_left_at_replay_time(server):
-    pay_until = datetime.now(UTC) + timedelta(seconds=600)
-    seen = event("OrderCreated")
-    created = event("OrderCreated", payload={"pay_until": pay_until.isoformat()})
-    server.feed.events.put(seen)
-    server.feed.events.put(created)
-    server.feed.events.join()
-    with server.connect() as ws:
-        before = datetime.now(UTC)
-        reply = ask(ws, resume(seen.event_id, ORDER_SUB))
-        after = datetime.now(UTC)
-        assert (reply["complete"], reply["replayed"]) == (True, 1)
-        replayed = ws.receive_json()
-        # Calculado al reenviarlo: lo que falta ahora, no un valor guardado.
-        assert replayed["event"]["event_id"] == str(created.event_id)
-        latest, earliest = (int((pay_until - at).total_seconds()) for at in (after, before))
-        assert latest <= replayed["seconds_left"] <= earliest

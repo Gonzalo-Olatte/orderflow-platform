@@ -338,11 +338,6 @@ class EventMessage(_ServerMessage):
     channel: ChannelKind
     order_id: str | None
     event: LiveEvent
-    seconds_left: int | None = Field(
-        description="En OrderCreated, los segundos que quedan para pagar, calculados al enviar el "
-        "mensaje (nunca negativos); null en los demás. El panel cuenta hacia atrás desde aquí "
-        "con un reloj monótono"
-    )
 
 
 class _CartMessage(_ServerMessage):
@@ -379,7 +374,8 @@ class Pong(_ServerMessage):
     type: Literal["pong"] = "pong"
     id: str | None
     server_time: datetime = Field(
-        description="Hora del servidor, para diagnóstico; las cuentas regresivas usan seconds_left"
+        description="Hora del servidor, para diagnóstico; las cuentas regresivas usan "
+        "seconds_left de la API REST"
     )
 
 
@@ -424,25 +420,8 @@ def error(problem: ProtocolError) -> str:
     return ErrorMessage(code=problem.code, detail=problem.detail, id=problem.request_id).to_json()
 
 
-def seconds_left(event: AuditEvent, now: datetime | None = None) -> int | None:
-    """Lo que falta del plazo de pago de un ``OrderCreated``; ``None`` en otros eventos o si su
-    ``pay_until`` no es un instante con zona horaria."""
-    if event.event_type != "OrderCreated":
-        return None
-    raw = event.payload.get("pay_until")
-    try:
-        pay_until = datetime.fromisoformat(raw) if isinstance(raw, str) else None
-    except ValueError:
-        return None
-    if pay_until is None or pay_until.utcoffset() is None:
-        return None
-    remaining = (pay_until - (now or datetime.now(UTC))).total_seconds()
-    return max(0, int(remaining))
-
-
-def event_message(channel: Channel, event: AuditEvent, now: datetime | None = None) -> str:
+def event_message(channel: Channel, event: AuditEvent) -> str:
     return EventMessage(
-        seconds_left=seconds_left(event, now),
         channel=channel.kind,
         order_id=channel.order_id,
         event=LiveEvent(

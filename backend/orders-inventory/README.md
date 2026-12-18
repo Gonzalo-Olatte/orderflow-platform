@@ -146,8 +146,11 @@ Cada creación lleva una clave del cliente (`CreateOrder.idempotency_key`; la AP
 toma del header `Idempotency-Key`). Debe tener de 1 a 255 caracteres ASCII visibles, sin espacios;
 si no, `InvalidIdempotencyKeyError`.
 
-- **Misma clave y mismo cuerpo:** devuelve la respuesta guardada, idéntica, sin bloquear productos
-  ni crear otra orden. Sirve para reintentar sin miedo cuando se cortó la red.
+- **Misma clave y mismo cuerpo:** devuelve la misma orden con su estado actual (pendiente con el
+  tiempo que le queda, pagada, cancelada…) y el header `Idempotent-Replayed: true`, sin bloquear
+  productos ni crear otra orden. Sirve para reintentar sin miedo cuando se cortó la red, y el
+  cliente nunca ve como pendiente una orden que ya no lo está. Responde 201 como la primera vez: el
+  header distingue el reintento de una orden nueva.
 - **Misma clave con otro cuerpo:** `IdempotencyKeyReusedError` (422 en la 2.7) y nada cambia. El
   cuerpo se compara por su SHA-256 canónico: el orden de los campos no importa, el de las líneas sí.
 - **Un intento que falló** (por ejemplo, sin stock) no guarda la clave: repetirlo lo vuelve a intentar.
@@ -158,7 +161,7 @@ mismo commit que la orden, su reserva y `OrderCreated`. Antes de bloquear produc
 petición esperan al primero y luego leen su respuesta (con READ COMMITTED cada sentencia ve lo ya
 confirmado), en vez de competir por el stock. La clave primaria de la tabla es el respaldo final:
 si aun así llegara un duplicado, el commit falla con `DuplicateAggregateError` y el caso de uso
-devuelve la respuesta guardada.
+responde con la orden de la otra petición, como en un reintento.
 
 ## Cancelar una orden
 
@@ -301,12 +304,11 @@ cumplido como si ya se cerró como `EXPIRED`.
 
 Toda respuesta con un carrito o una orden trae `seconds_left`: los segundos enteros que faltan
 para que venza el carrito (`null` si ya se compró) o el plazo de pago de la orden (`null` si ya no
-está en `PENDING_PAYMENT`), calculados al responder y nunca negativos. La respuesta repetida con
-la misma `Idempotency-Key` es la guardada al crear la orden y trae `seconds_left: null`: describe
-la orden como se creó, aunque ya esté pagada o cancelada; el estado vigente sale de
-`GET /orders/{id}`. El panel
-cuenta hacia atrás desde ahí con un reloj monótono y, al recargar o volver a la pestaña, lo vuelve
-a pedir: la hora del equipo del cliente no interviene. El vencimiento real lo sigue decidiendo el
+está en `PENDING_PAYMENT`), calculados al responder y nunca negativos. También el reintento con
+la misma `Idempotency-Key`, que responde con el estado actual de la orden. Es la única fuente de
+la cuenta regresiva: la conexión en vivo no la envía. El panel cuenta hacia atrás desde ahí con un
+reloj monótono y, al recargar o volver a la pestaña, lo vuelve a pedir: la hora del equipo del
+cliente no interviene. El vencimiento real lo sigue decidiendo el
 servidor (carrito vencido: 410; orden impaga: el job de vencimiento).
 
 ## Ciclo de vida de la orden

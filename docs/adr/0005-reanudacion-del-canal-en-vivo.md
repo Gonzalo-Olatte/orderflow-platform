@@ -54,8 +54,10 @@ las instancias, el mismo `event_id` sirve en cualquiera de ellas.
   MongoDB caído, las órdenes siguientes no se consultan, para no sumar esperas de 2 s que atrasarían
   `resumed` y el `pong` que espera el panel.
 - **El tiempo restante lo calcula el servidor.** Las cuentas regresivas (plazo de pago y
-  vencimiento del carrito) parten de `seconds_left`, calculado al responder por REST y al enviar
-  `OrderCreated` por la conexión en vivo, y el panel lo descuenta con un reloj monótono. Corregir
+  vencimiento del carrito) parten de `seconds_left`, calculado al responder por REST, y el panel
+  lo descuenta con un reloj monótono. La conexión en vivo no lo envía: el `OrderCreated` casi
+  nunca llega en vivo (suscribirse exige que la auditoría ya lo tenga) y lo calcularía otro
+  servidor con su propio reloj; una sola fuente evita que la cuenta salte. Corregir
   el reloj del navegador con la hora del servidor (la primera versión, con `server_time` en
   `pong`) dependía de la hora del equipo y había que recalcularlo al recargar; con
   `seconds_left`, recargar o volver a la pestaña es releer un número.

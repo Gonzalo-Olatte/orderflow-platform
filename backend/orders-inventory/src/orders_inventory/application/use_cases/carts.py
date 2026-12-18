@@ -252,7 +252,8 @@ def checkout_cart(
 ) -> OrderView:
     """Crea la orden con los ítems del carrito y reserva su stock (todo o nada).
 
-    Con una clave ya usada devuelve la respuesta guardada sin tocar el carrito ni el stock.
+    Con una clave ya usada devuelve la misma orden con su estado actual, sin tocar el carrito ni
+    el stock.
     """
     key = validated_key(command.idempotency_key)
     cart_id = CartId.parse(command.cart_id)
@@ -260,7 +261,7 @@ def checkout_cart(
     with uow:
         stored = uow.idempotency_keys.claim(key)
         if stored is not None:
-            return replay(stored, body_hash)
+            return replay(uow, stored, body_hash)
         cart = _locked_cart(uow, cart_id)
         products = uow.products.get_many_for_update(item.sku for item in cart.items)
         order = services.checkout_cart(cart, OrderId.new(), products, clock(), policy)
@@ -276,5 +277,5 @@ def checkout_cart(
             stored = uow.idempotency_keys.claim(key)
             if stored is None:
                 raise
-            return replay(stored, body_hash)
+            return replay(uow, stored, body_hash)
     return view
