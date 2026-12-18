@@ -322,8 +322,14 @@ class Resumed(_ServerMessage):
     complete: bool = Field(
         description="false: la instancia no sabe qué se perdió; el cliente vuelve a leer por REST"
     )
-    replayed: int = Field(description="Cuántos eventos perdidos siguen a este mensaje")
-    subscriptions: list[dict[str, Any]]
+    replayed: int = Field(
+        description="Cuántos mensajes siguen a este: el estado de lo que cambió, ya compactado"
+    )
+    subscriptions: list[dict[str, Any]] = Field(description="Las que quedaron activas")
+    failed: list[dict[str, Any]] = Field(
+        description="Las órdenes que no se pudieron restaurar, con code y detail; reintentar con "
+        "subscribe"
+    )
     id: str | None
 
 
@@ -332,6 +338,11 @@ class EventMessage(_ServerMessage):
     channel: ChannelKind
     order_id: str | None
     event: LiveEvent
+    seconds_left: int | None = Field(
+        description="En OrderCreated, los segundos que quedan para pagar, calculados al enviar el "
+        "mensaje (nunca negativos); null en los demás. El panel cuenta hacia atrás desde aquí "
+        "con un reloj monótono"
+    )
 
 
 class _CartMessage(_ServerMessage):
@@ -382,13 +393,25 @@ def unsubscribed(subscription: Subscription, request_id: str | None) -> str:
 
 
 def resumed(
-    subscriptions: list[Subscription], complete: bool, replayed: int, request_id: str | None
+    subscriptions: list[Subscription],
+    failed: list[tuple[Subscription, ProtocolError]],
+    complete: bool,
+    replayed: int,
+    request_id: str | None,
 ) -> str:
     return Resumed(
         complete=complete,
         replayed=replayed,
         subscriptions=[
             SubscriptionReply.of(subscription).fields() for subscription in subscriptions
+        ],
+        failed=[
+            {
+                **SubscriptionReply.of(subscription).fields(),
+                "code": problem.code.value,
+                "detail": problem.detail,
+            }
+            for subscription, problem in failed
         ],
         id=request_id,
     ).to_json()
@@ -402,8 +425,25 @@ def error(problem: ProtocolError) -> str:
     return ErrorMessage(code=problem.code, detail=problem.detail, id=problem.request_id).to_json()
 
 
-def event_message(channel: Channel, event: AuditEvent) -> str:
+def seconds_left(event: AuditEvent, now: datetime | None = None) -> int | None:
+    """Lo que falta del plazo de pago de un ``OrderCreated``; ``None`` en otros eventos o si su
+    ``pay_until`` no es un instante con zona horaria."""
+    if event.event_type != "OrderCreated":
+        return None
+    raw = event.payload.get("pay_until")
+    try:
+        pay_until = datetime.fromisoformat(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+    if pay_until is None or pay_until.utcoffset() is None:
+        return None
+    remaining = (pay_until - (now or datetime.now(UTC))).total_seconds()
+    return max(0, int(remaining))
+
+
+def event_message(channel: Channel, event: AuditEvent, now: datetime | None = None) -> str:
     return EventMessage(
+        seconds_left=seconds_left(event, now),
         channel=channel.kind,
         order_id=channel.order_id,
         event=LiveEvent(

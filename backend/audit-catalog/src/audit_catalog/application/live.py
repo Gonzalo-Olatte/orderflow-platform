@@ -260,7 +260,6 @@ class LiveHub:
         self,
         after: UUID,
         channels: frozenset[Channel],
-        limit: int,
         received_on: ChannelKind | None = None,
     ) -> list[tuple[Channel, AuditEvent]]:
         """Lo que recibió esta instancia después de ``after`` en esos canales, en orden.
@@ -269,8 +268,8 @@ class LiveHub:
         ``StockAdjusted`` sale primero por el canal de stock y después por el de su producto, y
         si la conexión se cortó entre las dos entregas, la segunda también se perdió.
 
-        ``ResumeUnavailableError`` si no está leyendo su cola, si no conserva ``after`` o si son
-        más de ``limit`` entregas.
+        ``ResumeUnavailableError`` si no está leyendo su cola o si no conserva ``after``. El tope
+        de lo que se reenvía se aplica después de compactar (``replay_key``).
         """
         if not self._reading:
             raise ResumeUnavailableError("La instancia no está leyendo eventos (RabbitMQ caído)")
@@ -282,12 +281,18 @@ class LiveHub:
             if received_on is not None and received_on in kinds
             else []
         )
-        missed = [(channel, cursor) for channel in pending if channel in channels] + [
+        return [(channel, cursor) for channel in pending if channel in channels] + [
             (channel, event)
             for event in self.recent.after(after)
             for channel in channels_of(event)
             if channel in channels
         ]
-        if len(missed) > limit:
-            raise ResumeUnavailableError(f"Se perdieron más de {limit} eventos")
-        return missed
+
+
+def replay_key(channel: Channel, event: AuditEvent) -> tuple[Channel, str, str] | None:
+    """Qué entrega reemplaza a cuál al reanudar: en el stock y en los productos solo importa el
+    último evento de cada tipo por SKU y canal (el último precio, el último disponible); los
+    eventos de una orden son su línea de tiempo y se reenvían todos (``None``)."""
+    if channel.kind is ChannelKind.ORDER:
+        return None
+    return (channel, event.event_type, event.aggregate_id)

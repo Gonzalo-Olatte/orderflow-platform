@@ -255,7 +255,7 @@ def test_price_and_stock_notices_reach_only_the_carts_that_hold_the_sku(store, p
                 assert until_pong(ws) == []
 
 
-def test_resume_with_mongodb_down_cannot_restore_orders_but_can_restore_the_rest(publisher):
+def test_resume_with_mongodb_down_restores_the_rest_and_lists_the_failed_orders(publisher):
     mongo = mongo_test_settings()
     instance = uuid.uuid4().hex[:8]
     with TcpProxy(mongo.host, mongo.port, up=False) as mongo_proxy:
@@ -278,10 +278,13 @@ def test_resume_with_mongodb_down_cannot_restore_orders_but_can_restore_the_rest
                 missed = stock(publisher, "TSH-001", 4)
                 time.sleep(0.5)
                 with server.client() as ws:
-                    reply = ask(ws, resume(seen["event_id"], CART, ORDER_SUB))
-                    assert reply["code"] == "store_unavailable"
-                    resumed = ask(ws, resume(seen["event_id"], CART))
+                    resumed = ask(ws, resume(seen["event_id"], CART, ORDER_SUB))
+                    # Restaura el carrito y dice que la orden falló, para reintentarla sola.
                     assert (resumed["complete"], resumed["replayed"]) == (True, 1)
+                    assert [each["channel"] for each in resumed["subscriptions"]] == ["cart"]
+                    assert [(each["order_id"], each["code"]) for each in resumed["failed"]] == [
+                        (ORDER, "store_unavailable")
+                    ]
                     assert event_id(receive(ws)) == missed["event_id"]
 
 

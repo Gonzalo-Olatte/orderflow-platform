@@ -547,9 +547,11 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   cola de auditoría recibe uno solo de cada uno. Se prueba con tres instancias en procesos
   separados (`tests/integration/test_live_scaling.py`).
 - **Reanudación.** Cada instancia guarda los últimos 10 000 eventos que leyó, en el orden de su
-  cola (el mismo en todas). `resume` restaura las suscripciones y reenvía hasta 200 eventos
-  perdidos; si no puede (evento desconocido, RabbitMQ caído o perdido después de él, o son
-  más), responde `complete: false` y el panel vuelve a leer por REST. El cliente informa también
+  cola (el mismo en todas). `resume` restaura las suscripciones que puede (las órdenes que no se
+  pueden validar van en `failed`) y reenvía el estado de lo que cambió: el último precio y el
+  último disponible de cada SKU y todos los eventos de cada orden, hasta 50 mensajes. Si no puede
+  (evento desconocido, RabbitMQ caído o perdido después de él, o son más), responde
+  `complete: false` y el panel vuelve a leer por REST. El cliente informa también
   el canal por el que recibió su último evento, para no perder el aviso del carrito de un
   `StockAdjusted` cortado entre sus dos entregas.
 - **Capas.** `application/live.py` decide a qué canales va cada evento, reparte entre los
@@ -558,8 +560,12 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   protocolo validado con pydantic (`protocol.py`), la conexión de cada cliente (`websocket.py`) y
   la lectura de RabbitMQ (`feed.py`).
 - **Con MongoDB caído:** suscribirse a una orden responde `store_unavailable` sin cerrar la
-  conexión (la orden no se puede validar); el canal `stock`, el `ping` y la entrega de eventos
-  siguen funcionando, porque no pasan por MongoDB.
+  conexión (la orden no se puede validar), y un `resume` restaura todo lo demás y lista esas
+  órdenes en `failed`; el canal `stock`, el carrito, el `ping` y la entrega de eventos siguen
+  funcionando, porque no pasan por MongoDB.
+- **Cuentas regresivas:** el `event` de `OrderCreated` trae `seconds_left`, los segundos que
+  quedan para pagar calculados al enviarlo; el panel cuenta hacia atrás desde ahí con un reloj
+  monótono (detalle en `docs/live-protocol.md`).
 - **Con RabbitMQ caído:** la conexión sigue abierta y responde. La instancia registra
   `live.feed.unavailable` y vuelve a conectar con una espera que se duplica de 1 a 30 s
   (`live.feed.ready` al lograrlo). Los eventos publicados durante la caída no le llegan: olvida su
@@ -624,12 +630,13 @@ con `Todo como se esperaba.` o con código 1:
 [OK ] Quitar un producto actualiza la suscripción
 [OK ] Ya no llegan avisos del producto quitado
 == Reanudación en otra instancia ==
-[OK ] resume en la otra instancia: completo, 2 eventos perdidos
-[OK ] Llegan en orden y sin duplicados: el despacho y el precio
+[OK ] resume en la otra instancia: completo, 2 mensajes (el despacho y el último precio)
+[OK ] Llegan en orden: el despacho y solo el precio vigente
 [OK ] Después no queda nada repetido en camino
 == MongoDB caído ==
 [OK ] Suscribirse a una orden: error store_unavailable
 [OK ] La conexión sigue abierta
+[OK ] resume sin MongoDB: restaura el carrito y lista la orden como fallida
 == RabbitMQ caído y de vuelta ==
 [OK ] Con RabbitMQ caído la conexión responde
 [OK ] resume durante el corte: complete=false (no sabe qué se pierde)

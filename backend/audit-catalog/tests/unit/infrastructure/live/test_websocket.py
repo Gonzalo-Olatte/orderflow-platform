@@ -497,6 +497,7 @@ def test_resume_restores_the_subscriptions_and_replays_what_was_missed(server):
                 {"channel": "order", "order_id": ORDER},
                 {"channel": "cart", "order_id": None, "skus": ["TSH-001"]},
             ],
+            "failed": [],
             "id": "r",
         }
         assert ws.receive_json()["event"]["event_id"] == str(missed_paid.event_id)
@@ -519,7 +520,8 @@ def test_resume_that_missed_too_much_is_incomplete():
     current = live(LiveSettings(max_replay=1))
     with current.client, current.connect() as ws:
         seen = stock("TSH-001", 9)
-        for each in (seen, stock("TSH-001", 8), stock("TSH-001", 7)):
+        # Dos SKU distintos: compactados siguen siendo dos mensajes, más que el tope.
+        for each in (seen, stock("MUG-002", 8), stock("SOC-003", 7)):
             current.feed.events.put(each)
         current.feed.events.join()
         reply = ask(ws, resume(seen.event_id, STOCK_SUB))
@@ -546,20 +548,79 @@ def test_resume_with_too_many_subscriptions_is_refused():
         assert ask(ws, resume(uuid.uuid4(), STOCK_SUB))["type"] == "resumed"
 
 
-def test_resume_of_an_unknown_order_subscribes_nothing(server):
+def test_resume_of_an_unknown_order_restores_the_rest_and_says_which_failed(server):
     with server.connect() as ws:
-        unknown = {"channel": "order", "order_id": str(uuid.uuid4())}
-        assert ask(ws, resume(uuid.uuid4(), STOCK_SUB, unknown))["code"] == "order_not_found"
-        server.feed.events.put(stock("TSH-001", 1))
-        # Nada quedó suscrito: puede reanudar de nuevo y no le llegó el ajuste.
-        assert ask(ws, resume(uuid.uuid4(), STOCK_SUB))["type"] == "resumed"
+        unknown = str(uuid.uuid4())
+        reply = ask(ws, resume(uuid.uuid4(), STOCK_SUB, {"channel": "order", "order_id": unknown}))
+        assert (reply["type"], reply["subscriptions"]) == (
+            "resumed",
+            [{"channel": "stock", "order_id": None}],
+        )
+        assert reply["failed"] == [
+            {
+                "channel": "order",
+                "order_id": unknown,
+                "code": "order_not_found",
+                "detail": "La auditoría no tiene eventos de esa orden: no existe o aún no llegan",
+            }
+        ]
+        adjusted = stock("TSH-001", 1)
+        server.feed.events.put(adjusted)
+        assert ws.receive_json()["event"]["event_id"] == str(adjusted.event_id)
+        # La orden se reintenta con subscribe: la conexión ya tiene suscripciones.
+        assert ask(ws, {"type": "subscribe", **ORDER_SUB})["type"] == "subscribed"
 
 
-def test_resume_with_the_store_down_answers_store_unavailable():
+def test_resume_with_the_store_down_restores_the_rest_without_asking_again_for_each_order():
     store = InMemoryEventStore(StoreUnavailableError("sin MongoDB"))
     current = live(store=store)
+    other = str(uuid.uuid4())
     with current.client, current.connect() as ws:
-        assert ask(ws, resume(uuid.uuid4(), ORDER_SUB))["code"] == "store_unavailable"
+        reply = ask(
+            ws,
+            resume(
+                uuid.uuid4(),
+                ORDER_SUB,
+                {"channel": "order", "order_id": other},
+                {"channel": "cart", "skus": ["TSH-001"]},
+            ),
+        )
+        assert reply["subscriptions"] == [
+            {"channel": "cart", "order_id": None, "skus": ["TSH-001"]}
+        ]
+        # Solo la primera orden consultó MongoDB (el único fallo programado): la segunda falla
+        # igual, sin esperar otro tope; si se hubiera consultado, diría order_not_found.
+        assert [(each["order_id"], each["code"]) for each in reply["failed"]] == [
+            (ORDER, "store_unavailable"),
+            (other, "store_unavailable"),
+        ]
+        current.feed.events.put(notice := price("TSH-001"))
+        assert ws.receive_json()["event_id"] == str(notice.event_id)
+
+
+def test_resume_sends_the_latest_state_of_each_product_and_every_order_event(server):
+    seen = event("OrderCreated")
+    first_price, paid = price("TSH-001", "10000", "11000"), event("OrderPaid")
+    low, last_price = stock("TSH-001", 3), price("TSH-001", "11000", "12000")
+    lower, mug = stock("TSH-001", 1), stock("MUG-002", 5)
+    dispatched = event("OrderDispatched")
+    for each in (seen, first_price, paid, low, last_price, lower, mug, dispatched):
+        server.feed.events.put(each)
+    server.feed.events.join()
+    with server.connect() as ws:
+        reply = ask(
+            ws,
+            resume(seen.event_id, ORDER_SUB, {"channel": "cart", "skus": ["TSH-001", "MUG-002"]}),
+        )
+        assert (reply["complete"], reply["replayed"]) == (True, 5)
+        replayed = [ws.receive_json() for _ in range(5)]
+        ids = [
+            message["event"]["event_id"] if message["type"] == "event" else message["event_id"]
+            for message in replayed
+        ]
+        # En el orden en que se publicaron: el último precio y el último disponible de cada SKU,
+        # y todos los eventos de la orden.
+        assert ids == [str(each.event_id) for each in (paid, last_price, lower, mug, dispatched)]
 
 
 def test_events_that_arrive_while_resume_checks_the_order_are_sent_once_and_in_order():
@@ -635,9 +696,10 @@ def test_resume_after_a_stock_message_also_replays_the_cart_notice_of_that_event
 
 def test_replayed_counts_only_the_messages_that_are_sent(server, caplog):
     seen = stock("TSH-001", 9)
-    unusable = event("StockAdjusted", "TSH-001", {})
     good = stock("TSH-001", 8)
-    for each in (seen, unusable, good):
+    unusable = event("StockAdjusted", "TSH-001", {})
+    # El último no se puede avisar: se reenvía el anterior, que sí.
+    for each in (seen, good, unusable):
         server.feed.events.put(each)
     server.feed.events.join()
     with server.connect() as ws:

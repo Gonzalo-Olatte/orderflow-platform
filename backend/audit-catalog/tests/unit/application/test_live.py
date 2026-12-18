@@ -14,6 +14,7 @@ from audit_catalog.application.live import (
     SubscriptionKind,
     channels_of,
     find_order_channel,
+    replay_key,
 )
 from audit_catalog.application.ports import StoreUnavailableError
 from audit_catalog.application.use_cases.events import RecordEvent
@@ -282,26 +283,24 @@ def test_missed_lists_the_later_events_of_the_given_channels_in_order():
         hub.publish(each)
     channels = frozenset({Channel.of_order(ORDER), STOCK, Channel.of_product("TSH-001")})
 
-    assert hub.missed(seen.event_id, channels, limit=10) == [
+    assert hub.missed(seen.event_id, channels) == [
         (Channel.of_order(ORDER), paid),
         (STOCK, adjusted),
         (Channel.of_product("TSH-001"), adjusted),
     ]
-    assert hub.missed(price.event_id, channels, limit=10) == []
+    assert hub.missed(price.event_id, channels) == []
 
 
-def test_missed_refuses_more_than_the_limit_or_an_unknown_event():
+def test_missed_refuses_an_unknown_event():
     hub = reading_hub()
     seen = event()
     hub.publish(seen)
     hub.publish(event())
     hub.publish(event())
     channels = frozenset({Channel.of_order(ORDER)})
-    assert len(hub.missed(seen.event_id, channels, limit=2)) == 2
-    with pytest.raises(ResumeUnavailableError, match="Se perdieron más de 1 eventos"):
-        hub.missed(seen.event_id, channels, limit=1)
+    assert len(hub.missed(seen.event_id, channels)) == 2
     with pytest.raises(ResumeUnavailableError, match="no conserva ese evento"):
-        hub.missed(uuid.uuid4(), channels, limit=10)
+        hub.missed(uuid.uuid4(), channels)
 
 
 def test_a_redelivered_event_is_not_delivered_again():
@@ -319,25 +318,25 @@ def test_missed_is_unavailable_while_the_hub_is_not_reading_its_queue():
     hub.publish(seen)
     channels = frozenset({Channel.of_order(ORDER)})
     with pytest.raises(ResumeUnavailableError, match="no está leyendo"):
-        hub.missed(seen.event_id, channels, limit=10)
+        hub.missed(seen.event_id, channels)
 
     hub.start_reading()
     assert hub.reading
     hub.publish(seen := event())
     later = event()
     hub.publish(later)
-    assert hub.missed(seen.event_id, channels, limit=10) == [(Channel.of_order(ORDER), later)]
+    assert hub.missed(seen.event_id, channels) == [(Channel.of_order(ORDER), later)]
 
     # RabbitMQ se cae: lo que reciba después no cuenta, y nada anterior sirve de cursor.
     hub.stop_reading()
     assert (hub.reading, len(hub.recent)) == (False, 0)
     with pytest.raises(ResumeUnavailableError, match="no está leyendo"):
-        hub.missed(seen.event_id, channels, limit=10)
+        hub.missed(seen.event_id, channels)
 
     # Al volver a leer, el historial empieza de cero.
     hub.start_reading()
     with pytest.raises(ResumeUnavailableError, match="no conserva ese evento"):
-        hub.missed(seen.event_id, channels, limit=10)
+        hub.missed(seen.event_id, channels)
 
 
 def test_missed_includes_the_deliveries_of_the_cursor_after_the_channel_it_arrived_on():
@@ -350,24 +349,31 @@ def test_missed_includes_the_deliveries_of_the_cursor_after_the_channel_it_arriv
     both = frozenset({STOCK, product})
 
     # Llegó por stock y la conexión se cortó antes de la entrega al carrito: también falta esa.
-    assert hub.missed(adjusted.event_id, both, limit=10, received_on=ChannelKind.STOCK) == [
+    assert hub.missed(adjusted.event_id, both, received_on=ChannelKind.STOCK) == [
         (product, adjusted),
         (product, price),
     ]
     # Llegó por el carrito, la última de sus entregas: solo falta lo posterior.
-    assert hub.missed(adjusted.event_id, both, limit=10, received_on=ChannelKind.PRODUCT) == [
+    assert hub.missed(adjusted.event_id, both, received_on=ChannelKind.PRODUCT) == [
         (product, price)
     ]
     # Sin canal, como antes: lo posterior.
-    assert hub.missed(adjusted.event_id, both, limit=10) == [(product, price)]
+    assert hub.missed(adjusted.event_id, both) == [(product, price)]
     # Un canal por el que el evento no sale, o uno no suscrito, no agrega nada.
-    assert hub.missed(adjusted.event_id, both, limit=10, received_on=ChannelKind.ORDER) == [
-        (product, price)
-    ]
-    assert (
-        hub.missed(adjusted.event_id, frozenset({STOCK}), limit=10, received_on=ChannelKind.STOCK)
-        == []
+    assert hub.missed(adjusted.event_id, both, received_on=ChannelKind.ORDER) == [(product, price)]
+    assert hub.missed(adjusted.event_id, frozenset({STOCK}), received_on=ChannelKind.STOCK) == []
+
+
+def test_replay_keeps_every_order_event_and_only_the_last_of_each_type_per_product():
+    adjusted, price = event("StockAdjusted", "TSH-001"), event("ProductPriceChanged", "TSH-001")
+    product = Channel.of_product("TSH-001")
+    assert replay_key(Channel.of_order(ORDER), event()) is None
+    assert replay_key(STOCK, adjusted) == (STOCK, "StockAdjusted", "TSH-001")
+    # En el canal de stock, cada SKU por separado.
+    assert replay_key(STOCK, event("StockAdjusted", "MUG-002")) == (
+        STOCK,
+        "StockAdjusted",
+        "MUG-002",
     )
-    # Las entregas pendientes del cursor cuentan para el tope.
-    with pytest.raises(ResumeUnavailableError):
-        hub.missed(adjusted.event_id, both, limit=1, received_on=ChannelKind.STOCK)
+    assert replay_key(product, adjusted) == (product, "StockAdjusted", "TSH-001")
+    assert replay_key(product, price) == (product, "ProductPriceChanged", "TSH-001")

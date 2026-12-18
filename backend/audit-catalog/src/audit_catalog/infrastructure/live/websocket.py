@@ -11,7 +11,8 @@ Cierres del servidor (además de los normales del cliente):
   porque no los está leyendo.
 
 Un cliente que se reconecta envía ``resume`` con el último ``event_id`` que recibió y las
-suscripciones que tenía: el servidor las restaura y le reenvía lo que se perdió, sin duplicados,
+suscripciones que tenía: el servidor restaura las que puede, dice cuáles fallaron y le reenvía el
+estado de lo que cambió (el último precio y disponible de cada SKU y los eventos de cada orden),
 antes de cualquier evento nuevo (todo ocurre sin ceder el bucle de eventos entre medio).
 
 Los comandos que cambian datos (crear, pagar, despachar o cancelar órdenes) no pasan por aquí:
@@ -35,6 +36,7 @@ from audit_catalog.application.live import (
     Subscription,
     SubscriptionKind,
     find_order_channel,
+    replay_key,
 )
 from audit_catalog.application.ports import OrderEventReader, StoreUnavailableError
 from audit_catalog.domain.errors import OrderTimelineNotFoundError
@@ -65,9 +67,10 @@ class LiveSettings:
     max_message_bytes: int = 12_288
     history: int = 10_000
     """Eventos recientes que guarda la instancia para ``resume``."""
-    max_replay: int = 200
-    """Tope de eventos reenviados en un ``resume``; menor que ``max_pending``, para que el
-    reenvío nunca cierre la conexión con 4429."""
+    max_replay: int = 50
+    """Tope de mensajes reenviados en un ``resume``, ya compactados. Con más, el panel vuelve a
+    leer por REST: una lectura cuesta menos que decenas de avisos. Menor que ``max_pending``, para
+    que el reenvío nunca cierre la conexión con 4429."""
 
     def __post_init__(self) -> None:
         if self.history < 1:
@@ -264,41 +267,86 @@ class LiveConnection:
                 "resume va antes de cualquier suscripción de la conexión",
                 message.id,
             )
-        subscriptions = [request.to_subscription() for request in message.subscriptions]
-        self._check_room(len(subscriptions), message.id)
-        for subscription in subscriptions:
-            if subscription.kind is SubscriptionKind.ORDER:
-                await self._check_order(subscription, message.id)
+        requested = [request.to_subscription() for request in message.subscriptions]
+        self._check_room(len(requested), message.id)
+        restored, failed = await self._restorable(requested, message.id)
         # Sin ceder el bucle desde aquí: ningún evento puede llegar entre el cálculo de lo
         # perdido y la suscripción, así que nada se pierde ni se repite.
         channels = frozenset(
-            channel for subscription in subscriptions for channel in subscription.channels()
+            channel for subscription in restored for channel in subscription.channels()
         )
         try:
-            missed = self._hub.missed(
-                message.event_id,
-                channels,
-                self._settings.max_replay,
-                received_on=message.received_on(),
+            replay = self._compacted(
+                self._hub.missed(message.event_id, channels, received_on=message.received_on())
             )
+            if len(replay) > self._settings.max_replay:
+                raise ResumeUnavailableError(
+                    f"Cambiaron más de {self._settings.max_replay} cosas: conviene leer por REST"
+                )
             complete = True
         except ResumeUnavailableError as reason:
-            missed, complete = [], False
+            replay, complete = [], False
             logger.info("live.resume.incomplete", extra={**self._fields(), "reason": str(reason)})
-        for subscription in subscriptions:
+        for subscription in restored:
             self._subscriptions[subscription.key] = subscription
         for channel in channels:
             self._hub.subscribe(self, channel)
-        replay = [
-            text for channel, event in missed if (text := self._render(channel, event)) is not None
-        ]
-        self._reply(protocol.resumed(subscriptions, complete, len(replay), message.id))
+        self._reply(protocol.resumed(restored, failed, complete, len(replay), message.id))
         for text in replay:
             self._enqueue(text)
         logger.info(
             "live.connection.resumed",
-            extra={**self._fields(), "complete": complete, "replayed": len(replay)},
+            extra={
+                **self._fields(),
+                "complete": complete,
+                "replayed": len(replay),
+                "failed": len(failed),
+            },
         )
+
+    async def _restorable(
+        self, requested: list[Subscription], request_id: str | None
+    ) -> tuple[list[Subscription], list[tuple[Subscription, ProtocolError]]]:
+        """Las suscripciones que se pueden restaurar y las órdenes que no, con su error.
+
+        Con MongoDB caído, las órdenes que siguen fallan sin consultarlo: cada consulta espera
+        hasta su tope y, en serie, varias superarían el heartbeat.
+        """
+        restored: list[Subscription] = []
+        failed: list[tuple[Subscription, ProtocolError]] = []
+        store_down: ProtocolError | None = None
+        for subscription in requested:
+            if subscription.kind is SubscriptionKind.ORDER:
+                if store_down is not None:
+                    failed.append((subscription, store_down))
+                    continue
+                try:
+                    await self._check_order(subscription, request_id)
+                except ProtocolError as problem:
+                    failed.append((subscription, problem))
+                    if problem.code is ErrorCode.STORE_UNAVAILABLE:
+                        store_down = problem
+                    continue
+            restored.append(subscription)
+        return restored, failed
+
+    def _compacted(self, missed: list[tuple[Channel, AuditEvent]]) -> list[str]:
+        """Los mensajes a reenviar: de cada SKU, solo el último de cada tipo que se pueda avisar;
+        de cada orden, todos sus eventos. En el orden en que se publicaron."""
+        kept: list[str] = []
+        superseded: set[tuple[Channel, str, str]] = set()
+        for channel, event in reversed(missed):
+            key = replay_key(channel, event)
+            if key is not None and key in superseded:
+                continue
+            text = self._render(channel, event)
+            if text is None:
+                continue
+            if key is not None:
+                superseded.add(key)
+            kept.append(text)
+        kept.reverse()
+        return kept
 
     def _check_room(self, wanted: int, request_id: str | None) -> None:
         if wanted > self._settings.max_subscriptions:

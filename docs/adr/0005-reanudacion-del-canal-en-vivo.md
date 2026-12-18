@@ -42,7 +42,23 @@ las instancias, el mismo `event_id` sirve en cualquiera de ellas.
   `complete: false`, deja las suscripciones activas y el panel vuelve a leer por REST: el
   `event_id` no está (muy antiguo, la instancia es más nueva), la instancia tiene RabbitMQ caído o
   lo perdió después de él (al cortarse y al reconectar vacía el historial, porque lo publicado
-  durante el corte no le llegó), o hay más de 200 eventos que reenviar.
+  durante el corte no le llegó), o lo que reenviar supera 50 mensajes ya compactados.
+- **Se reenvía el estado, no la historia.** De cada SKU solo el último aviso de cada tipo (el
+  último precio, el último disponible); de cada orden, todos sus eventos, porque son su línea de
+  tiempo. Así el reenvío depende de cuántas cosas sigue el cliente y no de cuánto pasó: un precio
+  que cambió 30 veces es un mensaje. Con más de 50 mensajes, releer por REST cuesta menos que
+  decenas de avisos sueltos y deja la vista coherente de una vez.
+- **Se restaura lo que se puede.** Una orden que no se puede validar (no existe todavía en la
+  auditoría o MongoDB no responde) no impide restaurar el stock, el carrito ni las otras órdenes:
+  `resumed` la lista en `failed` con su error y el panel la reintenta con `subscribe`. Con
+  MongoDB caído, las órdenes siguientes no se consultan, para no sumar esperas de 2 s que pasarían
+  el heartbeat.
+- **El tiempo restante lo calcula el servidor.** Las cuentas regresivas (plazo de pago y
+  vencimiento del carrito) parten de `seconds_left`, calculado al responder por REST y al enviar
+  `OrderCreated` por la conexión en vivo, y el panel lo descuenta con un reloj monótono. Corregir
+  el reloj del navegador con la hora del servidor (la primera versión, con `server_time` en
+  `pong`) dependía de la hora del equipo y había que recalcularlo al recargar; con
+  `seconds_left`, recargar o volver a la pestaña es releer un número.
 - Un `StockAdjusted` se entrega por dos canales (stock y el producto del carrito). El cliente
   informa en `resume` el canal por el que recibió su último `event_id`, y la instancia reenvía
   también las entregas de ese mismo evento que venían después: un corte entre las dos no pierde

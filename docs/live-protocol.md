@@ -71,20 +71,24 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
 {"type": "event", "channel": "stock", "order_id": null, "event": {
   "event_id": "42c84aa6-0703-4839-8c1c-81c5b872026c", "event_type": "StockAdjusted", "event_version": 1,
   "aggregate_id": "TSH-001", "position": 812, "occurred_at": "2026-12-17T18:42:46.413994Z",
-  "correlation_id": "c0a8…", "payload": {"sku": "TSH-001", "change": 5, "on_hand": 25, "reserved": 3, "available": 22}}}
+  "correlation_id": "c0a8…", "payload": {"sku": "TSH-001", "change": 5, "on_hand": 25, "reserved": 3, "available": 22}},
+ "seconds_left": null}
 {"type": "price_changed", "sku": "TSH-001", "event_id": "9e1d…", "position": 813,
  "occurred_at": "2026-12-17T18:43:10.002110Z", "old_price": "10000", "old_currency": "CLP",
  "new_price": "12000", "new_currency": "CLP"}
 {"type": "stock_changed", "sku": "MUG-002", "event_id": "b7c2…", "position": 814,
  "occurred_at": "2026-12-17T18:43:15.540012Z", "available": 1}
 {"type": "resumed", "complete": true, "replayed": 2, "id": "volver",
- "subscriptions": [{"channel": "order", "order_id": "5f877441-6c1e-4d5e-9a3b-0b2c7d4e8f10"},
-                   {"channel": "cart", "order_id": null, "skus": ["MUG-002", "TSH-001"]}]}
+ "subscriptions": [{"channel": "cart", "order_id": null, "skus": ["MUG-002", "TSH-001"]}],
+ "failed": [{"channel": "order", "order_id": "5f877441-6c1e-4d5e-9a3b-0b2c7d4e8f10",
+             "code": "store_unavailable", "detail": "La auditoría no está disponible; reintentar"}]}
 ```
 
 - `event` trae los mismos campos que la línea de tiempo REST salvo `recorded_at`: el evento se
   reenvía al llegar a RabbitMQ, sin esperar a que la auditoría lo guarde. `aggregate_id` es la
-  orden o, en `StockAdjusted`, el SKU.
+  orden o, en `StockAdjusted`, el SKU. `seconds_left` solo tiene valor en `OrderCreated`: los
+  segundos que quedan para pagar, calculados al enviar el mensaje (ver
+  [Cuentas regresivas](#cuentas-regresivas)); en los demás eventos es `null`.
 - `price_changed` sale de `ProductPriceChanged` y `stock_changed` de `StockAdjusted`. `available`
   es lo disponible para nuevas órdenes; el panel compara con la cantidad del carrito (la conoce él,
   no el servidor) y avisa si ya no alcanza (spec de UI §5.2). Un cliente suscrito al stock y a un
@@ -94,8 +98,8 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
   que recibió, de cualquier canal, y por cuál llegó (`order` o `stock` según el `channel` del
   `event`; `cart` en los avisos del carrito), para reanudar.
 - Un mismo evento puede llegar también por REST: el panel descarta por `event_id` lo que ya tiene.
-- `pong` trae `server_time`: el panel calcula con él la diferencia entre su reloj y el del
-  servidor para las cuentas regresivas.
+- `pong` trae `server_time`, la hora del servidor. Sirve para diagnóstico; las cuentas regresivas
+  no dependen de ella (usan `seconds_left`).
 
 ### Códigos de error
 
@@ -106,8 +110,8 @@ valor recibido.
 |---|---|
 | `invalid_message` | No es JSON, no es un objeto, `type` desconocido, falta un campo, sobra uno o tiene otro tipo, un SKU no es válido, `resume` repite una suscripción, o el frame es binario. |
 | `message_too_large` | El mensaje supera 12 288 bytes. |
-| `order_not_found` | La auditoría no tiene eventos de esa orden: no existe o todavía no llegan. En `resume`, ninguna suscripción queda activa. |
-| `store_unavailable` | MongoDB no respondió (tope de 2 s) al validar una orden. Reintentar; el stock, el carrito y el `ping` siguen funcionando. En `resume`, ninguna suscripción queda activa. |
+| `order_not_found` | La auditoría no tiene eventos de esa orden: no existe o todavía no llegan. En `resume` no es un `error`: la orden va en `failed` de `resumed` y lo demás se restaura. |
+| `store_unavailable` | MongoDB no respondió (tope de 2 s) al validar una orden. Reintentar; el stock, el carrito y el `ping` siguen funcionando. En `resume`, igual que `order_not_found`: va en `failed`. |
 | `too_many_subscriptions` | La conexión ya tiene 50 suscripciones, o un `resume` pide más. |
 | `resume_not_allowed` | `resume` llegó cuando la conexión ya tenía suscripciones: va primero, en una conexión nueva. |
 
@@ -123,16 +127,32 @@ El canal importa en un caso: un `StockAdjusted` se entrega primero por `stock` y
 ese `event_id` pero le falta el aviso del carrito; con `"channel": "stock"` el servidor lo reenvía
 también. Sin `channel`, reenvía solo lo posterior a `event_id`.
 
-1. El servidor valida el mensaje y las órdenes (como en `subscribe`). Si algo falla responde
-   `error` y no suscribe nada: el panel puede reintentar o suscribirse una por una.
-2. Sin ceder el control entre medio, busca en los eventos recientes que leyó la instancia los
-   posteriores a `event_id` que van a esas suscripciones, activa las suscripciones y encola
-   `resumed` seguido de esos eventos, en el orden en que se publicaron. Lo que llega después va
-   detrás. Así ningún evento se pierde ni llega dos veces.
-3. `resumed` dice si la reanudación fue completa:
-   - `complete: true`: `replayed` eventos siguen a `resumed` y el panel no necesita volver a leer
-     nada por REST.
-   - `complete: false`: la instancia no sabe qué se perdió el cliente. Las suscripciones quedan
+1. El servidor valida el mensaje. Si es inválido, pide más de 50 suscripciones o la conexión ya
+   tenía suscripciones, responde `error` y no suscribe nada.
+2. Valida cada orden (como en `subscribe`). Las que fallan no se restauran y van en `failed` de
+   `resumed`, cada una con su `code` (`order_not_found` o `store_unavailable`) y su `detail`. Lo
+   demás (otras órdenes, stock, carrito) se restaura igual. Si MongoDB no responde en una orden,
+   las siguientes se dan por fallidas sin volver a consultarlo: cada consulta espera hasta 2 s, y
+   en serie varias pasarían el heartbeat. El panel reintenta cada orden fallida con `subscribe`
+   (la conexión ya tiene suscripciones, así que no con `resume`) y lee su línea de tiempo por REST:
+   de esas órdenes no se reenvía nada.
+3. Sin ceder el control entre medio, busca en los eventos recientes que leyó la instancia los
+   posteriores a `event_id` que van a las suscripciones restauradas, activa esas suscripciones y
+   encola `resumed` seguido del **estado de lo que cambió**, en el orden en que se publicó:
+   - de cada SKU (canal `stock` o carrito), solo el último aviso de cada tipo: el último
+     `stock_changed` (o `event` de `StockAdjusted` en `stock`) y el último `price_changed`. Lo
+     intermedio ya no importa: el disponible y el precio vigentes son los del último. El
+     `old_price` de un `price_changed` reenviado es el del último cambio, no el que vio el
+     cliente: el panel compara el precio nuevo con el que tiene su carrito;
+   - de cada orden, todos sus eventos: son su línea de tiempo (una orden tiene a lo sumo unos 8).
+
+   Si el último aviso de un SKU no se puede armar (al evento le falta un dato), se reenvía el
+   anterior que sí. Lo que llega después va detrás. Así nada se pierde, y el último mensaje que
+   recibe el cliente es su nuevo cursor.
+4. `resumed` dice si la reanudación fue completa:
+   - `complete: true`: `replayed` mensajes siguen a `resumed` y el panel no necesita volver a leer
+     nada por REST (salvo las órdenes de `failed`).
+   - `complete: false`: la instancia no puede ponerlo al día. Las suscripciones restauradas quedan
      activas igual, sin reenviar nada, y el panel vuelve a leer por REST el dato de cada vista
      (como en la 3.8, pero ya suscrito, así que no se pierde lo que llegue mientras lee).
 
@@ -144,25 +164,46 @@ también. Sin `channel`, reenvía solo lo posterior a `event_id`.
   durante el corte no le llega, así que mientras dura no reanuda y al reconectar olvida todo lo
   anterior. Entre el corte y el momento en que la instancia lo detecta (al instante si se cierra
   el socket; hasta el heartbeat de AMQP si la red queda colgada) aún responde `complete: true`;
-- tendría que reenviar más de **200** eventos (por debajo del tope de 500 mensajes pendientes,
-  para que el reenvío nunca cierre la conexión con 4429).
+- tendría que reenviar más de **50** mensajes ya compactados. Con un carrito, el stock y unas
+  pocas órdenes, 50 cubre un corte de minutos con actividad normal (cada SKU cuenta a lo sumo dos
+  veces, por cambiado que esté). Pasado eso, el cliente tiene muchas cosas desactualizadas a la
+  vez, y leerlas por REST (el carrito, el catálogo y las órdenes, una petición cada uno) cuesta
+  menos y deja la vista coherente de una vez, en lugar de decenas de avisos sueltos. También
+  queda lejos del tope de 500 mensajes pendientes, para que el reenvío nunca cierre la conexión
+  con 4429.
 
 Por qué funciona en cualquier instancia y no se usa `position`: está en el
 [ADR 0005](adr/0005-reanudacion-del-canal-en-vivo.md).
 
 ## Cuentas regresivas
 
-Las calcula el navegador; el servidor no envía un mensaje por segundo.
+Las dibuja el navegador, pero **cuánto falta lo dice el servidor**: el reloj del equipo del
+cliente no interviene. El servidor no envía un mensaje por segundo.
 
-- **Carrito (2 h desde el último cambio):** desde `expires_at` de `GET /carts/{id}` y de cada
-  respuesta que modifica el carrito. Los avisos del carrito no lo modifican, así que no cambian el
-  plazo.
-- **Pago (20 min):** desde `pay_until` de la orden (`POST /orders`, `GET /orders/{id}` y el payload
-  de `OrderCreated`). Cuando vence sin pago, el job de vencimiento (2.11) la cancela y llega
-  `OrderCancelled` con `reason: "PAYMENT_EXPIRED"` por el canal de la orden: el panel deja de contar
-  y muestra el estado nuevo, sin esperar a su propio reloj.
-- **Reloj:** con cada `pong` (cada 15 s) el panel corrige la diferencia con `server_time`; con
-  cada evento de la orden, vuelve a leer su estado si cambió.
+- **`seconds_left`:** segundos enteros que faltan, calculados por el servidor en el momento de
+  responder, nunca negativos. Lo traen:
+  - toda respuesta de orders-inventory con una orden (`POST /orders`, `GET /orders/{id}`, pago,
+    cancelación…): lo que falta para pagar; `null` si la orden ya no está en `PENDING_PAYMENT`;
+  - toda respuesta con un carrito (`GET /carts/{id}` y las que lo modifican): lo que falta para
+    que venza por inactividad (2 h desde el último cambio); `null` si ya se compró;
+  - el `event` de `OrderCreated` por la conexión en vivo, calculado al enviarlo (también si se
+    reenvía en un `resume`).
+
+  Una respuesta repetida con la misma `Idempotency-Key` lo calcula de nuevo: no repite el de la
+  primera vez.
+- **Cómo cuenta el panel:** al recibir `seconds_left` guarda `performance.now()` y muestra
+  `seconds_left - (performance.now() - entonces) / 1000`. `performance.now()` es un reloj
+  monótono: no salta si el usuario o el sistema cambian la hora del equipo.
+- **Recarga y cambio de pestaña:** al recargar la página no queda nada en memoria; el panel vuelve
+  a leer la orden o el carrito por REST y retoma la cuenta desde un `seconds_left` fresco. Al
+  volver a una pestaña que estuvo en segundo plano (evento `visibilitychange`), hace lo mismo: el
+  navegador frena los temporizadores de las pestañas ocultas, y releer evita arrastrar ese
+  desfase. Al reconectar la conexión en vivo, igual.
+- **El vencimiento lo decide el servidor:** cuando el plazo de pago se cumple, el job de
+  vencimiento (2.11) cancela la orden y llega `OrderCancelled` con `reason: "PAYMENT_EXPIRED"` por
+  el canal de la orden: el panel deja de contar y muestra el estado nuevo. Si su cuenta llega a 0
+  antes, muestra "Venciendo…" y espera ese evento o relee la orden; nunca da la orden por cancelada
+  por su cuenta. Los avisos del carrito no lo modifican, así que no cambian su plazo.
 
 ## Heartbeat y cierres
 
@@ -184,8 +225,9 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
 
 ## Garantías y límites
 
-- Un cliente recibe los eventos de sus suscripciones en el orden en que se publicaron, sin
-  duplicados dentro de cada canal.
+- Un cliente conectado recibe los eventos de sus suscripciones en el orden en que se publicaron,
+  sin duplicados dentro de cada canal. Al reanudar recibe el estado de lo que cambió (el último
+  aviso de cada tipo por SKU y todos los eventos de cada orden), no cada aviso intermedio.
 - Una reentrega de RabbitMQ de un evento que la instancia ya repartió no se entrega de nuevo.
 - Si la instancia se atrasa, los eventos esperan en su cola de RabbitMQ (como máximo 10 000; se
   descartan los más antiguos), no en la memoria del proceso. Si se llegara a descartar alguno, la
@@ -199,4 +241,5 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
 - `stock_changed` solo refleja `StockAdjusted`: ajustes manuales de bodega y despachos. Las
   reservas y liberaciones de otras órdenes también cambian lo disponible, pero orders-inventory no
   publica un evento por ellas, así que el carrito no se entera de ellas en vivo; el checkout las
-  revalida igual.
+  revalida igual (no hay sobreventa). Publicar ese evento quedó en el Product Backlog para el
+  Sprint 4.

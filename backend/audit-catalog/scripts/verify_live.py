@@ -281,8 +281,9 @@ def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker
 
     print("\n== Reanudación en otra instancia ==")
     publisher.publish("OrderDispatched", ORDER)
-    missed = price(publisher, "TSH-001", "12000", "11000")
-    print("      (el cliente se desconectó; se publicaron un despacho y un cambio de precio)")
+    price(publisher, "TSH-001", "12000", "11500")
+    missed = price(publisher, "TSH-001", "11500", "11000")
+    print("      (el cliente se desconectó; se publicaron un despacho y dos cambios de precio)")
     with connect(other, open_timeout=10) as watcher:
         # Una marca al final: RabbitMQ entrega en orden, así que cuando llega a la otra
         # instancia, esta ya leyó el despacho y el precio.
@@ -302,14 +303,14 @@ def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker
         }
         reply = ask(ws, resume)
         run.step(
-            "resume en la otra instancia: completo, 2 eventos perdidos",
+            "resume en la otra instancia: completo, 2 mensajes (el despacho y el último precio)",
             reply is not None and reply.get("complete") is True and reply.get("replayed") == 2,
             reply,
         )
         replayed = [receive(ws) for _ in range(2)]
         kinds = [None if m is None else m["type"] for m in replayed]
         run.step(
-            "Llegan en orden y sin duplicados: el despacho y el precio",
+            "Llegan en orden: el despacho y solo el precio vigente",
             kinds == ["event", "price_changed"] and notice(replayed[1], "price_changed", missed),
             kinds,
         )
@@ -327,6 +328,15 @@ def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker
         )
         pong = ask(ws, {"type": "ping"})
         run.step("La conexión sigue abierta", pong is not None and pong["type"] == "pong", pong)
+        with connect(url, open_timeout=10) as again:
+            reply = ask(again, {**resume, "id": "sin-mongo"})
+        restored = [] if reply is None else [s["channel"] for s in reply.get("subscriptions", [])]
+        failed = [] if reply is None else [f["code"] for f in reply.get("failed", [])]
+        run.step(
+            "resume sin MongoDB: restaura el carrito y lista la orden como fallida",
+            restored == ["cart"] and failed == ["store_unavailable"],
+            reply,
+        )
         mongo.up()
 
         print("\n== RabbitMQ caído y de vuelta ==")

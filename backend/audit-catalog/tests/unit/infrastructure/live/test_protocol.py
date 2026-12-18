@@ -261,8 +261,13 @@ def test_server_messages():
         "server_time": "2026-12-17T12:00:01Z",
     }
     assert set(json.loads(protocol.pong(None))) == {"type", "id", "server_time"}
+    missing = ProtocolError(ErrorCode.ORDER_NOT_FOUND, "No hay eventos", "r1")
     resumed = protocol.resumed(
-        [Subscription.stock(), Subscription.cart(["TSH-001"])], True, 2, "r1"
+        [Subscription.stock(), Subscription.cart(["TSH-001"])],
+        [(Subscription.order(ORDER), missing)],
+        True,
+        2,
+        "r1",
     )
     assert json.loads(resumed) == {
         "type": "resumed",
@@ -271,6 +276,14 @@ def test_server_messages():
         "subscriptions": [
             {"channel": "stock", "order_id": None},
             {"channel": "cart", "order_id": None, "skus": ["TSH-001"]},
+        ],
+        "failed": [
+            {
+                "channel": "order",
+                "order_id": ORDER,
+                "code": "order_not_found",
+                "detail": "No hay eventos",
+            }
         ],
         "id": "r1",
     }
@@ -305,7 +318,47 @@ def test_the_event_message_carries_the_event():
             "correlation_id": "req-1",
             "payload": {"amount": "9990"},
         },
+        "seconds_left": None,
     }
+
+
+def created(pay_until: object) -> AuditEvent:
+    return AuditEvent(
+        event_id=uuid.uuid4(),
+        event_type="OrderCreated",
+        event_version=1,
+        aggregate_id=ORDER,
+        occurred_at=datetime(2026, 12, 17, 12, 0, tzinfo=UTC),
+        position=1,
+        payload={"pay_until": pay_until},
+        correlation_id=None,
+    )
+
+
+NOW = datetime(2026, 12, 17, 12, 5, 0, 400_000, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("pay_until", "left"),
+    [
+        ("2026-12-17T12:20:00+00:00", 899),  # 14 min 59,6 s: el segundo en curso no cuenta
+        ("2026-12-17T09:20:00-03:00", 899),  # otra zona horaria, el mismo instante
+        ("2026-12-17T12:00:00+00:00", 0),  # vencido: nunca negativo
+        ("2026-12-17T12:20:00", None),  # sin zona horaria: no se puede calcular
+        ("no es una fecha", None),
+        (None, None),
+    ],
+)
+def test_order_created_carries_the_seconds_left_to_pay_at_sending_time(pay_until, left):
+    message = json.loads(protocol.event_message(Channel.of_order(ORDER), created(pay_until), NOW))
+    assert message["seconds_left"] == left
+
+
+def test_seconds_left_is_computed_when_the_message_is_sent():
+    pending = created("2999-01-01T00:00:00+00:00")
+    left = protocol.seconds_left(pending)
+    assert left is not None
+    assert left > 0
 
 
 def product_event(event_type: str, payload: dict[str, object]) -> AuditEvent:
