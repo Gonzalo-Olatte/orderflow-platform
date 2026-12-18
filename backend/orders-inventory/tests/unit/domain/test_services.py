@@ -362,31 +362,6 @@ class TestCheckoutCart:
         assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
         assert_untouched(the_cart)
 
-    def test_a_price_in_another_currency_stops_the_purchase(self):
-        products = catalog()
-        products[TSHIRT].change_price(Money.of("20000", "CLP"))
-        the_cart = cart()
-        with raises_exactly(
-            CartPriceChangedError,
-            f"Cambió el precio en el carrito {CART_ID}: TSH-001 de 19.99 USD a 20000 CLP",
-        ):
-            checkout(the_cart, products)
-        assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
-        assert_untouched(the_cart)
-
-    def test_a_single_product_cart_buys_after_accepting_the_new_currency(self):
-        products = catalog()
-        clp = Money.of("20000", "CLP")
-        products[TSHIRT].change_price(clp)
-        the_cart = cart((TSHIRT, 2, "19.99"))
-        with pytest.raises(CartPriceChangedError):
-            checkout(the_cart, products)
-
-        the_cart.accept_price(TSHIRT, clp, NOW, CartPolicy())
-        order = checkout(the_cart, products)
-        assert order.total == Money.of("40000", "CLP")
-        assert stock(products) == {"TSH-001": (10, 2), "MUG-002": (5, 0)}
-
     def test_buys_one_microsecond_before_the_cart_expires(self):
         products = catalog()
         the_cart = cart()

@@ -15,6 +15,7 @@ from enum import StrEnum
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.errors import (
     CartExpiredError,
+    CurrencyMismatchError,
     InvalidCartError,
     InvalidCartStateError,
 )
@@ -81,7 +82,10 @@ class CartItem:
 
 @dataclass(frozen=True, slots=True)
 class PriceChange:
-    """Diferencia entre el precio que vio el cliente y el precio actual del producto."""
+    """Diferencia entre el precio que vio el cliente y el precio actual del producto.
+
+    Los dos están en la misma moneda: un producto nunca cambia de moneda.
+    """
 
     sku: Sku
     seen: Money
@@ -221,10 +225,7 @@ class Cart(AggregateRoot):
         self._expires_at = now + policy.ttl
 
     def accept_price(self, sku: Sku, unit_price: Money, now: datetime, policy: CartPolicy) -> None:
-        """El cliente acepta el precio actual de un producto cuyo precio cambió.
-
-        El precio nuevo puede venir en otra moneda solo si el carrito sigue teniendo una sola.
-        """
+        """El cliente acepta el precio actual de un producto cuyo precio cambió."""
         self._require_open(now, "aceptar precios")
         item = self._item(sku)
         self._put(CartItem(sku, item.quantity, unit_price), now, policy)
@@ -297,7 +298,16 @@ class Cart(AggregateRoot):
         return item
 
     def _put(self, item: CartItem, now: datetime, policy: CartPolicy) -> None:
-        """Reemplaza o agrega ``item`` si el carrito resultante sigue siendo válido."""
+        """Reemplaza o agrega ``item`` si el carrito resultante sigue siendo válido.
+
+        Un producto que ya está en el carrito conserva su moneda, aunque sea el único.
+        """
+        existing = self._items.get(item.sku, item)
+        if item.unit_price.currency != existing.unit_price.currency:
+            raise CurrencyMismatchError(
+                f"El producto {item.sku} está en el carrito en {existing.unit_price.currency}: "
+                f"no puede pasar a {item.unit_price.currency}"
+            )
         candidate = {**self._items, item.sku: item}
         self._items = self._validate_items(self._id, tuple(candidate.values()))
         self._expires_at = now + policy.ttl

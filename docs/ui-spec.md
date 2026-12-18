@@ -209,7 +209,8 @@ Reglas del contrato:
   que no lo cumpla; el panel no recalcula colores.
 - Las imágenes son URLs `https` (o rutas del propio panel); no se aceptan `data:` ni SVG con
   scripts. Toda imagen lleva texto alternativo genérico (`"Logo de {display_name}"`).
-- La moneda, la zona horaria y los plazos **no** son tokens de marca: son políticas (3.11).
+- La moneda, la zona horaria y los plazos **no** son tokens de marca: son políticas (3.11). La
+  moneda es la de venta, se fija al crear el tenant y no se edita.
 
 ### 3.2 Tema visual del Sprint 4 (recorte)
 
@@ -306,9 +307,7 @@ se mantiene.
     precio nuevo" (mismo endpoint: la API exige aceptar también las bajadas antes de comprar).
   - Mientras no se acepta, el subtotal y el total usan el precio que el cliente vio (`unit_price`); el
     precio actual aparece solo en el aviso.
-  - `price_change = CURRENCY` solo puede ocurrir hasta la 3.10 (una moneda por tenant). Mientras
-    exista, el producto muestra "El producto cambió de moneda; quítalo y vuelve a agregarlo" con el
-    botón "Quitar", para que el cliente nunca quede con "Comprar" deshabilitado y sin salida.
+  - `price_change` solo vale `UP`, `DOWN` o `null`: un producto nunca cambia de moneda.
 - **Comprar** queda deshabilitado mientras `price_changes` sea `true`, con el texto de ayuda "Acepta
   los precios nuevos para continuar".
 - **409 al comprar por cambio de precio:** la vista se queda en el carrito, marca los productos de

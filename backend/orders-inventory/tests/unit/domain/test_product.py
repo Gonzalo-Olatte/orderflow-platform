@@ -1,6 +1,7 @@
 import pytest
 
 from orders_inventory.domain.errors import (
+    CurrencyMismatchError,
     InsufficientStockError,
     InvalidProductError,
     InvalidQuantityError,
@@ -8,6 +9,7 @@ from orders_inventory.domain.errors import (
 )
 from orders_inventory.domain.events import ProductPriceChanged
 from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from tests.unit.domain.helpers import raises_exactly
 
@@ -176,13 +178,28 @@ class TestProduct:
         assert product.price == Money.of("19.99", "USD")
         assert product.pull_events() == []
 
-    def test_a_price_in_another_currency_records_both_currencies(self):
+    @pytest.mark.parametrize("amount", ["19990", "19.99"])
+    def test_rejects_a_price_in_another_currency(self, amount):
         product = make_product()
-        product.change_price(Money.of("19990", "CLP"))
-        (event,) = product.pull_events()
-        assert isinstance(event, ProductPriceChanged)
-        assert (event.old_price, event.old_currency) == ("19.99", "USD")
-        assert (event.new_price, event.new_currency) == ("19990", "CLP")
+        with raises_exactly(
+            CurrencyMismatchError, "El producto TSH-001 se vende en USD: no puede pasar a CLP"
+        ):
+            product.change_price(Money.of(amount, "CLP"))
+        assert product.price == Money.of("19.99", "USD")
+        assert product.pull_events() == []
+
+    def test_a_new_product_sells_in_the_currency_of_its_tenant(self):
+        price = Money.of("9990", "CLP")
+        product = Product.create(Tenant("CLP"), Sku("ABC-1"), " Taza ", price)
+        assert (product.sku, product.name, product.price) == (Sku("ABC-1"), "Taza", price)
+        assert product.stock == Stock.empty()
+        assert product.pull_events() == []
+
+    def test_a_new_product_cannot_use_another_currency(self):
+        with raises_exactly(
+            CurrencyMismatchError, "La tienda vende solo en CLP: no admite precios en USD"
+        ):
+            Product.create(Tenant("CLP"), Sku("ABC-1"), "Taza", Money.of("1", "USD"))
 
     def test_stock_lifecycle(self):
         product = make_product(on_hand=10)

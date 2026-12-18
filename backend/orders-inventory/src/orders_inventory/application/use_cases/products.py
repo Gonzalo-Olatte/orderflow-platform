@@ -20,6 +20,7 @@ from orders_inventory.domain.errors import (
     ProductNotFoundError,
 )
 from orders_inventory.domain.product import Product
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 
@@ -83,11 +84,15 @@ def _locked(uow: UnitOfWork, sku: str) -> Product:
 
 
 @logged_use_case("create_product")
-def create_product(uow: UnitOfWork, command: CreateProduct) -> ProductView:
-    product = Product(Sku(command.sku), command.name, Money.of(command.price, command.currency))
+def create_product(uow: UnitOfWork, command: CreateProduct, tenant: Tenant) -> ProductView:
+    """Da de alta el producto; su precio debe estar en la moneda de ``tenant``, que no puede ser
+    otra que la de los productos que la tienda ya tiene."""
+    price = Money.of(command.price, command.currency)
+    product = Product.create(tenant, Sku(command.sku), command.name, price)
     if command.initial_stock:
         product.increase_stock(Quantity(command.initial_stock))
     with uow:
+        tenant.require_unchanged_currency(uow.products.other_currency_in_use(tenant.currency))
         uow.products.add(product)
         try:
             uow.commit()

@@ -29,7 +29,9 @@ class ProductIn(BaseModel):
     sku: str = Field(examples=["TSH-001"])
     name: str = Field(examples=["Polera OrderFlow"])
     price: str = Field(description="Importe decimal como texto", examples=["9990"])
-    currency: str = Field(description="Código ISO 4217", examples=["CLP"])
+    currency: str = Field(
+        description="Código ISO 4217; debe ser la moneda de la tienda", examples=["CLP"]
+    )
     initial_stock: int = Field(default=0, description="Unidades iniciales en bodega")
 
 
@@ -172,9 +174,7 @@ class CartItemOut(BaseModel):
     current_price: str = Field(description="Precio actual del catálogo")
     current_currency: str
     price_change: str | None = Field(
-        description=(
-            "UP si el precio subió, DOWN si bajó, CURRENCY si cambió de moneda; null si sigue igual"
-        ),
+        description="UP si el precio subió, DOWN si bajó; null si sigue igual",
         examples=["UP"],
     )
     subtotal: str = Field(description="Cantidad por el precio que vio el cliente")

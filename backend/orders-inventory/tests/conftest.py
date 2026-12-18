@@ -23,6 +23,12 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 @pytest.fixture(autouse=True)
+def default_store_currency(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Las pruebas venden en CLP aunque el ``.env`` de quien las corre elija otra moneda."""
+    monkeypatch.delenv("TENANT_CURRENCY", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def response_instant(monkeypatch: pytest.MonkeyPatch) -> datetime:
     """Fija el instante con que las respuestas calculan ``seconds_left`` al de inicio del test:
     dos lecturas de lo mismo responden igual aunque entre ellas cambie el segundo."""

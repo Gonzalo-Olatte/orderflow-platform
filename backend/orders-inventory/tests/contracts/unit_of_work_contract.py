@@ -251,6 +251,16 @@ class UnitOfWorkContract:
             product_values(tshirt()),
         ]
 
+    def test_an_empty_store_has_no_currency_in_use(self, new_uow: NewUow):
+        with new_uow() as uow:
+            assert uow.products.other_currency_in_use("CLP") is None
+
+    @pytest.mark.usefixtures("seeded")
+    def test_the_currency_in_use_is_found_only_if_it_is_another(self, new_uow: NewUow):
+        with new_uow() as uow:
+            assert uow.products.other_currency_in_use("CLP") is None
+            assert uow.products.other_currency_in_use("USD") == "CLP"
+
     def test_adding_twice_in_one_unit_of_work_is_refused(self, new_uow: NewUow):
         with new_uow() as uow:
             uow.products.add(tshirt())
