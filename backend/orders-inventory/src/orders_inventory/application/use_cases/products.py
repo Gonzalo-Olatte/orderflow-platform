@@ -85,12 +85,14 @@ def _locked(uow: UnitOfWork, sku: str) -> Product:
 
 @logged_use_case("create_product")
 def create_product(uow: UnitOfWork, command: CreateProduct, tenant: Tenant) -> ProductView:
-    """Da de alta el producto; su precio debe estar en la moneda de ``tenant``."""
+    """Da de alta el producto; su precio debe estar en la moneda de ``tenant``, que no puede ser
+    otra que la de los productos que la tienda ya tiene."""
     price = Money.of(command.price, command.currency)
     product = Product.create(tenant, Sku(command.sku), command.name, price)
     if command.initial_stock:
         product.increase_stock(Quantity(command.initial_stock))
     with uow:
+        tenant.require_unchanged_currency(uow.products.other_currency_in_use(tenant.currency))
         uow.products.add(product)
         try:
             uow.commit()

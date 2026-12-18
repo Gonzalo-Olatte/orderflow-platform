@@ -115,6 +115,15 @@ class SqlProductRepository:
             for row in rows.all()
         ]
 
+    def other_currency_in_use(self, currency: str) -> str | None:
+        self._connection.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended("products.currency", 0)))
+        )
+        found: str | None = self._connection.scalar(
+            select(PRODUCTS.c.currency).where(PRODUCTS.c.currency != currency).limit(1)
+        )
+        return found
+
     def add(self, product: Product) -> None:
         self.tracker.added(product.sku, product)
 

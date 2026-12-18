@@ -115,6 +115,7 @@ vive en el dominio y se exige en cada lugar donde podría romperse, con `Currenc
 | Dónde | Qué impide |
 |---|---|
 | `Tenant` | Es inmutable: su moneda se fija al crearlo. |
+| `Tenant.require_unchanged_currency` | Dar de alta un producto si la tienda ya vende en otra moneda. |
 | `Product.create(tenant, ...)` | Dar de alta un producto en una moneda que no es la del tenant. |
 | `Product.change_price` | Pasar un producto a otra moneda. |
 | `Cart.add_item` y `Cart.accept_price` | Que un producto ya agregado cambie de moneda dentro del carrito. |
@@ -123,11 +124,14 @@ Un carrito o una orden con productos de dos monedas también se rechaza (422), c
 `InvalidCartError` o `InvalidOrderError`.
 
 La moneda del tenant de la instalación sale de `TENANT_CURRENCY` (CLP si falta; un código que no
-existe en ISO 4217 detiene el arranque) y se elige al instalar. Los productos de ejemplo de
-`make seed` están en CLP: en una tienda con otra moneda no carga ninguno y lo avisa. El constructor de `Product` no la comprueba, para que
-todo producto guardado se pueda leer. Por eso, si se edita la variable con productos ya cargados,
-ellos conservan su moneda y solo las altas nuevas usan la otra: la moneda todavía no se guarda en
-la base de datos.
+existe en ISO 4217 detiene el arranque) y queda fija con el primer producto. Si después se edita
+la variable, la tienda conserva su moneda: las altas se rechazan todas, en la moneda vieja y en la
+nueva, hasta restaurar el valor. Dos altas simultáneas con configuraciones distintas tampoco
+mezclan monedas: la comprobación espera con un bloqueo de asesoría de PostgreSQL.
+
+Los productos de ejemplo de `make seed` están en CLP: en una tienda con otra moneda no carga
+ninguno y lo avisa. El constructor de `Product` no comprueba la moneda del tenant, para que todo
+producto guardado se pueda leer.
 
 Las pruebas (`tests/unit/application/test_product_use_cases.py`) usan la unidad de trabajo en
 memoria, que cumple el mismo contrato que la de PostgreSQL.

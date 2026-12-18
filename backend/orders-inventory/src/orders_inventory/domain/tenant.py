@@ -25,7 +25,8 @@ class Tenant:
 
     Es inmutable a propósito: cambiar la moneda dejaría precios, carritos y órdenes en dos
     monedas. Se exige al dar de alta un producto y no al leerlo, así que ningún producto
-    guardado queda ilegible. La capa de aplicación elige el tenant que aplica.
+    guardado queda ilegible. La moneda viene de la configuración y queda fija con el primer
+    producto: ``require_unchanged_currency`` rechaza toda alta si la tienda ya vende en otra.
     """
 
     currency: str = "CLP"
@@ -40,4 +41,11 @@ class Tenant:
         if price.currency != self.currency:
             raise CurrencyMismatchError(
                 f"La tienda vende solo en {self.currency}: no admite precios en {price.currency}"
+            )
+
+    def require_unchanged_currency(self, other_in_use: str | None) -> None:
+        """``other_in_use`` es una moneda distinta en la que la tienda ya tiene productos."""
+        if other_in_use is not None:
+            raise CurrencyMismatchError(
+                f"La tienda ya vende en {other_in_use}: su moneda no puede pasar a {self.currency}"
             )

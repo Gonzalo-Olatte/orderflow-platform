@@ -121,6 +121,10 @@ class InMemoryProductRepository(_InMemoryRepository[Sku, Product]):
         skus = sorted(self._stored, key=lambda sku: sku.value)
         return [product for sku in skus if (product := self.get(sku)) is not None]
 
+    def other_currency_in_use(self, currency: str) -> str | None:
+        used = (product.price.currency for product in self._stored.values())
+        return next((other for other in used if other != currency), None)
+
 
 class InMemoryOrderRepository(_InMemoryRepository[OrderId, Order]):
     def __init__(self, stored: dict[OrderId, Order] | None = None) -> None:

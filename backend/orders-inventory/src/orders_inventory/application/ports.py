@@ -69,6 +69,14 @@ class ProductRepository(Protocol):
         """Todos los productos, ordenados por SKU, sin bloquear."""
         ...
 
+    def other_currency_in_use(self, currency: str) -> str | None:
+        """Una moneda distinta de ``currency`` en la que ya haya productos, o ``None``.
+
+        Hasta el fin de la transacción, otra que haga la misma consulta espera: dos altas
+        simultáneas en monedas distintas no pueden encontrar las dos la tienda vacía.
+        """
+        ...
+
     def add(self, product: Product) -> None: ...
 
 

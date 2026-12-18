@@ -45,3 +45,12 @@ def test_admits_prices_in_its_currency_only():
         CurrencyMismatchError, "La tienda vende solo en CLP: no admite precios en USD"
     ):
         tenant.require_own_currency(Money.of("9.99", "USD"))
+
+
+def test_its_currency_is_the_one_the_store_already_sells_in():
+    tenant = Tenant("USD")
+    tenant.require_unchanged_currency(None)
+    with raises_exactly(
+        CurrencyMismatchError, "La tienda ya vende en CLP: su moneda no puede pasar a USD"
+    ):
+        tenant.require_unchanged_currency("CLP")
