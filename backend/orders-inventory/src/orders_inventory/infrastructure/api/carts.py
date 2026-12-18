@@ -4,7 +4,7 @@ Un carrito vencido responde 410 en todas sus rutas; uno ya comprado se puede con
 su ``order_id``), pero cambiarlo o volver a comprarlo responde 409.
 """
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Request, Response, status
 
 from orders_inventory.application.use_cases import carts, orders
 from orders_inventory.infrastructure.api.dependencies import Uow
@@ -13,7 +13,7 @@ from orders_inventory.infrastructure.api.errors import (
     PriceChangedResponse,
     error_responses,
 )
-from orders_inventory.infrastructure.api.orders import IdempotencyKey
+from orders_inventory.infrastructure.api.orders import REPLAYED, IdempotencyKey, answered
 from orders_inventory.infrastructure.api.schemas import (
     CartItemIn,
     CartOut,
@@ -71,6 +71,7 @@ def accept_price(cart_id: str, sku: str, request: Request, uow: Uow) -> carts.Ca
     response_model=OrderOut,
     responses={
         **error_responses(400, 404, 410, 422),
+        201: {"headers": REPLAYED},
         409: {
             "model": PriceChangedResponse | ErrorResponse,
             "description": (
@@ -81,12 +82,16 @@ def accept_price(cart_id: str, sku: str, request: Request, uow: Uow) -> carts.Ca
     },
 )
 def checkout(
-    cart_id: str, request: Request, uow: Uow, idempotency_key: IdempotencyKey = None
+    cart_id: str,
+    request: Request,
+    response: Response,
+    uow: Uow,
+    idempotency_key: IdempotencyKey = None,
 ) -> orders.OrderView:
     """Compra el carrito: crea la orden en PENDING_PAYMENT y reserva su stock (todo o nada).
 
     Exige ``Idempotency-Key`` como ``POST /orders``: repetir la compra con la misma clave
-    devuelve la misma orden.
+    devuelve la misma orden, con su estado actual y ``Idempotent-Replayed: true``.
     """
     command = carts.CheckoutCart(cart_id=cart_id, idempotency_key=idempotency_key or "")
-    return carts.checkout_cart(uow, command, request.app.state.order_policy)
+    return answered(carts.checkout_cart(uow, command, request.app.state.order_policy), response)

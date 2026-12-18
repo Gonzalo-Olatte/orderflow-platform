@@ -65,6 +65,10 @@ def test_repeating_the_request_returns_the_same_order(client, store):
 
     assert (first.status_code, second.status_code) == (201, 201)
     assert first.json() == second.json()
+    assert ("Idempotent-Replayed" in first.headers, second.headers["Idempotent-Replayed"]) == (
+        False,
+        "true",
+    )
     assert len(store.orders) == 1
     assert stock(client) == (5, 2)
 
@@ -163,6 +167,7 @@ def test_openapi_documents_the_order_routes(client):
 
     create = spec["paths"]["/orders"]["post"]
     assert set(create["responses"]) == {"201", "400", "404", "409", "422"}
+    assert "Idempotent-Replayed" in create["responses"]["201"]["headers"]
     header = next(p for p in create["parameters"] if p["in"] == "header")
     assert header["name"] == "Idempotency-Key"
     assert set(spec["paths"]["/orders/{order_id}/cancellation"]["post"]["responses"]) == {

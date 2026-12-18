@@ -155,6 +155,8 @@ def make_stack(
         mongo_port: int | None = None,
         api_postgres_port: int | None = None,
         relay_postgres_port: int | None = None,
+        expirer: bool = False,
+        extra_env: dict[str, str] | None = None,
     ) -> Stack:
         env = {
             **infra,
@@ -163,6 +165,7 @@ def make_stack(
             "MONGO_DB": resources.mongo_db,
             "RABBITMQ_EXCHANGE": resources.exchange,
             "AUDIT_EVENTS_QUEUE": resources.queue,
+            **(extra_env or {}),
         }
         if rabbitmq_port is not None:
             env["RABBITMQ_HOST"], env["RABBITMQ_PORT"] = "127.0.0.1", str(rabbitmq_port)
@@ -175,6 +178,7 @@ def make_stack(
             audit_python=pythons[1],
             logs=tmp_path,
             rabbitmq_management=management,
+            expirer=expirer,
             overrides={
                 name: {"POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": str(port)}
                 for name, port in (

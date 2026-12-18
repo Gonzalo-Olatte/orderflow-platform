@@ -1,6 +1,6 @@
 """Los cuatro procesos reales de OrderFlow sobre recursos propios de cada prueba.
 
-- orders-inventory: API (uvicorn) y relay del outbox.
+- orders-inventory: API (uvicorn), relay del outbox y, si se pide, el job de vencimiento.
 - audit-catalog: consumidor de eventos y API (uvicorn).
 
 Cada proceso corre con el intérprete del entorno de su servicio (``uv sync`` en
@@ -160,6 +160,8 @@ class Stack:
     rabbitmq_management: str
     overrides: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     """Variables propias de un proceso, por nombre (por ejemplo, el relay detrás de un proxy)."""
+    expirer: bool = False
+    """Si levanta también el job que vence las órdenes sin pago (2.11)."""
     orders_port: int = field(default_factory=free_port)
     audit_port: int = field(default_factory=free_port)
     processes: dict[str, Process] = field(default_factory=dict)
@@ -210,6 +212,15 @@ class Stack:
                 ],
             ),
         }
+        if self.expirer:
+            specs["expirer"] = (
+                ORDERS_ROOT,
+                [
+                    self.orders_python,
+                    "-c",
+                    "from orders_inventory.infrastructure.expiration import main; main()",
+                ],
+            )
         for name, (cwd, command) in specs.items():
             env = {**self.env, **self.overrides.get(name, {})}
             self.processes[name] = Process(name, command, cwd, env, self.logs / f"{name}.log")
@@ -222,7 +233,7 @@ class Stack:
                 STARTUP_SECONDS,
                 self.diagnostics,
             )
-            for name in ("orders-api", "relay", "audit-api"):
+            for name in specs.keys() - {"consumer"}:
                 self.start(name)
             for base in (self.orders_url, self.audit_url):
                 wait_for(

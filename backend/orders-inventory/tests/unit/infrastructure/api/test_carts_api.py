@@ -164,6 +164,7 @@ def test_repeating_the_checkout_returns_the_same_order(client):
 
     assert second.status_code == 201
     assert second.json() == first.json()
+    assert second.headers["Idempotent-Replayed"] == "true"
 
 
 def test_checkout_requires_the_idempotency_key(client):
@@ -222,6 +223,7 @@ def test_openapi_documents_the_cart_routes(client):
 
     checkout_responses = spec["paths"]["/carts/{cart_id}/checkout"]["post"]["responses"]
     assert {"201", "400", "404", "409", "410", "422"} <= set(checkout_responses)
+    assert "Idempotent-Replayed" in checkout_responses["201"]["headers"]
     assert "PriceChangedResponse" in spec["components"]["schemas"]
     assert set(spec["paths"]) >= {
         "/carts",

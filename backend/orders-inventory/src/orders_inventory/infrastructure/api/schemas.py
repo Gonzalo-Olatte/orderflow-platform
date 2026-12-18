@@ -4,11 +4,25 @@ Las reglas del negocio (formato del SKU, importes, cantidades) las valida el dom
 errores responden 422 con ``ErrorResponse``; aquí no se duplican.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from orders_inventory.domain.order import PLATFORM_MAX_ORDER_LINES
+
+
+def now() -> datetime:
+    """El instante de la respuesta (las pruebas lo fijan)."""
+    return datetime.now(UTC)
+
+
+def seconds_until(deadline: datetime) -> int:
+    """Segundos enteros que faltan para ``deadline``, calculados al responder; nunca negativos.
+
+    El panel cuenta hacia atrás desde aquí con un reloj monótono, así que el reloj del equipo
+    del cliente no influye; al recargar o volver a la pestaña, vuelve a pedirlo.
+    """
+    return max(0, int((deadline - now()).total_seconds()))
 
 
 class ProductIn(BaseModel):
@@ -95,6 +109,16 @@ class OrderOut(BaseModel):
         description="PAYMENT_REJECTED, PAYMENT_EXPIRED, CUSTOMER o STORE, si se canceló",
     )
 
+    @computed_field(  # type: ignore[prop-decorator]
+        description="Segundos que quedan para pagar, calculados al responder; null si la orden "
+        "no está en PENDING_PAYMENT. El panel cuenta hacia atrás desde aquí"
+    )
+    @property
+    def seconds_left(self) -> int | None:
+        if self.status != "PENDING_PAYMENT":
+            return None
+        return seconds_until(self.pay_until)
+
 
 class PaymentIn(BaseModel):
     token: str = Field(
@@ -167,3 +191,13 @@ class CartOut(BaseModel):
     expires_at: datetime = Field(description="Vence si no cambia antes de este instante (UTC)")
     order_id: str | None = Field(description="Orden que generó la compra, si ya se compró")
     price_changes: bool = Field(description="Hay precios que aceptar antes de comprar")
+
+    @computed_field(  # type: ignore[prop-decorator]
+        description="Segundos que quedan antes de que venza, calculados al responder; null si ya "
+        "se compró. El panel cuenta hacia atrás desde aquí"
+    )
+    @property
+    def seconds_left(self) -> int | None:
+        if self.status != "ACTIVE":
+            return None
+        return seconds_until(self.expires_at)

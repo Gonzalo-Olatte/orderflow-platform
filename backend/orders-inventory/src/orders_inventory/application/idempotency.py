@@ -1,10 +1,10 @@
-"""Claves de idempotencia: la misma petición repetida devuelve la misma respuesta.
+"""Claves de idempotencia: la misma petición repetida devuelve la misma orden.
 
 El cliente manda una ``Idempotency-Key`` propia en cada creación. Si repite la petición (por
 ejemplo, porque se cortó la red antes de recibir la respuesta), con la misma clave y el mismo
-cuerpo recibe la respuesta guardada y no se crea otra orden. La misma clave con otro cuerpo es
-un error del cliente. Un intento que falló (por ejemplo, sin stock) no guarda nada, así que
-repetirlo con la misma clave lo vuelve a intentar.
+cuerpo recibe la misma orden, con su estado actual, y no se crea otra. La misma clave con otro
+cuerpo es un error del cliente. Un intento que falló (por ejemplo, sin stock) no guarda nada, así
+que repetirlo con la misma clave lo vuelve a intentar.
 """
 
 import hashlib

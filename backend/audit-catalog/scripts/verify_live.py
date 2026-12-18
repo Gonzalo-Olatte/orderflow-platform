@@ -6,6 +6,9 @@ servicio sin detener sus contenedores. Usa su propia base, ``<MONGO_DB>_verifica
 propio exchange, ``<RABBITMQ_EXCHANGE>.verificacion``: los eventos de prueba no llegan a la
 auditoría real. Borra ambos al terminar.
 
+Levanta dos instancias de la API (cada una con su cola en vivo) para mostrar que ambas reciben
+todos los eventos y que un cliente reanuda en otra instancia lo que se perdió.
+
 Un cliente WebSocket real recorre el protocolo; cada paso muestra lo que recibió y si era lo
 esperado, y el recorrido termina con código 1 si alguno no lo fue. Se ejecuta desde
 ``backend/audit-catalog`` con ``uv run --env-file ../../.env python -m scripts.verify_live``.
@@ -62,7 +65,9 @@ class Publisher:
     def __init__(self, settings: RabbitMqSettings) -> None:
         self.settings = settings
 
-    def publish(self, event_type: str, aggregate_id: str) -> str:
+    def publish(
+        self, event_type: str, aggregate_id: str, payload: dict[str, Any] | None = None
+    ) -> str:
         event_id = str(uuid.uuid4())
         body = {
             "event_id": event_id,
@@ -71,7 +76,7 @@ class Publisher:
             "aggregate_id": aggregate_id,
             "occurred_at": datetime.now(UTC).isoformat(),
             "position": None,
-            "payload": {},
+            "payload": payload or {},
         }
 
         async def go() -> None:
@@ -120,6 +125,24 @@ def code(message: Message) -> object:
     return None if message is None else message.get("code")
 
 
+def is_pong(message: Message, request_id: str | None = None) -> bool:
+    return message is not None and message["type"] == "pong" and message["id"] == request_id
+
+
+def price(publisher: Publisher, sku: str, old: str, new: str) -> str:
+    changed = {"old_price": old, "new_price": new, "old_currency": "CLP", "new_currency": "CLP"}
+    return publisher.publish("ProductPriceChanged", sku, {"sku": sku, **changed})
+
+
+def stock(publisher: Publisher, sku: str, available: int) -> str:
+    adjusted = {"change": -1, "on_hand": available, "reserved": 0, "available": available}
+    return publisher.publish("StockAdjusted", sku, {"sku": sku, **adjusted})
+
+
+def notice(message: Message, kind: str, event_id: str) -> bool:
+    return message is not None and message["type"] == kind and message["event_id"] == event_id
+
+
 @contextlib.contextmanager
 def serving(port: int) -> Iterator[None]:
     """La API en un hilo de este proceso; sus logs JSON van a un búfer, no a la pantalla."""
@@ -150,16 +173,40 @@ def until_delivered(
         event_id = publisher.publish(event_type, aggregate_id)
         message = receive(ws, timeout=1)
         if is_event(message, event_id):
+            drain(ws)
             return True, message
     return False, message
 
 
-def scenario(url: str, publisher: Publisher, mongo: TcpProxy, broker: TcpProxy) -> int:
+def drain(ws: ClientConnection) -> None:
+    """Descarta lo que quedó en camino de los intentos anteriores."""
+    while receive(ws, timeout=0.5) is not None:
+        pass
+
+
+def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker: TcpProxy) -> int:
     run = Run()
+    print("\n== Dos instancias ==")
+    with connect(url, open_timeout=10) as ws, connect(other, open_timeout=10) as ws2:
+        for each in (ws, ws2):
+            ask(each, {"type": "subscribe", "channel": "stock"})
+            until_delivered(each, publisher, "StockAdjusted", "WARM-UP")
+        for each in (ws, ws2):
+            drain(each)
+        adjusted = publisher.publish("StockAdjusted", "TSH-001")
+        first, second = receive(ws), receive(ws2)
+        run.step(
+            "El mismo ajuste de stock llega a un cliente de cada instancia",
+            is_event(first, adjusted) and is_event(second, adjusted),
+            [first, second],
+        )
+
     with connect(url, open_timeout=10) as ws:
         print("\n== Protocolo ==")
         pong = ask(ws, {"type": "ping", "id": "p-1"})
-        run.step("ping recibe pong con el mismo id", pong == {"type": "pong", "id": "p-1"}, pong)
+        run.step(
+            "ping recibe pong con el mismo id y la hora del servidor", is_pong(pong, "p-1"), pong
+        )
         follow = {"type": "subscribe", "channel": "order", "order_id": ORDER, "id": "orden"}
         reply = ask(ws, follow)
         run.step(
@@ -179,9 +226,7 @@ def scenario(url: str, publisher: Publisher, mongo: TcpProxy, broker: TcpProxy) 
         reply = ask(ws, {"type": "borrar_orden", "order_id": ORDER})
         run.step("Tipo desconocido: error invalid_message", code(reply) == "invalid_message", reply)
         pong = ask(ws, {"type": "ping"})
-        run.step(
-            "La conexión sigue abierta tras los errores", pong == {"type": "pong", "id": None}, pong
-        )
+        run.step("La conexión sigue abierta tras los errores", is_pong(pong), pong)
 
         print("\n== Eventos en vivo ==")
         delivered, reply = until_delivered(ws, publisher, "OrderPaid", ORDER)
@@ -201,10 +246,81 @@ def scenario(url: str, publisher: Publisher, mongo: TcpProxy, broker: TcpProxy) 
         publisher.publish("OrderDispatched", ORDER)
         reply = receive(ws, timeout=2)
         run.step("Tras desuscribirse no llegan sus eventos", reply is None, reply)
+        ask(ws, {"type": "unsubscribe", "channel": "stock"})
+
+        print("\n== Avisos del carrito ==")
+        cart = {"channel": "cart", "skus": ["tsh-001", "MUG-002"]}
+        reply = ask(ws, {"type": "subscribe", **cart, "id": "carrito"})
+        run.step(
+            "Suscribir el carrito con sus SKU (quedan en mayúsculas)",
+            reply is not None and reply.get("skus") == ["MUG-002", "TSH-001"],
+            reply,
+        )
+        raised = price(publisher, "TSH-001", "10000", "12000")
+        price(publisher, "SOC-003", "5000", "4000")  # no está en el carrito
+        reply = receive(ws)
+        run.step(
+            "price_changed con el precio anterior y el nuevo",
+            notice(reply, "price_changed", raised),
+            reply,
+        )
+        low = stock(publisher, "MUG-002", 1)
+        reply = receive(ws)
+        run.step(
+            "stock_changed con el disponible actual", notice(reply, "stock_changed", low), reply
+        )
+        reply = ask(ws, {"type": "subscribe", "channel": "cart", "skus": ["TSH-001"]})
+        run.step(
+            "Quitar un producto actualiza la suscripción",
+            reply is not None and reply.get("skus") == ["TSH-001"],
+            reply,
+        )
+        stock(publisher, "MUG-002", 0)
+        reply = receive(ws, timeout=2)
+        run.step("Ya no llegan avisos del producto quitado", reply is None, reply)
+
+    print("\n== Reanudación en otra instancia ==")
+    publisher.publish("OrderDispatched", ORDER)
+    price(publisher, "TSH-001", "12000", "11500")
+    missed = price(publisher, "TSH-001", "11500", "11000")
+    print("      (el cliente se desconectó; se publicaron un despacho y dos cambios de precio)")
+    with connect(other, open_timeout=10) as watcher:
+        # Una marca al final: RabbitMQ entrega en orden, así que cuando llega a la otra
+        # instancia, esta ya leyó el despacho y el precio.
+        ask(watcher, {"type": "subscribe", "channel": "stock"})
+        mark = publisher.publish("StockAdjusted", "MARK-001")
+        while (arrived := receive(watcher, timeout=10)) is not None and not is_event(arrived, mark):
+            pass
+    with connect(other, open_timeout=10) as ws:
+        resume = {
+            "type": "resume",
+            "event_id": low,
+            "subscriptions": [
+                {"channel": "cart", "skus": ["TSH-001"]},
+                {"channel": "order", "order_id": ORDER},
+            ],
+            "id": "volver",
+        }
+        reply = ask(ws, resume)
+        run.step(
+            "resume en la otra instancia: completo, 2 mensajes (el despacho y el último precio)",
+            reply is not None and reply.get("complete") is True and reply.get("replayed") == 2,
+            reply,
+        )
+        replayed = [receive(ws) for _ in range(2)]
+        kinds = [None if m is None else m["type"] for m in replayed]
+        run.step(
+            "Llegan en orden: el despacho y solo el precio vigente",
+            kinds == ["event", "price_changed"] and notice(replayed[1], "price_changed", missed),
+            kinds,
+        )
+        pong = ask(ws, {"type": "ping"})
+        run.step("Después no queda nada repetido en camino", is_pong(pong), pong)
 
         print("\n== MongoDB caído ==")
         mongo.down()
-        reply = ask(ws, {**follow, "id": "sin-mongo"})
+        another = {"type": "subscribe", "channel": "order", "order_id": str(uuid.uuid4())}
+        reply = ask(ws, {**another, "id": "sin-mongo"})
         run.step(
             "Suscribirse a una orden: error store_unavailable",
             code(reply) == "store_unavailable",
@@ -212,6 +328,15 @@ def scenario(url: str, publisher: Publisher, mongo: TcpProxy, broker: TcpProxy) 
         )
         pong = ask(ws, {"type": "ping"})
         run.step("La conexión sigue abierta", pong is not None and pong["type"] == "pong", pong)
+        with connect(url, open_timeout=10) as again:
+            reply = ask(again, {**resume, "id": "sin-mongo"})
+        restored = [] if reply is None else [s["channel"] for s in reply.get("subscriptions", [])]
+        failed = [] if reply is None else [f["code"] for f in reply.get("failed", [])]
+        run.step(
+            "resume sin MongoDB: restaura el carrito y lista la orden como fallida",
+            restored == ["cart"] and failed == ["store_unavailable"],
+            reply,
+        )
         mongo.up()
 
         print("\n== RabbitMQ caído y de vuelta ==")
@@ -222,9 +347,26 @@ def scenario(url: str, publisher: Publisher, mongo: TcpProxy, broker: TcpProxy) 
             pong is not None and pong["type"] == "pong",
             pong,
         )
+        time.sleep(1)  # la API nota el corte
+        with connect(url, open_timeout=10) as during:
+            reply = ask(during, {**resume, "id": "durante-el-corte"})
+        run.step(
+            "resume durante el corte: complete=false (no sabe qué se pierde)",
+            reply is not None and reply.get("complete") is False,
+            reply,
+        )
         broker.up()
+        ask(ws, {"type": "subscribe", "channel": "stock"})
         delivered, reply = until_delivered(ws, publisher, "StockAdjusted", "TSH-001")
         run.step("Al volver RabbitMQ los eventos llegan de nuevo", delivered, reply)
+
+    with connect(url, open_timeout=10) as ws:
+        reply = ask(ws, {**resume, "id": "tras-el-corte"})
+        run.step(
+            "resume desde antes del corte: complete=false (el panel vuelve a leer por REST)",
+            reply is not None and reply.get("complete") is False,
+            reply,
+        )
 
     print("\n== Heartbeat ==")
     with connect(url, open_timeout=10) as silent:
@@ -269,7 +411,7 @@ def main() -> int:
             ),
             datetime.now(UTC),
         )
-    port = free_port()
+    port, other = free_port(), free_port()
     with (
         TcpProxy(mongo_config.host, mongo_config.port) as mongo,
         TcpProxy(broker_config.host, broker_config.port) as broker,
@@ -284,10 +426,11 @@ def main() -> int:
                 "RABBITMQ_EXCHANGE": exchange,
             }
         )
-        with serving(port):
-            url = f"ws://127.0.0.1:{port}/ws"
-            print(f"API de audit-catalog en {url} (base {database}, exchange {exchange})")
-            result = scenario(url, publisher, mongo, broker)
+        with serving(port), serving(other):
+            url, other_url = f"ws://127.0.0.1:{port}/ws", f"ws://127.0.0.1:{other}/ws"
+            print(f"API de audit-catalog en {url} y {other_url}")
+            print(f"(base {database}, exchange {exchange})")
+            result = scenario(url, other_url, publisher, mongo, broker)
     publisher.delete_exchange()
     with create_client(mongo_config) as client:
         client.drop_database(database)

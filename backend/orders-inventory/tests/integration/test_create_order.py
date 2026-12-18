@@ -9,9 +9,11 @@ from sqlalchemy import Engine, func, select
 
 from orders_inventory.application.idempotency import IdempotencyKeyReusedError
 from orders_inventory.application.use_cases.orders import (
+    CancelOrder,
     CreateOrder,
     OrderItem,
     OrderView,
+    cancel_order,
     create_order,
 )
 from orders_inventory.domain.errors import InsufficientStockError
@@ -179,7 +181,7 @@ def count(engine: Engine, table) -> int:
         return connection.execute(select(func.count()).select_from(table)).scalar_one()
 
 
-def test_a_repeated_request_returns_the_saved_response_from_postgres(shop):
+def test_a_repeated_request_returns_the_same_order_from_postgres(shop):
     first = create_order(
         SqlAlchemyUnitOfWork(shop), order(("MUG-002", 1), key="k-1"), POLICY, clock
     )
@@ -187,10 +189,28 @@ def test_a_repeated_request_returns_the_saved_response_from_postgres(shop):
         SqlAlchemyUnitOfWork(shop), order(("MUG-002", 1), key="k-1"), POLICY, clock
     )
 
-    assert again == first  # la respuesta pasa por JSONB y vuelve idéntica
+    assert again == first
+    assert again.replayed
     assert stock(shop)["MUG-002"] == (1, 1)
     assert (count(shop, ORDERS), count(shop, IDEMPOTENCY_KEYS)) == (1, 1)
     assert [row["event_type"] for row in read_outbox(shop)] == ["OrderCreated"]
+
+
+def test_a_repeated_request_reads_the_order_as_it_is_now(shop):
+    first = create_order(
+        SqlAlchemyUnitOfWork(shop), order(("MUG-002", 1), key="k-1"), POLICY, clock
+    )
+    cancel_order(
+        SqlAlchemyUnitOfWork(shop), CancelOrder(order_id=first.order_id, reason="CUSTOMER")
+    )
+
+    again = create_order(
+        SqlAlchemyUnitOfWork(shop), order(("MUG-002", 1), key="k-1"), POLICY, clock
+    )
+
+    assert (again.order_id, again.status, again.replayed) == (first.order_id, "CANCELLED", True)
+    assert stock(shop)["MUG-002"] == (1, 0)  # el reintento no vuelve a reservar
+    assert (count(shop, ORDERS), count(shop, IDEMPOTENCY_KEYS)) == (1, 1)
 
 
 def test_the_same_key_with_another_body_changes_nothing(shop):

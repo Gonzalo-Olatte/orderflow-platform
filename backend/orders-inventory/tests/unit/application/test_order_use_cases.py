@@ -12,6 +12,7 @@ import pytest
 from orders_inventory.application.idempotency import (
     IdempotencyKeyReusedError,
     InvalidIdempotencyKeyError,
+    request_hash,
 )
 from orders_inventory.application.ports import DuplicateAggregateError, IdempotencyRecord
 from orders_inventory.application.use_cases.orders import (
@@ -213,6 +214,17 @@ def test_the_same_key_and_body_return_the_same_response(uow, store):
     assert [row["event_type"] for row in store.outbox] == ["OrderCreated"]
 
 
+def test_a_repeated_request_answers_with_the_order_as_it_is_now(uow, store):
+    first = create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+    cancel(uow, first.order_id)
+
+    again = create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
+
+    assert (again.order_id, again.status, again.replayed) == (first.order_id, "CANCELLED", True)
+    assert first.replayed is False
+    assert len(store.orders) == 1
+
+
 def test_a_repeated_request_does_not_lock_products(uow, store):
     create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
     store.products.clear()  # si volviera a bloquear productos, no los encontraría
@@ -289,11 +301,24 @@ def test_if_another_request_saved_the_key_first_its_response_is_returned(store, 
     monkeypatch.setattr(fakes, "InMemoryIdempotencyKeyRepository", racing)
     uow = InMemoryUnitOfWork(store)
 
+    # La orden del ganador, ya confirmada y después cancelada, como la vería esta petición.
+    cancel(other_uow, winner.order_id)
+    store.orders.update(copy.deepcopy(other_uow.store.orders))
+
     view = create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
 
-    assert view == winner
-    assert store.orders == {}
+    assert (view.order_id, view.status, view.replayed) == (winner.order_id, "CANCELLED", True)
+    assert len(store.orders) == 1
     assert stock(store)["MUG-002"] == (2, 0)
+
+
+def test_a_key_without_its_order_is_not_answered_with_stale_data(uow, store):
+    store.idempotency_keys["pedido-1"] = IdempotencyRecord(
+        "pedido-1", request_hash(keyed("pedido-1", item("MUG-002", 1)).body()), 201, {}, None
+    )
+
+    with pytest.raises(OrderNotFoundError, match="no tiene una orden"):
+        create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
 
 
 def test_another_duplicate_is_not_hidden(store, monkeypatch):

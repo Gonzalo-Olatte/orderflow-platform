@@ -293,8 +293,10 @@ se mantiene.
 ### 5.2 Carrito (`/carrito`)
 
 - Muestra productos, cantidades, subtotales, total y la cuenta regresiva del carrito
-  ("Tu carrito vence en 1 h 42 min"), calculada en el navegador desde `expires_at` y resincronizada
-  con cada respuesta de la API o evento en vivo. Bajo 10 minutos la cuenta pasa a `warning`.
+  ("Tu carrito vence en 1 h 42 min"), contada en el navegador desde `seconds_left` (lo calcula el
+  servidor en cada respuesta del carrito) con el reloj monótono `performance.now()`, nunca con la
+  hora del equipo. Se retoma con cada respuesta de la API, al recargar y al volver a la pestaña
+  (`visibilitychange`), releyendo el carrito. Bajo 10 minutos la cuenta pasa a `warning`.
 - **Cambio de precio** (`price_change` del ítem): aviso sobre el producto con el precio anterior y el
   nuevo, con estos textos exactos:
   - Subida: _"El precio de Polera subió de $10.000 a $12.000 desde que la agregaste. Acéptalo para
@@ -321,9 +323,12 @@ se mantiene.
   cantidad. Si no queda ninguna: "Sin stock: pediste M y no quedan unidades." con el botón "Quitar".
 - **409 `InvalidCartStateError`** (el carrito ya se compró, por ejemplo desde otra pestaña): "Este
   carrito ya se compró" con enlace a la orden (`order_id` de `GET /carts/{id}`).
-- **En vivo (3.9):** con el carrito abierto, `price_changed` muestra el aviso sin recargar y
-  `stock_changed` avisa "Quedan N unidades; pediste M" (o "Queda 1 unidad", o el texto de "Sin
-  stock" si llega a 0) si ya no alcanza.
+- **En vivo (3.9):** con el carrito abierto, el panel se suscribe al canal `cart` con sus SKU y
+  vuelve a enviar la lista al agregar o quitar productos (`unsubscribe` al vaciarlo o comprarlo).
+  `price_changed` muestra el aviso sin recargar y `stock_changed` avisa "Quedan N unidades; pediste
+  M" (o "Queda 1 unidad", o el texto de "Sin stock" si llega a 0) si `available` ya no alcanza para
+  la cantidad del carrito. Las reservas de otras órdenes no generan aviso (solo los ajustes de
+  bodega y los despachos): el 409 del checkout sigue siendo necesario.
 - **Vacío:** "Tu carrito está vacío" con `images.empty_cart` y enlace al catálogo.
 
 ### 5.3 Órdenes: lista (`/ordenes`)
@@ -352,8 +357,10 @@ se mantiene.
 
 ### 5.5 Órdenes: detalle (`/ordenes/:id`)
 
-- Cabecera: número de orden, insignia de estado, total, y según el estado "Pagar antes de" (cuenta
-  regresiva desde `pay_until`) o "Retracto hasta", en hora del tenant. `retract_until` es la
+- Cabecera: número de orden, insignia de estado, total, y según el estado "Pagar antes de" (la hora
+  de `pay_until` en hora del tenant, con la cuenta regresiva contada desde `seconds_left` como en
+  §5.2; al llegar a 0 muestra "Venciendo…" hasta que llega `OrderCancelled` o la relectura) o
+  "Retracto hasta", en hora del tenant. `retract_until` es la
   medianoche que cierra el último día del plazo: se muestra como ese último día ("Retracto hasta el
   22-12-2026, 23:59"), nunca como "23-12-2026 00:00".
 - Líneas con precio unitario congelado y subtotal; datos de pago (`payment_ref`), de despacho
@@ -366,7 +373,7 @@ se mantiene.
 
 | Estado | Insignia | Acciones visibles |
 |---|---|---|
-| `PENDING_PAYMENT` | "Pendiente de pago", `warning` | Pagar (solo mientras `now < pay_until`), Cancelar |
+| `PENDING_PAYMENT` | "Pendiente de pago", `warning` | Pagar (solo mientras `seconds_left > 0`), Cancelar |
 | `AWAITING_DISPATCH` | "Pagada, por despachar", `info` | Despachar, Cancelar |
 | `IN_DISPATCH` | "En despacho", `info` | Marcar entregada |
 | `DELIVERED` | "Entregada", `success` | Retracto (solo mientras `now < retract_until`) |
@@ -416,14 +423,14 @@ se mantiene.
 ## 6. Conexión en vivo
 
 El panel mantiene una conexión WebSocket con audit-catalog (`/ws`; protocolo en
-[`docs/live-protocol.md`](live-protocol.md), 3.8, y reanudación y SKU en la 3.9). Cada vista se
+[`docs/live-protocol.md`](live-protocol.md): protocolo en la 3.8, reanudación y carrito en la 3.9). Cada vista se
 suscribe a lo que muestra: el catálogo al canal de stock, el detalle y la auditoría al canal de la
 orden, el carrito a los SKU de sus productos (3.9).
 
 | Estado | Indicador en la barra lateral | Comportamiento |
 |---|---|---|
 | **Conectado** | punto relleno y "En vivo" | Los cambios llegan solos. |
-| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Los datos visibles se mantienen. Al volver, la vista recarga su dato por REST y se suscribe de nuevo; desde la 3.9 envía en cambio `resume` con el último `event_id` y recupera lo perdido. |
+| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Los datos visibles se mantienen. Al volver, el panel envía `resume` con el último `event_id` recibido, el canal por el que llegó y sus suscripciones (sin `event_id`, se suscribe y lee por REST), y recupera lo perdido sin recargar. Si la respuesta trae `complete: false`, cada vista recarga su dato por REST (ya suscrita). |
 | **Sin conexión** | punto tachado y "Sin conexión"; el banner usa `danger` | Tras 6 intentos fallidos o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". |
 
 - El indicador es un botón: al pulsarlo muestra la hora del último evento recibido y, en
@@ -444,7 +451,8 @@ orden, el carrito a los SKU de sus productos (3.9).
 2. "Crear orden" envía `POST /orders` con esa clave y deshabilita el botón ("Creando…").
 3. Si el resultado no se conoce (corte de red, timeout de 15 s o 5xx), el panel reintenta hasta 3
    veces con **la misma clave y el mismo cuerpo**; la API devuelve la orden ya creada si el primer
-   intento sí llegó. El usuario ve una sola orden.
+   intento sí llegó, con su estado actual y `Idempotent-Replayed: true`. El usuario ve una sola
+   orden.
 4. Si tras los reintentos el resultado sigue sin conocerse, el formulario **queda bloqueado** con
    "No sabemos si la orden se creó" y el único botón "Reintentar" (misma clave y mismo cuerpo). La
    clave y el cuerpo se guardan en el navegador para reintentar aunque se recargue la página.

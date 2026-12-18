@@ -1,8 +1,11 @@
 """Marca cada test según su carpeta: tests/unit -> unit, tests/integration -> integration."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+
+from orders_inventory.infrastructure.api import schemas
 
 _TESTS_ROOT = Path(__file__).parent
 _MARKERS = {"unit": pytest.mark.unit, "integration": pytest.mark.integration}
@@ -17,3 +20,12 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
                 f"{item.nodeid}: los tests deben vivir en tests/unit o tests/integration"
             )
         item.add_marker(marker)
+
+
+@pytest.fixture(autouse=True)
+def response_instant(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    """Fija el instante con que las respuestas calculan ``seconds_left`` al de inicio del test:
+    dos lecturas de lo mismo responden igual aunque entre ellas cambie el segundo."""
+    instant = datetime.now(UTC)
+    monkeypatch.setattr(schemas, "now", lambda: instant)
+    return instant
