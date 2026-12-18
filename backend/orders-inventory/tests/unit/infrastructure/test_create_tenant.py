@@ -45,11 +45,12 @@ def test_the_first_run_creates_the_tenant_with_the_configured_values(
     assert engine.disposed
 
 
+@pytest.mark.parametrize("currency", ["USD", "pesos"], ids=["other", "invalid"])
 def test_running_it_again_with_other_values_changes_nothing(
-    monkeypatch, capsys, store, engine, json_logs
+    monkeypatch, capsys, store, engine, json_logs, currency
 ):
     store.tenants["default"] = Tenant("CLP")
-    monkeypatch.setenv("TENANT_CURRENCY", "USD")
+    monkeypatch.setenv("TENANT_CURRENCY", currency)
 
     module.main()
 
@@ -65,7 +66,7 @@ def test_a_tenant_created_meanwhile_by_another_process_is_kept(store):
     store.tenants["default"] = Tenant("CLP")
 
     tenant, created = module.ensure_tenant(
-        lambda: InMemoryUnitOfWork(stale.pop() if stale else store), Tenant("USD")
+        lambda: InMemoryUnitOfWork(stale.pop() if stale else store), lambda: Tenant("USD")
     )
 
     assert (tenant, created) == (Tenant("CLP"), False)

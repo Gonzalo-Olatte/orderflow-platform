@@ -98,7 +98,23 @@ def test_every_number_has_a_range(name, label, low, high):
             TenantPolicies(**{name: rejected})
 
 
-@pytest.mark.parametrize("name", ["", "America", "America/Nowhere", "../etc", "a\x00"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        "America",
+        "America/Nowhere",
+        "../etc",
+        "a\x00",
+        "utc",
+        "America/Santiago.",
+        "America\\Santiago",
+        "America.Argentina/Buenos_Aires",
+        "localtime",
+        "Factory",
+        "a/" * 500 + "a",
+    ],
+)
 def test_rejects_an_unknown_timezone(name):
     with raises_exactly(InvalidTenantError, f"La zona horaria no existe: {name!r}"):
         TenantPolicies(timezone=name)
@@ -120,7 +136,7 @@ def test_couriers_are_trimmed_and_keep_their_order():
     assert policies.couriers == ("Starken", "Chilexpress")
 
 
-@pytest.mark.parametrize("name", ["", "  ", "C" * 81, "Star\nken"])
+@pytest.mark.parametrize("name", ["", "  ", "\u200b", "-", "C" * 81, "Star\nken"])
 def test_rejects_an_invalid_courier(name):
     with raises_exactly(
         InvalidTenantError, f"El nombre del courier no es válido: {name.strip()!r}"

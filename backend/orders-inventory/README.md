@@ -179,7 +179,8 @@ La plataforma todavía no identifica al tenant de una petición, así que se ven
 puede cambiar las políticas, igual que los precios y el stock.
 
 **Actualizar una instalación anterior:** correr `make migrate`. Crea el tenant con los valores que
-tenga `.env` en ese momento, los mismos con los que se venía vendiendo.
+tenga `.env` en ese momento, los mismos con los que se venía vendiendo. Si alguno supera los máximos
+de la tabla, que antes no existían, el comando lo indica y hay que ajustarlo para crear el tenant.
 
 ### Cómo verificar las políticas
 

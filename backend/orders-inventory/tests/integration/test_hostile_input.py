@@ -153,7 +153,7 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     **{
         f"políticas.{name}": ("PUT", "/tenants/default/policies", policies_with(name), values)
         for name, values in (
-            ("timezone", (*TEXTS, '"../etc"', '"America"')),
+            ("timezone", (*TEXTS, '"../etc"', f'"{"a/" * 500}a"', f'"UTC{"." * 80}"')),
             ("locale", TEXTS),
             ("payment_window_minutes", NUMBERS),
             ("retract_days", NUMBERS),

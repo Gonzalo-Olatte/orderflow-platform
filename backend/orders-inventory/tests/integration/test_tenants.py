@@ -9,7 +9,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, delete, text
 from sqlalchemy.exc import IntegrityError
 
-from orders_inventory.application.use_cases.tenants import change_policies, find_tenant
+from orders_inventory.application.use_cases.tenants import (
+    change_policies,
+    create_tenant,
+    find_tenant,
+)
 from orders_inventory.domain.tenant import Tenant, TenantPolicies
 from orders_inventory.infrastructure import create_tenant as command
 from orders_inventory.infrastructure import seed
@@ -62,7 +66,7 @@ def test_the_database_enforces_the_platform_limit(clean_engine):
 
 def test_processes_that_start_together_create_a_single_tenant(without_tenant):
     def create(currency: str) -> tuple[Tenant, bool]:
-        return ensure_tenant(lambda: SqlAlchemyUnitOfWork(without_tenant), Tenant(currency))
+        return ensure_tenant(lambda: SqlAlchemyUnitOfWork(without_tenant), lambda: Tenant(currency))
 
     with ThreadPoolExecutor(max_workers=PROCESSES) as pool:
         results = list(pool.map(create, ["CLP", "USD"] * (PROCESSES // 2)))
@@ -94,7 +98,7 @@ def test_a_change_reaches_every_instance_of_the_api(clean_engine):
 
 
 def test_changing_policies_updates_only_that_tenant(clean_engine):
-    ensure_tenant(lambda: SqlAlchemyUnitOfWork(clean_engine), Tenant("CLP", "tienda-b"))
+    create_tenant(SqlAlchemyUnitOfWork(clean_engine), Tenant("CLP", "tienda-b"))
     policies = TenantPolicies(couriers=("Chilexpress", "Blue Express"), max_order_lines=9)
 
     change_policies(SqlAlchemyUnitOfWork(clean_engine), "tienda-b", policies)
@@ -118,6 +122,13 @@ def test_the_command_without_database_explains_it_and_can_be_retried(
     use_engine(monkeypatch, command, without_tenant)
     command.main()
     assert stored(without_tenant) == Tenant("CLP")
+
+
+def test_the_command_before_migrating_explains_it(monkeypatch, clean_engine):
+    empty = create_engine(clean_engine.url, connect_args={"options": "-c search_path=pg_catalog"})
+    use_engine(monkeypatch, command, empty)
+    with pytest.raises(SystemExit, match="Tenant: falta migrar la base"):
+        command.main()
 
 
 def test_the_seed_without_database_explains_it(monkeypatch, down):

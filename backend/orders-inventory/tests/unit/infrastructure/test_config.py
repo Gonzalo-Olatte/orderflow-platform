@@ -61,14 +61,14 @@ def test_a_number_must_be_an_integer(name):
 
 
 @pytest.mark.parametrize(
-    ("name", "raw"),
+    ("name", "raw", "reason"),
     [
-        ("ORDER_LEGAL_TIMEZONE", "America/Nowhere"),
-        ("ORDER_PAYMENT_WINDOW_MINUTES", "0"),
-        ("ORDER_RETRACT_DAYS", "-1"),
-        ("CART_TTL_MINUTES", "999999"),
+        ("ORDER_LEGAL_TIMEZONE", "America/Nowhere", "La zona horaria no existe"),
+        ("ORDER_PAYMENT_WINDOW_MINUTES", "0", "El plazo de pago"),
+        ("ORDER_RETRACT_DAYS", "-1", "El plazo de retracto"),
+        ("CART_TTL_MINUTES", "999999", "La vigencia del carrito"),
     ],
 )
-def test_a_value_out_of_range_names_the_variables_to_review(name, raw):
-    with pytest.raises(TenantConfigError, match=name):
+def test_a_value_out_of_range_names_the_variables_to_review(name, raw, reason):
+    with pytest.raises(TenantConfigError, match=f"^{reason}.*{raw}.*revise .*{name}"):
         initial_tenant({name: raw})

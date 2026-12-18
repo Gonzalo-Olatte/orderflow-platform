@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, available_timezones
 
 from orders_inventory.domain.cart import CartPolicy
 from orders_inventory.domain.errors import (
@@ -34,6 +34,10 @@ DEFAULT_TENANT_ID = "default"
 _ID_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?")
 _LOCALE_PATTERN = re.compile(r"[a-z]{2,3}(?:-(?:[A-Z]{2}|[0-9]{3}))?")
 
+# Solo nombres de la base IANA: abrir cualquier ruta aceptaría variantes que otro sistema
+# operativo no reconoce. Los dos excluidos son archivos que acompañan a la base, no zonas.
+_TIMEZONES = frozenset(available_timezones() - {"Factory", "localtime"})
+
 # Cotas de las políticas: evitan plazos absurdos, que además desbordarían las fechas.
 MAX_WINDOW_MINUTES = 43_200  # 30 días
 MAX_RETRACT_DAYS = 365
@@ -56,10 +60,9 @@ def _require_between(value: object, low: int, high: int, label: str) -> None:
 
 
 def _zone(name: str) -> ZoneInfo:
-    try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
-        raise InvalidTenantError(f"La zona horaria no existe: {name!r}") from exc
+    if name not in _TIMEZONES:
+        raise InvalidTenantError(f"La zona horaria no existe: {name!r}")
+    return ZoneInfo(name)
 
 
 def _clean_couriers(couriers: tuple[str, ...]) -> tuple[str, ...]:
@@ -67,7 +70,8 @@ def _clean_couriers(couriers: tuple[str, ...]) -> tuple[str, ...]:
     if len(cleaned) > MAX_COURIERS:
         raise InvalidTenantError(f"Se admiten hasta {MAX_COURIERS} couriers: hay {len(cleaned)}")
     for name in cleaned:
-        if not name or len(name) > MAX_COURIER_LENGTH or has_control_characters(name):
+        visible = any(character.isalnum() for character in name)
+        if not visible or len(name) > MAX_COURIER_LENGTH or has_control_characters(name):
             raise InvalidTenantError(f"El nombre del courier no es válido: {name!r}")
     if len({name.casefold() for name in cleaned}) != len(cleaned):
         raise InvalidTenantError("Cada courier puede aparecer una sola vez")
