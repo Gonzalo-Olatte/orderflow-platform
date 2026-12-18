@@ -20,8 +20,8 @@ up: ## Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy
 down: ## Detiene la infraestructura (los volúmenes se conservan)
 	docker compose down
 
-migrate: ## Aplica las migraciones de orders-inventory a la base configurada en .env (POSTGRES_*)
-	cd backend/orders-inventory && uv run alembic upgrade head
+migrate: ## Aplica las migraciones de orders-inventory y crea el tenant si falta (base de .env, POSTGRES_*)
+	cd backend/orders-inventory && uv run alembic upgrade head && uv run orders-inventory-tenant
 
 seed: ## Carga productos y stock de ejemplo en orders-inventory (repetible; requiere make migrate)
 	cd backend/orders-inventory && uv run orders-inventory-seed

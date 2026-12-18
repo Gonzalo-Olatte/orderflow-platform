@@ -22,10 +22,20 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         item.add_marker(marker)
 
 
+TENANT_VARIABLES = (
+    "TENANT_CURRENCY",
+    "ORDER_PAYMENT_WINDOW_MINUTES",
+    "ORDER_RETRACT_DAYS",
+    "ORDER_LEGAL_TIMEZONE",
+    "CART_TTL_MINUTES",
+)
+
+
 @pytest.fixture(autouse=True)
-def default_store_currency(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Las pruebas venden en CLP aunque el ``.env`` de quien las corre elija otra moneda."""
-    monkeypatch.delenv("TENANT_CURRENCY", raising=False)
+def default_tenant_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Los valores iniciales del tenant no dependen del ``.env`` de quien corre las pruebas."""
+    for name in TENANT_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, delete, func, select
 
-from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.application.use_cases.tenants import create_tenant
 from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.persistence.models import metadata
@@ -61,6 +61,24 @@ PRICES = (
     "NaN",
     "1e400",
 )
+
+POLICIES = {
+    "timezone": '"UTC"',
+    "locale": '"es-CL"',
+    "payment_window_minutes": "20",
+    "retract_days": "10",
+    "cart_ttl_minutes": "120",
+    "max_order_lines": "null",
+    "couriers": "[]",
+    "low_stock_threshold": "5",
+}
+
+
+def policies_with(attacked: str) -> str:
+    """Las políticas completas con «?» en el campo atacado."""
+    pairs = {**POLICIES, attacked: "?"}.items()
+    return "{" + ", ".join(f'"{name}": {value}' for name, value in pairs) + "}"
+
 
 # Ruta, plantilla del cuerpo con «?» en el campo atacado y valores que recibe.
 FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
@@ -132,6 +150,19 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
         (*NUMBERS, str(MAX_INT)),
     ),
     "ítem.quantity": ("PUT", "/carts/{cart}/items/TSH-001", '{"quantity": ?}', NUMBERS),
+    **{
+        f"políticas.{name}": ("PUT", "/tenants/default/policies", policies_with(name), values)
+        for name, values in (
+            ("timezone", (*TEXTS, '"../etc"', '"America"')),
+            ("locale", TEXTS),
+            ("payment_window_minutes", NUMBERS),
+            ("retract_days", NUMBERS),
+            ("cart_ttl_minutes", NUMBERS),
+            ("max_order_lines", (*(n for n in NUMBERS if n != "null"), "0", "151")),
+            ("couriers", (*(f"[{text}]" for text in TEXTS if text != "[]"), "null", '"x"')),
+            ("low_stock_threshold", NUMBERS),
+        )
+    },
     "cuerpo": ("POST", "/products", "?", ("", "{", "[1]", "NaN", "null", "[" * 5000)),
 }
 
@@ -142,6 +173,7 @@ PATHS = (
     ("GET", "/orders/{bad}"),
     ("POST", "/orders/{bad}/deliver"),
     ("POST", "/orders/{bad}/retract"),
+    ("GET", "/tenants/{bad}"),
     ("GET", "/carts/{bad}"),
     ("DELETE", "/carts/{cart}/items/{bad}"),
     ("POST", "/carts/{cart}/items/{bad}/price-acceptance"),
@@ -171,11 +203,13 @@ class Shop:
 @pytest.fixture
 def shop(clean_engine: Engine) -> Shop:
     gateway = FakePaymentGateway()
+    with clean_engine.begin() as connection:
+        connection.execute(delete(metadata.tables["tenants"]))
+    # 4 decimales: los precios hostiles llegan hasta la base.
+    create_tenant(SqlAlchemyUnitOfWork(clean_engine), Tenant("CLF"))
     app = create_app(
         unit_of_work=lambda: SqlAlchemyUnitOfWork(clean_engine),
-        policy=OrderPolicy(),
         gateway=gateway,
-        tenant=Tenant("CLF"),  # 4 decimales: los precios hostiles llegan hasta la base
     )
     ids: dict[str, str] = {}
     shop = Shop(TestClient(app, raise_server_exceptions=False), gateway, ids)

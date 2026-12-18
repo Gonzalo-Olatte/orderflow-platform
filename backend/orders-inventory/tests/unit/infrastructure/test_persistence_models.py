@@ -24,8 +24,9 @@ def unique_column_sets(table: str) -> set[tuple[str, ...]]:
     }
 
 
-def test_declares_the_eight_tables_of_the_service():
+def test_declares_the_nine_tables_of_the_service():
     assert set(metadata.tables) == {
+        "tenants",
         "products",
         "orders",
         "order_lines",

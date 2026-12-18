@@ -33,6 +33,7 @@ from orders_inventory.domain.errors import (
     ProductAlreadyExistsError,
     ProductNotFoundError,
     RetractPeriodExpiredError,
+    TenantNotFoundError,
 )
 
 STATUS_BY_ERROR: dict[type[DomainError], int] = {
@@ -40,6 +41,7 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     ProductNotFoundError: 404,
     OrderNotFoundError: 404,
     CartNotFoundError: 404,
+    TenantNotFoundError: 404,
     InsufficientStockError: 409,
     InvalidStockOperationError: 409,
     InvalidOrderTransitionError: 409,
@@ -90,6 +92,7 @@ def error_responses(*statuses: int) -> dict[int | str, dict[str, object]]:
         409: "Conflicto con el estado actual; nada cambia",
         410: "El carrito venció",
         422: "La petición no cumple una regla del negocio o del esquema",
+        503: "El tenant de la tienda aún no se creó (orders-inventory-tenant)",
     }
     return {
         status: {"model": ErrorResponse, "description": descriptions[status]} for status in statuses

@@ -34,11 +34,11 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from orders_inventory.domain.cart import CartStatus
-from orders_inventory.domain.order import CancelReason, OrderStatus
+from orders_inventory.domain.order import PLATFORM_MAX_ORDER_LINES, CancelReason, OrderStatus
 
 NAMING_CONVENTION = {
     "ix": "ix_%(table_name)s_%(column_0_N_name)s",
@@ -82,6 +82,39 @@ def _updated_at() -> Mapped[datetime]:
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+
+class TenantRow(Base):
+    """Tenant con su moneda y sus políticas.
+
+    La moneda es definitiva: además del dominio, el trigger ``tenants_currency_is_fixed`` (en la
+    migración 0002) rechaza cualquier UPDATE que la cambie, también uno escrito a mano.
+    """
+
+    __tablename__ = "tenants"
+    __table_args__ = (
+        CheckConstraint("payment_window_minutes > 0", name="payment_window_positive"),
+        CheckConstraint("retract_days > 0", name="retract_days_positive"),
+        CheckConstraint("cart_ttl_minutes > 0", name="cart_ttl_positive"),
+        CheckConstraint(
+            f"max_order_lines BETWEEN 1 AND {PLATFORM_MAX_ORDER_LINES}",
+            name="max_order_lines_within_platform",
+        ),
+        CheckConstraint("low_stock_threshold >= 0", name="low_stock_threshold_not_negative"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    currency: Mapped[str] = _currency()
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    locale: Mapped[str] = mapped_column(String(16), nullable=False)
+    payment_window_minutes: Mapped[int] = mapped_column(nullable=False)
+    retract_days: Mapped[int] = mapped_column(nullable=False)
+    cart_ttl_minutes: Mapped[int] = mapped_column(nullable=False)
+    max_order_lines: Mapped[int | None] = mapped_column()
+    couriers: Mapped[list[str]] = mapped_column(ARRAY(String(80)), nullable=False)
+    low_stock_threshold: Mapped[int] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
 
 
 class ProductRow(Base):

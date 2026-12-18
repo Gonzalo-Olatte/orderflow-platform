@@ -132,14 +132,6 @@ class TestCreateProduct:
         assert list(store.products) == [TSHIRT]
         assert uow.commits == 0
 
-    @pytest.mark.parametrize("currency", ["USD", "CLP"])
-    def test_a_store_with_products_cannot_change_its_currency(self, uow, store, currency):
-        command = CreateProduct(sku="MUG-002", name="Taza", price="1", currency=currency)
-        with pytest.raises(CurrencyMismatchError):
-            create_product(uow, command, Tenant("USD"))
-        assert list(store.products) == [TSHIRT]
-        assert uow.commits == 0
-
 
 class TestAdjustStock:
     def test_an_entry_increases_stock_and_is_recorded(self, uow, store):

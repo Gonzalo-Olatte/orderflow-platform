@@ -89,7 +89,7 @@ def placed(status: OrderStatus, products: dict[Sku, Product]) -> Order:
     order = place(products, (TSHIRT, 4), (MUG, 2))
     if status is OrderStatus.IN_DISPATCH:
         advance(order, OrderStatus.AWAITING_DISPATCH)
-        dispatch_order(order, products, SHIPMENT)
+        dispatch_order(order, products, SHIPMENT, POLICY)
         order.pull_events()
         for product in products.values():
             product.pull_events()
@@ -231,7 +231,7 @@ class TestDispatchOrder:
     def test_consumes_the_reservation(self):
         products = catalog()
         order = placed(OrderStatus.AWAITING_DISPATCH, products)
-        dispatch_order(order, products, SHIPMENT)
+        dispatch_order(order, products, SHIPMENT, POLICY)
 
         assert order.status is OrderStatus.IN_DISPATCH
         assert stock(products) == {"TSH-001": (6, 0), "MUG-002": (3, 0)}
@@ -243,7 +243,7 @@ class TestDispatchOrder:
         products = catalog()
         order = placed(OrderStatus.PENDING_PAYMENT, products)
         with pytest.raises(InvalidOrderTransitionError):
-            dispatch_order(order, products, SHIPMENT)
+            dispatch_order(order, products, SHIPMENT, POLICY)
         assert stock(products) == {"TSH-001": (10, 4), "MUG-002": (5, 2)}
 
     def test_dispatching_twice_does_not_consume_twice(self):
@@ -251,7 +251,7 @@ class TestDispatchOrder:
         order = placed(OrderStatus.IN_DISPATCH, products)
         message = f"La orden {order.id} no puede pasar de IN_DISPATCH a IN_DISPATCH"
         with raises_exactly(InvalidOrderTransitionError, message):
-            dispatch_order(order, products, SHIPMENT)
+            dispatch_order(order, products, SHIPMENT, POLICY)
         assert stock(products) == {"TSH-001": (6, 0), "MUG-002": (3, 0)}
 
     def test_missing_product_leaves_everything_untouched(self):
@@ -259,7 +259,7 @@ class TestDispatchOrder:
         order = placed(OrderStatus.AWAITING_DISPATCH, products)
         del products[MUG]
         with raises_exactly(ProductNotFoundError, "No existe el producto MUG-002"):
-            dispatch_order(order, products, SHIPMENT)
+            dispatch_order(order, products, SHIPMENT, POLICY)
         assert order.status is OrderStatus.AWAITING_DISPATCH
         assert products[TSHIRT].stock == Stock(Quantity(10), Quantity(4))
 
@@ -270,7 +270,7 @@ class TestDispatchOrder:
         with raises_exactly(
             InvalidStockOperationError, "No se pueden despachar 2 unidades: reservadas 1"
         ):
-            dispatch_order(order, products, SHIPMENT)
+            dispatch_order(order, products, SHIPMENT, POLICY)
         assert order.status is OrderStatus.AWAITING_DISPATCH
         assert stock(products) == {"TSH-001": (10, 4), "MUG-002": (5, 1)}
         assert all(product.pull_events() == [] for product in products.values())

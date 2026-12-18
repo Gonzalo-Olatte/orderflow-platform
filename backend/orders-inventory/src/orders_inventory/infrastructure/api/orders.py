@@ -3,11 +3,11 @@ vida (pago, despacho, entrega y retracto)."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Request, Response, status
+from fastapi import APIRouter, Header, Response, status
 
 from orders_inventory.application.ports import PaymentResult
 from orders_inventory.application.use_cases import orders
-from orders_inventory.infrastructure.api.dependencies import Gateway, Uow
+from orders_inventory.infrastructure.api.dependencies import CurrentTenant, Gateway, Uow
 from orders_inventory.infrastructure.api.errors import ErrorResponse, error_responses
 from orders_inventory.infrastructure.api.schemas import (
     CancellationIn,
@@ -54,11 +54,11 @@ def answered(view: orders.OrderView, response: Response) -> orders.OrderView:
     "",
     status_code=orders.ORDER_CREATED,
     response_model=OrderOut,
-    responses={**error_responses(400, 404, 409, 422), 201: {"headers": REPLAYED}},
+    responses={**error_responses(400, 404, 409, 422, 503), 201: {"headers": REPLAYED}},
 )
 def create_order(
     body: OrderIn,
-    request: Request,
+    tenant: CurrentTenant,
     response: Response,
     uow: Uow,
     idempotency_key: IdempotencyKey = None,
@@ -66,14 +66,15 @@ def create_order(
     """Crea la orden en PENDING_PAYMENT y reserva su stock (todo o nada).
 
     400 sin ``Idempotency-Key``; 404 si un SKU no existe; 409 si falta stock (nada se
-    reserva); 422 si la clave ya se usó con otro cuerpo. Con una clave ya usada responde la
+    reserva); 422 si la clave ya se usó con otro cuerpo o hay más líneas que el máximo de la
+    tienda. Con una clave ya usada responde la
     misma orden con su estado actual y el encabezado ``Idempotent-Replayed: true``.
     """
     command = orders.CreateOrder(
         idempotency_key=idempotency_key or "",
         items=[orders.OrderItem(sku=item.sku, quantity=item.quantity) for item in body.items],
     )
-    return answered(orders.create_order(uow, command, request.app.state.order_policy), response)
+    return answered(orders.create_order(uow, command, tenant.policies.order_policy), response)
 
 
 @router.get("/{order_id}", response_model=OrderOut, responses=error_responses(404, 422))
@@ -131,22 +132,27 @@ def confirm_payment(
 
 
 @router.post(
-    "/{order_id}/dispatch", response_model=OrderOut, responses=error_responses(404, 409, 422)
+    "/{order_id}/dispatch", response_model=OrderOut, responses=error_responses(404, 409, 422, 503)
 )
-def dispatch_order(order_id: str, body: DispatchIn, uow: Uow) -> orders.OrderView:
-    """Entrega la orden pagada al courier (IN_DISPATCH): sus unidades salen de la bodega."""
+def dispatch_order(
+    order_id: str, body: DispatchIn, uow: Uow, tenant: CurrentTenant
+) -> orders.OrderView:
+    """Entrega la orden pagada al courier (IN_DISPATCH): sus unidades salen de la bodega.
+
+    422 si la tienda no despacha con ese courier.
+    """
     command = orders.DispatchOrder(
         order_id=order_id, courier=body.courier, tracking_number=body.tracking_number
     )
-    return orders.dispatch_order(uow, command)
+    return orders.dispatch_order(uow, command, tenant.policies.order_policy)
 
 
 @router.post(
-    "/{order_id}/deliver", response_model=OrderOut, responses=error_responses(404, 409, 422)
+    "/{order_id}/deliver", response_model=OrderOut, responses=error_responses(404, 409, 422, 503)
 )
-def deliver_order(order_id: str, request: Request, uow: Uow) -> orders.OrderView:
+def deliver_order(order_id: str, uow: Uow, tenant: CurrentTenant) -> orders.OrderView:
     """Marca la orden entregada (DELIVERED) y fija ``retract_until`` según la política."""
-    return orders.deliver_order(uow, order_id, request.app.state.order_policy)
+    return orders.deliver_order(uow, order_id, tenant.policies.order_policy)
 
 
 @router.post(

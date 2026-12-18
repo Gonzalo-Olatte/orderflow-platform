@@ -18,9 +18,11 @@ from orders_inventory.application.use_cases.orders import (
     expire_unpaid_orders,
     get_order,
 )
+from orders_inventory.application.use_cases.tenants import change_policies
 from orders_inventory.domain import services
 from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderLine, OrderPolicy
 from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.tenant import TenantPolicies
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.payments import SimulatedWebpay
@@ -36,9 +38,9 @@ ROUNDS = 10
 
 
 def shop(engine: Engine) -> TestClient:
-    client = TestClient(
-        create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine), policy=POLICY)
-    )
+    client = TestClient(create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine)))
+    policies = TenantPolicies(timezone="America/Santiago")
+    change_policies(SqlAlchemyUnitOfWork(engine), "default", policies)
     product = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
     assert client.post("/products", json={**product, "initial_stock": 10}).status_code == 201
     return client

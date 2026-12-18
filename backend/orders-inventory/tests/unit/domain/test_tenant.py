@@ -47,10 +47,10 @@ def test_admits_prices_in_its_currency_only():
         tenant.require_own_currency(Money.of("9.99", "USD"))
 
 
-def test_its_currency_is_the_one_the_store_already_sells_in():
+def test_is_created_in_the_currency_the_store_already_sells_in():
     tenant = Tenant("USD")
-    tenant.require_unchanged_currency(None)
+    tenant.require_currency_of_catalog(None)
     with raises_exactly(
-        CurrencyMismatchError, "La tienda ya vende en CLP: su moneda no puede pasar a USD"
+        CurrencyMismatchError, "La tienda ya vende en CLP: no se puede crear en USD"
     ):
-        tenant.require_unchanged_currency("CLP")
+        tenant.require_currency_of_catalog("CLP")

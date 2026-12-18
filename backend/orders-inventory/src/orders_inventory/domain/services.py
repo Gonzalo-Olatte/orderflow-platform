@@ -139,11 +139,13 @@ def expire_order(order: Order, products: Mapping[Sku, Product], now: datetime) -
     _release_after(order, products, lambda: order.expire(now))
 
 
-def dispatch_order(order: Order, products: Mapping[Sku, Product], shipment: Shipment) -> None:
+def dispatch_order(
+    order: Order, products: Mapping[Sku, Product], shipment: Shipment, policy: OrderPolicy
+) -> None:
     """Entrega la orden al courier: las unidades reservadas salen de la bodega."""
     moves = _stock_moves(order, products)
     _check_reservation(order, moves, Stock.consume)
-    order.dispatch(shipment)
+    order.dispatch(shipment, policy)
     for product, quantity in moves:
         product.consume_reservation(quantity)
 

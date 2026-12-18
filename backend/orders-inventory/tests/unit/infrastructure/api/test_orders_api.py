@@ -166,7 +166,7 @@ def test_openapi_documents_the_order_routes(client):
     spec = client.get("/openapi.json").json()
 
     create = spec["paths"]["/orders"]["post"]
-    assert set(create["responses"]) == {"201", "400", "404", "409", "422"}
+    assert set(create["responses"]) == {"201", "400", "404", "409", "422", "503"}
     assert "Idempotent-Replayed" in create["responses"]["201"]["headers"]
     header = next(p for p in create["parameters"] if p["in"] == "header")
     assert header["name"] == "Idempotency-Key"

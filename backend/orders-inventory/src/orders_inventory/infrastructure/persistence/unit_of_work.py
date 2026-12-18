@@ -1,8 +1,8 @@
 """Unidad de trabajo SQLAlchemy: una transacción de PostgreSQL por caso de uso.
 
-``commit`` escribe en este orden (el que piden las claves foráneas): productos, órdenes y sus
-líneas, carritos y sus ítems, claves de idempotencia, pagos y, al final, los eventos de dominio en
-el outbox, todo en la misma transacción. Así un evento queda guardado si y solo si quedó
+``commit`` escribe en este orden (el que piden las claves foráneas): tenants, productos, órdenes y
+sus líneas, carritos y sus ítems, claves de idempotencia, pagos y, al final, los eventos de dominio
+en el outbox, todo en la misma transacción. Así un evento queda guardado si y solo si quedó
 guardado el cambio que lo produjo; el relay del outbox
 (``application.outbox_relay``) los publica después.
 """
@@ -26,11 +26,13 @@ from orders_inventory.infrastructure.persistence.repositories import (
     SqlOrderRepository,
     SqlPaymentRepository,
     SqlProductRepository,
+    SqlTenantRepository,
 )
 from orders_inventory.infrastructure.persistence.tracking import PersistenceUsageError
 
 OUTBOX = metadata.tables["outbox"]
 PRIMARY_KEYS = {
+    "pk_tenants": "El tenant",
     "pk_products": "El producto",
     "pk_orders": "La orden",
     "pk_carts": "El carrito",
@@ -73,6 +75,7 @@ class SqlAlchemyUnitOfWork:
         self._correlation_id = correlation_id
         self._connection: Connection | None = None
         self._transaction: RootTransaction | None = None
+        self._tenants: SqlTenantRepository | None = None
         self._products: SqlProductRepository | None = None
         self._orders: SqlOrderRepository | None = None
         self._carts: SqlCartRepository | None = None
@@ -83,6 +86,10 @@ class SqlAlchemyUnitOfWork:
         if repository is None:
             raise PersistenceUsageError("La unidad de trabajo no está abierta: usa `with uow:`")
         return repository
+
+    @property
+    def tenants(self) -> SqlTenantRepository:
+        return self._active(self._tenants)
 
     @property
     def products(self) -> SqlProductRepository:
@@ -119,6 +126,7 @@ class SqlAlchemyUnitOfWork:
 
     def _start(self, connection: Connection) -> None:
         self._transaction = connection.begin()
+        self._tenants = SqlTenantRepository(connection)
         self._products = SqlProductRepository(connection)
         self._orders = SqlOrderRepository(connection)
         self._carts = SqlCartRepository(connection)
@@ -137,6 +145,7 @@ class SqlAlchemyUnitOfWork:
             self._active(self._connection).close()
             self._connection = None
             self._transaction = None
+            self._tenants = None
             self._products = self._orders = self._carts = None
             self._idempotency_keys = None
             self._payments = None
@@ -144,6 +153,7 @@ class SqlAlchemyUnitOfWork:
     def commit(self) -> None:
         products, orders, carts = self.products, self.orders, self.carts
         try:
+            self.tenants.flush()
             products.flush()
             orders.flush()
             carts.flush()

@@ -24,6 +24,7 @@ from orders_inventory.infrastructure.persistence.models import metadata
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 TABLES = {
+    "tenants",
     "products",
     "orders",
     "order_lines",
@@ -87,7 +88,7 @@ def test_upgrade_leaves_the_database_at_head(migrated):
     head = ScriptDirectory.from_config(alembic_config()).get_current_head()
     with migrated.connect() as connection:
         current = MigrationContext.configure(connection).get_current_revision()
-    assert current == head == "0001"
+    assert current == head == "0002"
 
 
 def test_upgrade_twice_is_a_no_op(migrated):

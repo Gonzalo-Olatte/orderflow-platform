@@ -592,3 +592,36 @@ class TestIdentity:
 
     def test_repr_shows_id_status_and_item_count(self) -> None:
         assert repr(cart_with()) == f"Cart(id={CART_ID}, status=ACTIVE, items=1)"
+
+
+class TestMaximumItems:
+    def test_the_platform_limit_is_the_default_maximum(self):
+        assert CartPolicy().max_items == 150
+
+    @pytest.mark.parametrize("maximum", [1, 150])
+    def test_the_maximum_may_be_any_number_up_to_the_platform_limit(self, maximum):
+        assert CartPolicy(max_items=maximum).max_items == maximum
+
+    @pytest.mark.parametrize("maximum", [0, 151])
+    def test_the_maximum_cannot_exceed_the_platform_limit(self, maximum):
+        with raises_exactly(
+            InvalidCartError, f"El máximo de productos debe estar entre 1 y 150: {maximum}"
+        ):
+            CartPolicy(max_items=maximum)
+
+    def test_a_cart_respects_the_maximum_of_its_store(self):
+        policy = CartPolicy(max_items=2)
+        cart = cart_with(item(Sku("SKU-0")))
+        cart.add_item(Sku("SKU-1"), Quantity(1), usd("19.99"), LATER, policy)
+        with raises_exactly(InvalidCartError, "El carrito admite hasta 2 productos distintos"):
+            cart.add_item(Sku("SKU-2"), Quantity(1), usd("19.99"), LATER, policy)
+        assert len(cart.items) == 2
+
+    def test_a_cart_over_a_lowered_maximum_can_be_reduced_but_not_extended(self):
+        policy = CartPolicy(max_items=1)
+        cart = cart_with(*(item(Sku(f"SKU-{n}")) for n in range(3)))
+        cart.change_quantity(Sku("SKU-0"), Quantity(5), LATER, policy)
+        cart.remove_item(Sku("SKU-2"), LATER, policy)
+        with raises_exactly(InvalidCartError, "El carrito admite hasta 1 productos distintos"):
+            cart.add_item(Sku("SKU-3"), Quantity(1), usd("19.99"), LATER, policy)
+        assert len(cart.items) == 2

@@ -79,20 +79,31 @@ def _required_text(value: object, message: str) -> str:
     return value.strip()
 
 
+# Tope de la plataforma, igual para todo tenant; cada uno puede fijar uno menor
+# (``OrderPolicy.max_lines``). Se exige al crear la orden y no al leerla, así que cambiarlo no deja
+# ilegible ninguna orden guardada.
+PLATFORM_MAX_ORDER_LINES = 150
+
+
 @dataclass(frozen=True, slots=True)
 class OrderPolicy:
-    """Plazos del ciclo de vida, configurables por cliente.
+    """Reglas del ciclo de vida que elige cada tenant (``TenantPolicies``).
 
     Por defecto: 20 minutos para pagar y 10 días de derecho a retracto (Ley 19.496, art. 3 bis,
     para compras a distancia en Chile). El retracto se cuenta como los plazos legales chilenos
     (Código Civil, arts. 48 y 50): días corridos desde el día siguiente a la entrega, según la
     fecha en ``legal_timezone``, que vencen a la medianoche del último día. Para una empresa
     chilena, ``legal_timezone`` es ``ZoneInfo("America/Santiago")``.
+
+    ``max_lines`` es el máximo de líneas de una orden nueva, nunca mayor que el de la plataforma.
+    ``couriers`` son las empresas con las que se despacha; vacío admite cualquiera.
     """
 
     payment_window: timedelta = timedelta(minutes=20)
     retract_days: int = 10
     legal_timezone: tzinfo = UTC
+    max_lines: int = PLATFORM_MAX_ORDER_LINES
+    couriers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.payment_window <= timedelta(0):
@@ -107,6 +118,19 @@ class OrderPolicy:
             )
         if not isinstance(self.legal_timezone, tzinfo):
             raise InvalidOrderError(f"La zona horaria legal no es válida: {self.legal_timezone!r}")
+        if not 1 <= self.max_lines <= PLATFORM_MAX_ORDER_LINES:
+            raise InvalidOrderError(
+                f"El máximo de líneas debe estar entre 1 y {PLATFORM_MAX_ORDER_LINES}: "
+                f"{self.max_lines}"
+            )
+
+    def require_courier(self, courier: str) -> None:
+        """Exige una empresa de envío admitida, sin distinguir mayúsculas."""
+        allowed = {name.casefold() for name in self.couriers}
+        if allowed and courier.casefold() not in allowed:
+            raise InvalidOrderError(
+                f"La tienda no despacha con {courier}: use {', '.join(self.couriers)}"
+            )
 
     def retract_deadline(self, delivered_at: datetime) -> datetime:
         """Instante (en UTC) en que termina el último día del plazo de retracto."""
@@ -172,10 +196,6 @@ _ALLOWED_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.RETURNED: frozenset(),
     OrderStatus.CANCELLED: frozenset(),
 }
-
-# Tope de la plataforma, igual para toda instalación. Se exige al crear la orden y no al leerla,
-# así que cambiarlo no deja ilegible ninguna orden guardada.
-PLATFORM_MAX_ORDER_LINES = 150
 
 _RESERVING = frozenset({OrderStatus.PENDING_PAYMENT, OrderStatus.AWAITING_DISPATCH})
 _PAID = frozenset(
@@ -246,9 +266,9 @@ class Order(AggregateRoot):
     ) -> "Order":
         _require_aware(now)
         order = cls(order_id, lines, pay_until=now + policy.payment_window)
-        if len(order.lines) > PLATFORM_MAX_ORDER_LINES:
+        if len(order.lines) > policy.max_lines:
             raise InvalidOrderError(
-                f"La orden admite hasta {PLATFORM_MAX_ORDER_LINES} líneas: tiene {len(order.lines)}"
+                f"La orden admite hasta {policy.max_lines} líneas: tiene {len(order.lines)}"
             )
         order._record(
             OrderCreated(
@@ -407,9 +427,10 @@ class Order(AggregateRoot):
             raise InvalidOrderError(f"Motivo de cancelación no permitido: {reason}")
         self._cancel(reason)
 
-    def dispatch(self, shipment: Shipment) -> None:
+    def dispatch(self, shipment: Shipment, policy: OrderPolicy) -> None:
         if not isinstance(shipment, Shipment):
             raise InvalidOrderError(f"El despacho debe ser un Shipment: {shipment!r}")
+        policy.require_courier(shipment.courier)
         self._transition_to(OrderStatus.IN_DISPATCH)
         self._shipment = shipment
         self._record(

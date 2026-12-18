@@ -7,8 +7,8 @@ por su API y su job de vencimiento, a través del outbox, el relay y RabbitMQ:
 - ``OrderCancelled`` con motivo ``PAYMENT_EXPIRED`` por el canal de la orden cuando vence sin pago,
   y ``seconds_left`` de la orden por REST (el plazo al crearla; ``null`` una vez cancelada).
 
-El plazo de pago es de 1 minuto (el mínimo que admite la configuración), así que la prueba espera
-a que venza de verdad: el job corre cada segundo.
+El plazo de pago es de 1 minuto (el mínimo que admite la política del tenant), así que la
+prueba espera a que venza de verdad: el job corre cada segundo.
 """
 
 import json
@@ -52,6 +52,13 @@ def create_product(stack: Stack, sku: str, price: str, stock: int) -> None:
     assert reply.status == 201, reply.body
 
 
+def set_payment_window(stack: Stack, minutes: int) -> None:
+    url = f"{stack.orders_url}/tenants/default"
+    policies = http("GET", url).body["policies"]
+    reply = http("PUT", f"{url}/policies", {**policies, "payment_window_minutes": minutes})
+    assert reply.status == 200, reply.body
+
+
 def until(ws: ClientConnection, last: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
     """Lo que llega hasta el primer mensaje que cumple ``last``, incluido."""
     received = []
@@ -78,8 +85,9 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
 ) -> None:
     run = uuid.uuid4().hex[:6].upper()
     in_cart, other = f"CART-{run}", f"OTHER-{run}"
-    env = {"ORDER_PAYMENT_WINDOW_MINUTES": "1", "ORDER_EXPIRATION_INTERVAL_SECONDS": "1"}
+    env = {"ORDER_EXPIRATION_INTERVAL_SECONDS": "1"}
     with make_stack(expirer=True, extra_env=env) as stack:
+        set_payment_window(stack, minutes=1)
         create_product(stack, in_cart, "10000", 5)
         create_product(stack, other, "5000", 5)
         wait_for(

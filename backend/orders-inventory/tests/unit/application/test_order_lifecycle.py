@@ -110,7 +110,9 @@ def paid_order(uow, gateway, order_id: str) -> str:
 
 def in_dispatch(uow, gateway, order_id: str) -> str:
     paid_order(uow, gateway, order_id)
-    dispatch_order(uow, DispatchOrder(order_id=order_id, courier="Starken", tracking_number="ST-1"))
+    dispatch_order(
+        uow, DispatchOrder(order_id=order_id, courier="Starken", tracking_number="ST-1"), POLICY
+    )
     return order_id
 
 
@@ -322,7 +324,7 @@ def test_dispatch_consumes_the_reservation(uow, store, gateway, order_id):
     paid_order(uow, gateway, order_id)
 
     view = dispatch_order(
-        uow, DispatchOrder(order_id=order_id, courier="Starken", tracking_number="ST-1")
+        uow, DispatchOrder(order_id=order_id, courier="Starken", tracking_number="ST-1"), POLICY
     )
 
     assert (view.status, view.courier, view.tracking_number) == ("IN_DISPATCH", "Starken", "ST-1")
@@ -334,10 +336,12 @@ def test_dispatch_consumes_the_reservation(uow, store, gateway, order_id):
 def test_an_unpaid_order_cannot_be_dispatched(uow, store, order_id):
     with pytest.raises(InvalidOrderTransitionError):
         dispatch_order(
-            uow, DispatchOrder(order_id=order_id, courier="Starken", tracking_number="1")
+            uow, DispatchOrder(order_id=order_id, courier="Starken", tracking_number="1"), POLICY
         )
     with pytest.raises(InvalidOrderError, match="courier"):
-        dispatch_order(uow, DispatchOrder(order_id=order_id, courier=" ", tracking_number="1"))
+        dispatch_order(
+            uow, DispatchOrder(order_id=order_id, courier=" ", tracking_number="1"), POLICY
+        )
     assert stock(store, TSHIRT) == (5, 2)
 
 
@@ -391,7 +395,7 @@ def test_a_late_retract_changes_nothing(uow, store, gateway, order_id):
     "run",
     [
         lambda uow: dispatch_order(
-            uow, DispatchOrder(order_id=MISSING, courier="Starken", tracking_number="1")
+            uow, DispatchOrder(order_id=MISSING, courier="Starken", tracking_number="1"), POLICY
         ),
         lambda uow: deliver_order(uow, MISSING, SANTIAGO),
         lambda uow: retract_order(uow, MISSING),

@@ -1,9 +1,9 @@
 """Infraestructura de docker compose y recursos propios de cada prueba.
 
 Los valores salen de las mismas variables que usa docker-compose.yml (.env); los valores por
-defecto coinciden con .env.example. Cada prueba crea su base de PostgreSQL (migrada con Alembic
-de orders-inventory), su base de MongoDB, su exchange y su cola, y los borra al terminar: nunca
-toca los datos de ``make up`` ni choca con otra ejecución en paralelo.
+defecto coinciden con .env.example. Cada prueba crea su base de PostgreSQL (migrada y con el
+tenant por defecto, como ``make migrate``), su base de MongoDB, su exchange y su cola, y los borra
+al terminar: nunca toca los datos de ``make up`` ni choca con otra ejecución en paralelo.
 """
 
 import os
@@ -44,6 +44,9 @@ FAST = {
     "AUDIT_RETRY_FIRST_DELAY_SECONDS": "1",
     "AUDIT_RETRY_MAX_DELAY_SECONDS": "2",
 }
+
+# Lo mismo que el comando orders-inventory-tenant.
+CREATE_TENANT = "from orders_inventory.infrastructure.create_tenant import main; main()"
 
 type StackFactory = Callable[..., Stack]
 
@@ -96,22 +99,23 @@ def postgres_conninfo(infra: dict[str, str], database: str) -> str:
 def orders_db(
     infra: dict[str, str], resources: Resources, pythons: tuple[str, str]
 ) -> Iterator[str]:
-    """Base de PostgreSQL de la prueba con las migraciones de orders-inventory aplicadas."""
+    """Base de PostgreSQL de la prueba, como la deja ``make migrate``: esquema y tenant."""
     admin = postgres_conninfo(infra, infra["POSTGRES_DB"])
     name = resources.postgres_db
     with psycopg.connect(admin, autocommit=True) as connection:
         connection.execute(f'CREATE DATABASE "{name}"')
     try:
-        migration = subprocess.run(
-            [pythons[0], "-m", "alembic", "upgrade", "head"],
-            cwd=ORDERS_ROOT,
-            env={**infra, "POSTGRES_DB": name},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if migration.returncode != 0:
-            raise RuntimeError(f"Alembic no pudo migrar {name}:\n{migration.stderr}")
+        for arguments in (["-m", "alembic", "upgrade", "head"], ["-c", CREATE_TENANT]):
+            step = subprocess.run(
+                [pythons[0], *arguments],
+                cwd=ORDERS_ROOT,
+                env={**infra, "POSTGRES_DB": name},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if step.returncode != 0:
+                raise RuntimeError(f"No se pudo preparar {name}:\n{step.stderr}")
         yield postgres_conninfo(infra, name)
     finally:
         with psycopg.connect(admin, autocommit=True) as connection:

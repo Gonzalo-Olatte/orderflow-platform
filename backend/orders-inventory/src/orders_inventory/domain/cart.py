@@ -51,16 +51,24 @@ def _require_aware(moment: datetime) -> None:
 
 @dataclass(frozen=True, slots=True)
 class CartPolicy:
-    """Duración del carrito (2 horas por defecto); la capa de aplicación elige la política.
+    """Duración y tamaño del carrito, que elige cada tenant (``TenantPolicies``).
 
-    El plazo se renueva con cada cambio del cliente: vence ``ttl`` después del último.
+    El plazo (2 horas por defecto) se renueva con cada cambio del cliente: vence ``ttl`` después
+    del último. ``max_items`` es el máximo de líneas de la orden que saldrá del carrito: se exige
+    al agregar un producto nuevo, y un carrito que ya lo supera se puede leer y reducir.
     """
 
     ttl: timedelta = timedelta(hours=2)
+    max_items: int = PLATFORM_MAX_ORDER_LINES
 
     def __post_init__(self) -> None:
         if not isinstance(self.ttl, timedelta) or self.ttl <= timedelta(0):
             raise InvalidCartError(f"La duración del carrito debe ser positiva: {self.ttl!r}")
+        if not 1 <= self.max_items <= PLATFORM_MAX_ORDER_LINES:
+            raise InvalidCartError(
+                f"El máximo de productos debe estar entre 1 y {PLATFORM_MAX_ORDER_LINES}: "
+                f"{self.max_items}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,9 +211,9 @@ class Cart(AggregateRoot):
         if quantity.is_zero:
             raise InvalidCartError(f"Se debe agregar al menos una unidad de {sku}")
         existing = self._items.get(sku)
-        if existing is None and len(self._items) >= PLATFORM_MAX_ORDER_LINES:
+        if existing is None and len(self._items) >= policy.max_items:
             raise InvalidCartError(
-                f"El carrito admite hasta {PLATFORM_MAX_ORDER_LINES} productos distintos"
+                f"El carrito admite hasta {policy.max_items} productos distintos"
             )
         total = quantity if existing is None else existing.quantity + quantity
         self._put(CartItem(sku, total, unit_price), now, policy)

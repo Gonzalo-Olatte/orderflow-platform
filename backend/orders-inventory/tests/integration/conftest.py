@@ -15,7 +15,10 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import URL, Engine, create_engine, text
 
+from orders_inventory.application.use_cases.tenants import create_tenant
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure.persistence.models import metadata
+from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -87,8 +90,10 @@ def migrated_engine(postgres_conninfo: str) -> Iterator[Engine]:
 
 @pytest.fixture
 def clean_engine(migrated_engine: Engine) -> Engine:
-    """La base temporal, vacía al empezar cada prueba."""
+    """La base temporal al empezar cada prueba: solo el tenant por defecto, que vende en CLP,
+    como la deja ``make migrate``."""
     tables = ", ".join(table.name for table in metadata.sorted_tables)
     with migrated_engine.begin() as connection:
         connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+    create_tenant(SqlAlchemyUnitOfWork(migrated_engine), Tenant("CLP"))
     return migrated_engine

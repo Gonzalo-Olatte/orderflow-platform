@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from orders_inventory.domain.order import PLATFORM_MAX_ORDER_LINES
+from orders_inventory.domain.tenant import MAX_COURIERS
 
 
 def now() -> datetime:
@@ -23,6 +24,51 @@ def seconds_until(deadline: datetime) -> int:
     del cliente no influye; al recargar o volver a la pestaña, vuelve a pedirlo.
     """
     return max(0, int((deadline - now()).total_seconds()))
+
+
+class PoliciesBody(BaseModel):
+    """Las políticas completas: al cambiarlas se envían todas, así ninguna queda sin querer en su
+    valor por defecto. Los rangos los valida el dominio."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, from_attributes=True)
+
+    timezone: str = Field(
+        description="Zona horaria IANA de las fechas y del plazo de retracto",
+        examples=["America/Santiago"],
+    )
+    locale: str = Field(description="Formato de montos y fechas", examples=["es-CL"])
+    payment_window_minutes: int = Field(description="Plazo para pagar", examples=[20])
+    retract_days: int = Field(description="Días corridos de derecho a retracto", examples=[10])
+    cart_ttl_minutes: int = Field(
+        description="Vigencia del carrito desde su último cambio", examples=[120]
+    )
+    max_order_lines: int | None = Field(
+        description=f"Máximo de líneas por orden, hasta {PLATFORM_MAX_ORDER_LINES}; null si la "
+        "tienda no usa uno propio y rige solo el de la plataforma",
+        examples=[50],
+    )
+    couriers: list[str] = Field(
+        max_length=MAX_COURIERS,
+        description="Empresas con las que se despacha; vacía admite cualquiera",
+        examples=[["Chilexpress", "Starken"]],
+    )
+    low_stock_threshold: int = Field(
+        description='Con cuántas unidades o menos el panel avisa "pocas unidades"', examples=[5]
+    )
+
+
+class TenantOut(BaseModel):
+    id: str = Field(examples=["default"])
+    currency: str = Field(
+        description="Moneda de venta y en la que se muestran los montos (ISO 4217); se fija al "
+        "crear el tenant y no cambia",
+        examples=["CLP"],
+    )
+    policies: PoliciesBody
+    effective_max_order_lines: int = Field(
+        description="Máximo de líneas que se aplica: el propio o, sin él, el de la plataforma",
+        examples=[50],
+    )
 
 
 class ProductIn(BaseModel):
