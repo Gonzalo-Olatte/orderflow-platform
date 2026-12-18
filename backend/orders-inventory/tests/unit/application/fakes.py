@@ -28,6 +28,7 @@ from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
+from orders_inventory.domain.tenant import Tenant, TenantPolicies
 from orders_inventory.domain.value_objects import Sku
 from orders_inventory.infrastructure.persistence.mappers import (
     AggregateValues,
@@ -47,12 +48,19 @@ from orders_inventory.infrastructure.persistence.unit_of_work import collect_eve
 class InMemoryStore:
     """Lo confirmado: sobrevive entre unidades de trabajo, como la base de datos."""
 
+    tenants: dict[str, Tenant] = field(default_factory=dict)
     products: dict[Sku, Product] = field(default_factory=dict)
     orders: dict[OrderId, Order] = field(default_factory=dict)
     carts: dict[CartId, Cart] = field(default_factory=dict)
     idempotency_keys: dict[str, IdempotencyRecord] = field(default_factory=dict)
     payments: dict[str, PaymentRecord] = field(default_factory=dict)
     outbox: list[dict[str, Any]] = field(default_factory=list)
+
+
+def open_store(policies: TenantPolicies | None = None, currency: str = "CLP") -> InMemoryStore:
+    """Una tienda lista para vender: con su tenant por defecto ya creado."""
+    tenant = Tenant(currency, policies=policies or TenantPolicies())
+    return InMemoryStore(tenants={tenant.id: tenant})
 
 
 class _InMemoryRepository[K: Hashable, A: AggregateRoot]:
@@ -158,6 +166,33 @@ class InMemoryCartRepository(_InMemoryRepository[CartId, Cart]):
 
     def _key(self, aggregate: Cart) -> CartId:
         return aggregate.id
+
+
+class InMemoryTenantRepository:
+    def __init__(self, stored: dict[str, Tenant] | None = None) -> None:
+        self._stored = {} if stored is None else stored
+        self._added: list[Tenant] = []
+        self._changed: list[Tenant] = []
+
+    def get(self, tenant_id: str) -> Tenant | None:
+        return self._stored.get(tenant_id)
+
+    def add(self, tenant: Tenant) -> None:
+        self._added.append(tenant)
+
+    def save_policies(self, tenant: Tenant) -> None:
+        self._changed.append(tenant)
+
+    def validate(self) -> None:
+        if any(tenant.id in self._stored for tenant in self._added):
+            raise DuplicateAggregateError("El tenant ya existe")
+
+    def save(self) -> None:
+        for tenant in self._added:
+            self._stored[tenant.id] = tenant
+        for tenant in self._changed:
+            stored = self._stored[tenant.id]
+            self._stored[tenant.id] = stored.with_policies(tenant.policies)
 
 
 class InMemoryIdempotencyKeyRepository:
@@ -304,6 +339,7 @@ class InMemoryUnitOfWork:
         self._start()
 
     def _start(self) -> None:
+        self.tenants = InMemoryTenantRepository(self.store.tenants)
         self.products = InMemoryProductRepository(self.store.products)
         self.orders = InMemoryOrderRepository(self.store.orders)
         self.carts = InMemoryCartRepository(self.store.carts)
@@ -324,6 +360,7 @@ class InMemoryUnitOfWork:
 
     def commit(self) -> None:
         try:
+            self.tenants.validate()
             products = self.products.validate()
             orders = self.orders.validate()
             carts = self.carts.validate()
@@ -340,6 +377,7 @@ class InMemoryUnitOfWork:
         events = collect_events(aggregates)
         correlation_id = self._correlation_id()
         self.store.outbox.extend(outbox_values(event, correlation_id) for event in events)
+        self.tenants.save()
         self.products.save(products)
         self.orders.save(orders)
         self.carts.save(carts)

@@ -33,6 +33,7 @@ from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.errors import DomainError
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Sku
 
 
@@ -70,11 +71,7 @@ class ProductRepository(Protocol):
         ...
 
     def other_currency_in_use(self, currency: str) -> str | None:
-        """Una moneda distinta de ``currency`` en la que ya haya productos, o ``None``.
-
-        Hasta el fin de la transacción, otra que haga la misma consulta espera: dos altas
-        simultáneas en monedas distintas no pueden encontrar las dos la tienda vacía.
-        """
+        """Una moneda distinta de ``currency`` en la que ya haya productos, o ``None``."""
         ...
 
     def add(self, product: Product) -> None: ...
@@ -107,6 +104,23 @@ class CartRepository(Protocol):
     def get_for_update(self, cart_id: CartId) -> Cart | None: ...
 
     def add(self, cart: Cart) -> None: ...
+
+
+class TenantRepository(Protocol):
+    """Tenants con su moneda y sus políticas. Un ``Tenant`` es inmutable: se guarda otro valor."""
+
+    def get(self, tenant_id: str) -> Tenant | None:
+        """Lee el tenant sin bloquearlo: vender no espera a quien cambia las políticas."""
+        ...
+
+    def add(self, tenant: Tenant) -> None:
+        """Lo guarda al confirmar; si el id ya existe, ``commit`` falla con
+        ``DuplicateAggregateError``."""
+        ...
+
+    def save_policies(self, tenant: Tenant) -> None:
+        """Reemplaza al confirmar las políticas de un tenant guardado; nunca su moneda."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,6 +299,9 @@ class UnitOfWork(Protocol):
 
     @property
     def carts(self) -> CartRepository: ...
+
+    @property
+    def tenants(self) -> TenantRepository: ...
 
     @property
     def idempotency_keys(self) -> IdempotencyKeyRepository: ...

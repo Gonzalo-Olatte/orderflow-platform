@@ -225,9 +225,8 @@ def create_order(
 ) -> OrderView:
     """Crea la orden en PENDING_PAYMENT con su stock reservado hasta ``now + payment_window``.
 
-    ``policy`` llega desde la configuración (``infrastructure.config.order_policy``). Con una
-    clave ya usada devuelve la misma orden con su estado actual, sin bloquear productos ni crear
-    otra.
+    ``policy`` es la del tenant que vende (``TenantPolicies.order_policy``). Con una clave ya
+    usada devuelve la misma orden con su estado actual, sin bloquear productos ni crear otra.
     """
     key = validated_key(command.idempotency_key)
     items = [(Sku(item.sku), Quantity(item.quantity)) for item in command.items]
@@ -454,13 +453,16 @@ class DispatchOrder:
 
 
 @logged_use_case("dispatch_order")
-def dispatch_order(uow: UnitOfWork, command: DispatchOrder) -> OrderView:
-    """Entrega la orden pagada al courier: pasa a IN_DISPATCH y consume su reserva."""
+def dispatch_order(uow: UnitOfWork, command: DispatchOrder, policy: OrderPolicy) -> OrderView:
+    """Entrega la orden pagada al courier: pasa a IN_DISPATCH y consume su reserva.
+
+    El courier debe ser uno de los que admite ``policy``.
+    """
     order_id = OrderId.parse(command.order_id)
     shipment = Shipment(courier=command.courier, tracking_number=command.tracking_number)
     with uow:
         order = _locked_order(uow, order_id)
-        services.dispatch_order(order, _locked_products(uow, order), shipment)
+        services.dispatch_order(order, _locked_products(uow, order), shipment, policy)
         uow.commit()
     return OrderView.of(order)
 

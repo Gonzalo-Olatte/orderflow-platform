@@ -7,7 +7,9 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi.testclient import TestClient
 
-from orders_inventory.domain.order import OrderId, OrderPolicy
+from orders_inventory.application.use_cases.tenants import change_policies
+from orders_inventory.domain.order import OrderId
+from orders_inventory.domain.tenant import TenantPolicies
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.payments import SimulatedWebpay
 from tests.unit.application.fakes import FakePaymentGateway, InMemoryStore, InMemoryUnitOfWork
@@ -22,8 +24,9 @@ def gateway() -> FakePaymentGateway:
 
 @pytest.fixture
 def client(store: InMemoryStore, gateway: FakePaymentGateway) -> TestClient:
-    policy = OrderPolicy(legal_timezone=SANTIAGO)
-    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store), policy=policy, gateway=gateway)
+    policies = TenantPolicies(timezone="America/Santiago")
+    change_policies(InMemoryUnitOfWork(store), "default", policies)
+    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store), gateway=gateway)
     return TestClient(app)
 
 
@@ -185,7 +188,7 @@ def test_openapi_documents_the_lifecycle(client):
 
 
 def test_the_default_gateway_is_the_simulated_webpay(store):
-    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store), policy=OrderPolicy())
+    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store))
 
     assert isinstance(app.state.payment_gateway, SimulatedWebpay)
 

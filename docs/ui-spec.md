@@ -142,7 +142,10 @@ se lee, no se edita desde el panel).
 ## 3. Tenant: marca y políticas
 
 Un tenant es un cliente de la plataforma con su propia marca y sus propias políticas. El panel
-siempre trabaja dentro de un tenant.
+siempre trabaja dentro de un tenant. Al iniciar lee sus políticas y su moneda de orders-inventory con
+`GET /tenants/{id}`: `currency`, `policies` (`timezone`, `locale`, `payment_window_minutes`,
+`retract_days`, `cart_ttl_minutes`, `max_order_lines`, `couriers`, `low_stock_threshold`) y
+`effective_max_order_lines`.
 
 - **Una sola moneda por tenant.** Todos los montos de la interfaz se muestran en esa moneda; el panel
   no ofrece selector de moneda ni convierte montos.
@@ -152,9 +155,14 @@ siempre trabaja dentro de un tenant.
   criterio de la 4.3 "hora de Chile" se cumple como caso particular de esta regla.
 - **Formatos según el `locale` del tenant.** Montos con los decimales de la moneda (CLP sin
   decimales: `$10.000` en `es-CL`; USD con 2: `$10.00` en `en-US`), fechas `16-12-2026 18:40`. El
-  `locale` es una política del tenant (3.11), con `es-CL` por defecto.
-- **Plazos, envío y máximo de líneas por orden** son políticas del tenant (3.11); el panel los lee y
-  no los fija en el código. También el umbral de "pocas unidades" del catálogo (por defecto 5).
+  `locale` es una política del tenant, con `es-CL` por defecto.
+- **Plazos, envío y máximo de líneas por orden** son políticas del tenant; el panel los lee y no los
+  fija en el código. También el umbral de "pocas unidades" del catálogo (`low_stock_threshold`, por
+  defecto 5). El máximo que se muestra es siempre `effective_max_order_lines`: `max_order_lines` es
+  `null` si el tenant no define uno propio.
+- **Envío:** `couriers` es la lista de couriers con los que despacha la tienda. Con una lista, el
+  formulario de despacho ofrece solo esos; vacía, el courier es texto libre. La API rechaza con 422
+  uno que no esté en la lista. No hay costo de envío.
 - **Roles:** hasta la 4.11 el panel muestra juntas las acciones de tienda (ajustar stock, despachar,
   marcar entregada) y las de cliente (carrito, pagar, retracto). Con la 4.11 cada acción se muestra
   solo al rol que la puede hacer.
@@ -209,8 +217,9 @@ Reglas del contrato:
   que no lo cumpla; el panel no recalcula colores.
 - Las imágenes son URLs `https` (o rutas del propio panel); no se aceptan `data:` ni SVG con
   scripts. Toda imagen lleva texto alternativo genérico (`"Logo de {display_name}"`).
-- La moneda, la zona horaria y los plazos **no** son tokens de marca: son políticas (3.11). La
-  moneda es la de venta, se fija al crear el tenant y no se edita.
+- La moneda, la zona horaria y los plazos **no** son tokens de marca: los entrega orders-inventory
+  (§3). La moneda es la de venta, se fija al crear el tenant y no se edita; las demás son políticas
+  que el tenant puede cambiar.
 
 ### 3.2 Tema visual del Sprint 4 (recorte)
 
@@ -344,8 +353,8 @@ se mantiene.
 ### 5.4 Órdenes: creación (`/ordenes/nueva`)
 
 - Formulario de líneas: producto (buscador por SKU o nombre que muestra el disponible), cantidad y
-  subtotal estimado; botón "Agregar línea" hasta el máximo de líneas del tenant (por defecto 150, el
-  tope de la plataforma). Total estimado abajo.
+  subtotal estimado; botón "Agregar línea" hasta `effective_max_order_lines` (por defecto 150,
+  el tope de la plataforma). Total estimado abajo.
 - **Idempotencia:** ver §7.1. El formulario queda bloqueado mientras el resultado de un envío no se
   conozca.
 - **409 de stock insuficiente:** el formulario queda con los datos, se muestra el `detail` de la API
@@ -503,6 +512,7 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | 422 | otros del dominio | Formularios | `detail` bajo el campo o arriba del formulario |
 | 422 | `InvalidRequestError` | Formularios | "Revisa los datos ingresados" (el panel valida antes de enviar) |
 | 500 | — | orders-inventory | "No pudimos completar la operación. Intenta de nuevo en unos segundos." |
+| 503 | `ServiceUnavailable` | orders-inventory | La tienda aún no está configurada (falta crear el tenant): "La tienda todavía no está disponible." |
 | 503 | — | audit-catalog | Atributos: "Atributos no disponibles" en la columna; auditoría: §5.6 |
 | sin respuesta | — | cualquiera | "No hay conexión con el servidor" + Reintentar |
 
@@ -524,7 +534,6 @@ Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuest
 |---|---|
 | `GET /orders` con paginación y filtro por estado | Derivado a planificación |
 | Endpoint de marca por tenant | 3.12 |
-| Políticas por tenant (zona horaria, moneda, plazos, máximo de líneas) | 3.11 |
 | Protocolo `/ws`, reanudación y avisos del carrito | 3.8 y 3.9 |
 | Resolución del tenant actual | 4.11 |
 | Roles (cliente, operador, administrador del tenant, administrador de plataforma con selector de tenant) y tienda para clientes con el tenant por dominio | Propuesta en revisión con Gonzalo; la tienda va a planificación |

@@ -603,7 +603,7 @@ class TestCancel:
 class TestDispatch:
     def test_hands_the_order_to_the_courier(self):
         order = order_in(OrderStatus.AWAITING_DISPATCH)
-        order.dispatch(SHIPMENT)
+        order.dispatch(SHIPMENT, POLICY)
 
         assert order.status is OrderStatus.IN_DISPATCH
         assert order.shipment == SHIPMENT
@@ -619,7 +619,7 @@ class TestDispatch:
     def test_requires_a_shipment(self):
         order = order_in(OrderStatus.AWAITING_DISPATCH)
         with raises_exactly(InvalidOrderError, "El despacho debe ser un Shipment: 'Starken'"):
-            order.dispatch("Starken")  # type: ignore[arg-type]
+            order.dispatch("Starken", POLICY)  # type: ignore[arg-type]
         assert order.status is OrderStatus.AWAITING_DISPATCH
 
 
@@ -713,7 +713,7 @@ ACTIONS: dict[str, tuple[Callable[[Order], object], OrderStatus, str]] = {
         "está {status}: no se puede vencer su plazo de pago",
     ),
     "despachar": (
-        lambda order: order.dispatch(SHIPMENT),
+        lambda order: order.dispatch(SHIPMENT, POLICY),
         OrderStatus.AWAITING_DISPATCH,
         _transition("IN_DISPATCH"),
     ),
@@ -768,7 +768,7 @@ class TestTransitionMatrix:
     def test_full_happy_path(self):
         order = new_order()
         assert order.confirm_payment(PAYMENT_REF, NOW) is PaymentOutcome.ACCEPTED
-        order.dispatch(SHIPMENT)
+        order.dispatch(SHIPMENT, POLICY)
         order.deliver(DELIVERED_AT, POLICY)
         order.retract(DELIVERED_AT)
         assert [type(event).__name__ for event in order.pull_events()] == [
@@ -800,3 +800,41 @@ class TestOrderIdentity:
         assert repr(new_order()) == (
             "Order(id=12345678-1234-5678-1234-567812345678, status=PENDING_PAYMENT, lines=1)"
         )
+
+
+class TestTenantLimits:
+    def test_the_platform_limit_is_the_default_maximum(self):
+        assert OrderPolicy().max_lines == 150
+        assert OrderPolicy().couriers == ()
+
+    @pytest.mark.parametrize("maximum", [1, 150])
+    def test_the_maximum_may_be_any_number_up_to_the_platform_limit(self, maximum):
+        assert OrderPolicy(max_lines=maximum).max_lines == maximum
+
+    @pytest.mark.parametrize("maximum", [0, 151])
+    def test_the_maximum_cannot_exceed_the_platform_limit(self, maximum):
+        with raises_exactly(
+            InvalidOrderError, f"El máximo de líneas debe estar entre 1 y 150: {maximum}"
+        ):
+            OrderPolicy(max_lines=maximum)
+
+    def test_an_order_respects_the_maximum_of_its_store(self):
+        policy = OrderPolicy(max_lines=2)
+        lines = [order_line(f"SKU-{n}") for n in range(3)]
+        assert len(Order.create(ORDER_ID, lines[:2], NOW, policy).lines) == 2
+        with raises_exactly(InvalidOrderError, "La orden admite hasta 2 líneas: tiene 3"):
+            Order.create(ORDER_ID, lines, NOW, policy)
+
+    def test_dispatches_with_any_spelling_of_an_allowed_courier(self):
+        order = order_in(OrderStatus.AWAITING_DISPATCH)
+        order.dispatch(SHIPMENT, OrderPolicy(couriers=("Chilexpress", "STARKEN")))
+        assert order.status is OrderStatus.IN_DISPATCH
+
+    def test_does_not_dispatch_with_another_courier(self):
+        order = order_in(OrderStatus.AWAITING_DISPATCH)
+        with raises_exactly(
+            InvalidOrderError, "La tienda no despacha con Starken: use Chilexpress, Blue Express"
+        ):
+            order.dispatch(SHIPMENT, OrderPolicy(couriers=("Chilexpress", "Blue Express")))
+        assert (order.status, order.shipment) == (OrderStatus.AWAITING_DISPATCH, None)
+        assert order.pull_events() == []

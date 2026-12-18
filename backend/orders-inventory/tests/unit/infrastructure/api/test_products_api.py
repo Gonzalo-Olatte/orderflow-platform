@@ -6,9 +6,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from orders_inventory.domain.order import OrderPolicy
 from orders_inventory.infrastructure.api.app import create_app
-from tests.unit.application.fakes import InMemoryUnitOfWork
+from tests.unit.application.fakes import InMemoryUnitOfWork, open_store
 
 TSHIRT = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
 
@@ -181,9 +180,9 @@ def test_openapi_documents_the_routes_and_their_errors(client):
     }
 
 
-def test_the_currency_of_the_store_comes_from_the_environment(monkeypatch, store):
-    monkeypatch.setenv("TENANT_CURRENCY", "USD")
-    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store), policy=OrderPolicy())
+def test_the_currency_of_the_store_is_the_one_of_its_tenant():
+    store = open_store(currency="USD")
+    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store))
     client = TestClient(app)
 
     rejected = client.post("/products", json=TSHIRT)

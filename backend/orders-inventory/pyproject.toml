@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 orders-inventory-relay = "orders_inventory.infrastructure.messaging.relay:main"
+orders-inventory-tenant = "orders_inventory.infrastructure.create_tenant:main"
 orders-inventory-seed = "orders_inventory.infrastructure.seed:main"
 orders-inventory-expirer = "orders_inventory.infrastructure.expiration:main"
 

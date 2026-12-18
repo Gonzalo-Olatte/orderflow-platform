@@ -18,6 +18,7 @@ from orders_inventory.application.ports import IdempotencyRecord, PaymentRecord
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Sku
 from orders_inventory.infrastructure.persistence.mappers import (
     Row,
@@ -31,6 +32,9 @@ from orders_inventory.infrastructure.persistence.mappers import (
     payment_values,
     product_from_row,
     product_values,
+    tenant_from_row,
+    tenant_policy_values,
+    tenant_values,
 )
 from orders_inventory.infrastructure.persistence.models import metadata
 from orders_inventory.infrastructure.persistence.tracking import (
@@ -38,6 +42,7 @@ from orders_inventory.infrastructure.persistence.tracking import (
     PersistenceUsageError,
 )
 
+TENANTS: Table = metadata.tables["tenants"]
 PRODUCTS: Table = metadata.tables["products"]
 ORDERS: Table = metadata.tables["orders"]
 ORDER_LINES: Table = metadata.tables["order_lines"]
@@ -116,9 +121,6 @@ class SqlProductRepository:
         ]
 
     def other_currency_in_use(self, currency: str) -> str | None:
-        self._connection.execute(
-            select(func.pg_advisory_xact_lock(func.hashtextextended("products.currency", 0)))
-        )
         found: str | None = self._connection.scalar(
             select(PRODUCTS.c.currency).where(PRODUCTS.c.currency != currency).limit(1)
         )
@@ -252,6 +254,35 @@ class SqlCartRepository:
                 self._connection.execute(delete(CART_ITEMS).where(CART_ITEMS.c.cart_id == cart_id))
             if current.children:
                 self._connection.execute(insert(CART_ITEMS), list(current.children))
+
+
+class SqlTenantRepository:
+    """Tenants; las escrituras esperan al commit, como en los demás repositorios."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+        self._added: list[Tenant] = []
+        self._changed: list[Tenant] = []
+
+    def get(self, tenant_id: str) -> Tenant | None:
+        row = _one(self._connection, select(TENANTS).where(TENANTS.c.id == tenant_id))
+        return None if row is None else tenant_from_row(row)
+
+    def add(self, tenant: Tenant) -> None:
+        self._added.append(tenant)
+
+    def save_policies(self, tenant: Tenant) -> None:
+        self._changed.append(tenant)
+
+    def flush(self) -> None:
+        for tenant in self._added:
+            self._connection.execute(insert(TENANTS).values(tenant_values(tenant)))
+        for tenant in self._changed:
+            self._connection.execute(
+                update(TENANTS)
+                .where(TENANTS.c.id == tenant.id)
+                .values(tenant_policy_values(tenant.policies))
+            )
 
 
 class SqlIdempotencyKeyRepository:

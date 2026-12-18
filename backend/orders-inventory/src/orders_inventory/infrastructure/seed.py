@@ -2,9 +2,9 @@
 
 Es repetible: cada producto se crea solo si su SKU no existe. Los que ya existen no se tocan
 (ni precio ni stock), así correrlo otra vez no duplica nada ni pisa los cambios hechos desde
-la API. El catálogo está en CLP: en una tienda con otra moneda (``TENANT_CURRENCY``) no carga
-ninguno y lo avisa. Pasa por los mismos casos de uso que la API, así que cada alta deja su
-evento ``StockAdjusted`` en el outbox como cualquier otro cambio.
+la API. El catálogo está en CLP: en una tienda con otra moneda no carga ninguno y lo avisa, igual
+que si el tenant aún no existe (``make migrate`` lo crea). Pasa por los mismos casos de uso que la
+API, así que cada alta deja su evento ``StockAdjusted`` en el outbox como cualquier otro cambio.
 
 Se levanta con ``uv run orders-inventory-seed`` (``make seed`` desde la raíz).
 """
@@ -14,12 +14,19 @@ from dataclasses import dataclass
 
 from orders_inventory.application.ports import UnitOfWork
 from orders_inventory.application.use_cases.products import CreateProduct, create_product
-from orders_inventory.domain.errors import CurrencyMismatchError, ProductAlreadyExistsError
-from orders_inventory.domain.tenant import Tenant
+from orders_inventory.application.use_cases.tenants import find_tenant
+from orders_inventory.domain.errors import (
+    CurrencyMismatchError,
+    ProductAlreadyExistsError,
+    TenantNotFoundError,
+)
+from orders_inventory.domain.tenant import DEFAULT_TENANT_ID, Tenant
 from orders_inventory.domain.value_objects import Sku
-from orders_inventory.infrastructure.config import tenant
 from orders_inventory.infrastructure.observability.json_logging import configure_logging
-from orders_inventory.infrastructure.persistence.database import create_database_engine
+from orders_inventory.infrastructure.persistence.database import (
+    DATABASE_UNAVAILABLE,
+    create_database_engine,
+)
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 
 CATALOG: tuple[CreateProduct, ...] = (
@@ -95,8 +102,16 @@ def _exists(new_uow: Callable[[], UnitOfWork], sku: str) -> bool:
 def main() -> None:
     configure_logging()
     engine = create_database_engine()
+
+    def new_uow() -> UnitOfWork:
+        return SqlAlchemyUnitOfWork(engine)
+
     try:
-        report = seed(lambda: SqlAlchemyUnitOfWork(engine), tenant())
+        report = seed(new_uow, find_tenant(new_uow(), DEFAULT_TENANT_ID))
+    except TenantNotFoundError as error:
+        raise SystemExit(f"Seed: {error}. Créelo con orders-inventory-tenant.") from error
+    except DATABASE_UNAVAILABLE as error:
+        raise SystemExit(f"Seed: PostgreSQL no responde. {error.orig}") from error
     except CurrencyMismatchError as error:
         raise SystemExit(f"Seed: los productos de ejemplo están en CLP. {error}.") from error
     finally:

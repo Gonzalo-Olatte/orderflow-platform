@@ -24,6 +24,7 @@ from orders_inventory.domain.order import (
     Shipment,
 )
 from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.tenant import Tenant, TenantPolicies
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 Values = dict[str, Any]
@@ -36,6 +37,47 @@ class AggregateValues:
 
     root: Values
     children: tuple[Values, ...] = ()
+
+
+# Tenants
+
+
+def tenant_policy_values(policies: TenantPolicies) -> Values:
+    return {
+        "timezone": policies.timezone,
+        "locale": policies.locale,
+        "payment_window_minutes": policies.payment_window_minutes,
+        "retract_days": policies.retract_days,
+        "cart_ttl_minutes": policies.cart_ttl_minutes,
+        "max_order_lines": policies.max_order_lines,
+        "couriers": list(policies.couriers),
+        "low_stock_threshold": policies.low_stock_threshold,
+    }
+
+
+def tenant_values(tenant: Tenant) -> Values:
+    return {
+        "id": tenant.id,
+        "currency": tenant.currency,
+        **tenant_policy_values(tenant.policies),
+    }
+
+
+def tenant_from_row(row: Row) -> Tenant:
+    return Tenant(
+        row["currency"],
+        row["id"],
+        TenantPolicies(
+            timezone=row["timezone"],
+            locale=row["locale"],
+            payment_window_minutes=row["payment_window_minutes"],
+            retract_days=row["retract_days"],
+            cart_ttl_minutes=row["cart_ttl_minutes"],
+            max_order_lines=row["max_order_lines"],
+            couriers=tuple(row["couriers"]),
+            low_stock_threshold=row["low_stock_threshold"],
+        ),
+    )
 
 
 # Productos

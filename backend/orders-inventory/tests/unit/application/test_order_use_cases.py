@@ -352,7 +352,7 @@ def advance(uow: InMemoryUnitOfWork, order_id: str, *steps: str) -> None:
                 order.confirm_payment(PAYMENT_REF, NOW)
             else:
                 products = uow.products.get_many_for_update(line.sku for line in order.lines)
-                dispatch_order(order, products, SHIPMENT)
+                dispatch_order(order, products, SHIPMENT, POLICY)
         uow.commit()
 
 

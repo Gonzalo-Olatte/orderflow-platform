@@ -1,9 +1,9 @@
 """Rutas del catálogo y el stock de productos."""
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, status
 
 from orders_inventory.application.use_cases import products
-from orders_inventory.infrastructure.api.dependencies import Uow
+from orders_inventory.infrastructure.api.dependencies import CurrentTenant, Uow
 from orders_inventory.infrastructure.api.errors import error_responses
 from orders_inventory.infrastructure.api.schemas import (
     PriceIn,
@@ -19,13 +19,13 @@ router = APIRouter(prefix="/products", tags=["productos"])
     "",
     status_code=status.HTTP_201_CREATED,
     response_model=ProductOut,
-    responses=error_responses(409, 422),
+    responses=error_responses(409, 422, 503),
 )
-def create_product(body: ProductIn, uow: Uow, request: Request) -> products.ProductView:
+def create_product(body: ProductIn, uow: Uow, tenant: CurrentTenant) -> products.ProductView:
     """Da de alta un producto; 409 si el SKU ya existe y 422 si el precio no está en la moneda
     de la tienda, que es una sola."""
     command = products.CreateProduct(**body.model_dump())
-    return products.create_product(uow, command, request.app.state.tenant)
+    return products.create_product(uow, command, tenant)
 
 
 @router.get("", response_model=list[ProductOut])

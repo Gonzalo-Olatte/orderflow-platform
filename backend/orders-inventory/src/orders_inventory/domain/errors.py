@@ -38,6 +38,18 @@ class InvalidStockOperationError(DomainError):
     """La operación dejaría el stock en un estado inconsistente."""
 
 
+class InvalidTenantError(DomainError):
+    """El identificador o alguna política del tenant no es válida."""
+
+
+class TenantNotFoundError(DomainError):
+    """Se referencia un tenant que no existe."""
+
+
+class TenantAlreadyExistsError(DomainError):
+    """Ya hay un tenant con ese identificador; su moneda quedó fija al crearlo."""
+
+
 class InvalidOrderError(DomainError):
     """La orden o alguna de sus líneas no es válida."""
 

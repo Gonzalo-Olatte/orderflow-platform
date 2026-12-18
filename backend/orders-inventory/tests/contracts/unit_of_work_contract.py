@@ -30,6 +30,7 @@ from orders_inventory.domain.cart import Cart, CartId, CartPolicy
 from orders_inventory.domain.errors import InsufficientStockError
 from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderLine
 from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.tenant import Tenant, TenantPolicies
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure.persistence.mappers import (
     cart_values,
@@ -95,7 +96,7 @@ def paid() -> Order:
 
 def dispatched() -> Order:
     order = paid()
-    order.dispatch(SHIPMENT)
+    order.dispatch(SHIPMENT, POLICY)
     return order
 
 
@@ -250,6 +251,45 @@ class UnitOfWorkContract:
             product_values(mug()),
             product_values(tshirt()),
         ]
+
+    def test_a_tenant_is_saved_on_commit_with_all_its_policies(self, new_uow: NewUow):
+        policies = TenantPolicies(
+            timezone="America/Santiago",
+            locale="en-US",
+            payment_window_minutes=1,
+            retract_days=2,
+            cart_ttl_minutes=3,
+            max_order_lines=4,
+            couriers=("Starken", "Chilexpress"),
+            low_stock_threshold=6,
+        )
+        tenant = Tenant("USD", "tienda-b", policies)
+        with new_uow() as uow:
+            uow.tenants.add(tenant)
+        with new_uow() as uow:
+            assert uow.tenants.get("tienda-b") is None
+            uow.tenants.add(tenant)
+            uow.commit()
+        with new_uow() as uow:
+            assert uow.tenants.get("tienda-b") == tenant
+
+    def test_only_the_policies_of_a_stored_tenant_change(self, new_uow: NewUow):
+        with new_uow() as uow:
+            uow.tenants.add(Tenant("USD", "tienda-b"))
+            uow.commit()
+            uow.tenants.save_policies(Tenant("CLP", "tienda-b", TenantPolicies(retract_days=30)))
+            uow.commit()
+            stored = uow.tenants.get("tienda-b")
+        assert stored == Tenant("USD", "tienda-b", TenantPolicies(retract_days=30))
+
+    def test_a_tenant_already_stored_is_refused_on_commit(self, new_uow: NewUow):
+        with new_uow() as uow:
+            uow.tenants.add(Tenant("USD", "tienda-b"))
+            uow.commit()
+            uow.tenants.add(Tenant("CLP", "tienda-b"))
+            with pytest.raises(DuplicateAggregateError, match="El tenant ya existe"):
+                uow.commit()
+            assert uow.tenants.get("tienda-b") == Tenant("USD", "tienda-b")
 
     def test_an_empty_store_has_no_currency_in_use(self, new_uow: NewUow):
         with new_uow() as uow:

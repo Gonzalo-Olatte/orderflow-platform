@@ -24,7 +24,7 @@ dominio no conoce estas clases: los repositorios traducen entre filas y agregado
 
 ```bash
 make up        # PostgreSQL local con docker compose (desde la raíz)
-make migrate   # alembic upgrade head contra la base de .env
+make migrate   # migraciones y tenant por defecto en la base de .env
 ```
 
 La conexión se arma con `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`,
@@ -33,13 +33,15 @@ para una base administrada en la nube. Volver a aplicar `make migrate` no cambia
 ya está al día. Sin `make`, o para revertir, desde esta carpeta:
 
 ```bash
-uv run --env-file ../../.env alembic upgrade head     # lo mismo que make migrate
+uv run --env-file ../../.env alembic upgrade head     # make migrate, paso 1: esquema
+uv run --env-file ../../.env orders-inventory-tenant  # make migrate, paso 2: tenant, repetible
 uv run --env-file ../../.env alembic downgrade base   # borra todas las tablas
 uv run --env-file ../../.env orders-inventory-seed    # make seed: productos de ejemplo, repetible
 ```
 
 | Tabla              | Contenido                                                                     |
 |--------------------|-------------------------------------------------------------------------------|
+| `tenants`          | Moneda (fija) y políticas de venta de cada tenant.                            |
 | `products`         | SKU, nombre, precio, existencias y reservas (CHECK `reserved <= on_hand`).    |
 | `orders`           | Estado, `pay_until`, referencia de pago, courier y seguimiento, `retract_until` y motivo de cancelación. |
 | `order_lines`      | Líneas en orden (`position`), un SKU por orden, precio unitario congelado.    |
@@ -108,14 +110,16 @@ moneda y existencias), así la API no conoce los agregados:
 
 ### Una sola moneda por tenant
 
-Cada tenant (la tienda) vende en una sola moneda y un producto nunca cambia de moneda. La regla
-vive en el dominio y se exige en cada lugar donde podría romperse, con `CurrencyMismatchError`
+Cada tenant (la tienda) vende en una sola moneda, que se elige al crearlo y no se puede cambiar
+después, y un producto nunca cambia de moneda. Los precios se muestran en esa misma moneda: no hay
+conversión. La regla se exige en cada lugar donde podría romperse, con `CurrencyMismatchError`
 (422) y sin cambiar nada:
 
 | Dónde | Qué impide |
 |---|---|
-| `Tenant` | Es inmutable: su moneda se fija al crearlo. |
-| `Tenant.require_unchanged_currency` | Dar de alta un producto si la tienda ya vende en otra moneda. |
+| `Tenant` | Es inmutable, y la API de políticas no acepta una moneda. |
+| `tenants_currency_is_fixed` | Cambiar la moneda con un `UPDATE` directo: lo rechaza un trigger de PostgreSQL. |
+| `Tenant.require_currency_of_catalog` | Crear el tenant en otra moneda si ya hay productos guardados. |
 | `Product.create(tenant, ...)` | Dar de alta un producto en una moneda que no es la del tenant. |
 | `Product.change_price` | Pasar un producto a otra moneda. |
 | `Cart.add_item` y `Cart.accept_price` | Que un producto ya agregado cambie de moneda dentro del carrito. |
@@ -123,22 +127,125 @@ vive en el dominio y se exige en cada lugar donde podría romperse, con `Currenc
 Un carrito o una orden con productos de dos monedas también se rechaza (422), con
 `InvalidCartError` o `InvalidOrderError`.
 
-La moneda del tenant de la instalación sale de `TENANT_CURRENCY` (CLP si falta; un código que no
-existe en ISO 4217 detiene el arranque) y queda fija con el primer producto. Si después se edita
-la variable, la tienda conserva su moneda: las altas se rechazan todas, en la moneda vieja y en la
-nueva, hasta restaurar el valor. Dos altas simultáneas con configuraciones distintas tampoco
-mezclan monedas: la comprobación espera con un bloqueo de asesoría de PostgreSQL.
-
 Una base anterior a esta regla podría tener ya productos en dos monedas: hay que corregirla a mano,
-porque rechaza toda alta con cualquier valor. Se revisa con
+porque el tenant no se puede crear con ninguna. Se revisa con
 `SELECT currency, count(*) FROM products GROUP BY currency`.
 
 Los productos de ejemplo de `make seed` están en CLP: en una tienda con otra moneda no carga
-ninguno y lo avisa (si ya estaban cargados, solo informa que existen). El constructor de `Product` no comprueba la moneda del tenant, para que todo
-producto guardado se pueda leer.
+ninguno y lo avisa (si ya estaban cargados, solo informa que existen). El constructor de `Product`
+no comprueba la moneda del tenant, para que todo producto guardado se pueda leer.
 
 Las pruebas (`tests/unit/application/test_product_use_cases.py`) usan la unidad de trabajo en
 memoria, que cumple el mismo contrato que la de PostgreSQL.
+
+## Tenant y sus políticas
+
+El tenant se guarda en la tabla `tenants` con su moneda y sus políticas de venta. Lo crea
+`orders-inventory-tenant`, que `make migrate` corre después de las migraciones: es repetible y, si
+el tenant ya existe, no cambia nada. Mientras no exista, la API responde 503 a todo lo que necesite
+sus políticas (carritos, crear una orden, despachar, entregar y dar de alta productos) y el seed no
+carga nada.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /tenants/{id}` | Moneda, políticas y `effective_max_order_lines`, el máximo que rige. |
+| `PUT /tenants/{id}/policies` | Reemplaza todas las políticas. Todos los campos son obligatorios; uno desconocido, como `currency`, da 422. |
+
+| Política | Por defecto | Admite | Valor inicial |
+|---|---|---|---|
+| `timezone` | `UTC` | Zona IANA; cuenta el retracto y es la del panel (`America/Santiago` en Chile) | `ORDER_LEGAL_TIMEZONE` |
+| `locale` | `es-CL` | Idioma y país (`es-CL`, `en-US`); formato de montos y fechas en el panel | — |
+| `payment_window_minutes` | 20 | 1 a 43200 (30 días); minutos con el stock reservado esperando el pago | `ORDER_PAYMENT_WINDOW_MINUTES` |
+| `retract_days` | 10 | 1 a 365; días corridos desde la entrega | `ORDER_RETRACT_DAYS` |
+| `cart_ttl_minutes` | 120 | 1 a 43200; vigencia del carrito desde su último cambio | `CART_TTL_MINUTES` |
+| `max_order_lines` | `null` | `null` (sin máximo propio: rige el tope de la plataforma) o 1 a 150 | — |
+| `couriers` | `[]` | Hasta 20 nombres con los que se puede despachar; vacía admite cualquiera | — |
+| `low_stock_threshold` | 5 | 0 a 10000; desde cuántas unidades el panel avisa que quedan pocas | — |
+
+- **Las variables de entorno son solo los valores iniciales.** Se leen una vez, al crear el tenant,
+  junto con `TENANT_CURRENCY` (CLP si falta). Un valor inválido impide crearlo, con el motivo.
+- **Un cambio rige desde la petición siguiente**, en todas las instancias de la API y sin reiniciar:
+  las políticas se leen de la base en cada petición y no se guardan en memoria.
+- **Lo ya creado conserva su plazo.** `pay_until`, `retract_until` y el vencimiento del carrito se
+  guardan al fijarlos; el del carrito se vuelve a calcular con su próximo cambio.
+- **Bajar `max_order_lines`** no toca las órdenes existentes. Un carrito que ya lo supera se puede
+  ver y reducir, pero no comprar (422) hasta que cumpla el máximo.
+- **El tope de 150 no se puede superar:** lo comprueban el dominio y un CHECK de PostgreSQL.
+- **Sin PostgreSQL** la petición falla: nunca se vende con políticas supuestas.
+
+La plataforma todavía no identifica al tenant de una petición, así que se vende siempre con
+`default`. Lo resuelve una sola dependencia (`current_tenant` en
+`infrastructure/api/dependencies.py`). Tampoco hay roles: hasta que existan, quien llega a la API
+puede cambiar las políticas, igual que los precios y el stock.
+
+**Actualizar una instalación anterior:** correr `make migrate`. Crea el tenant con los valores que
+tenga `.env` en ese momento, los mismos con los que se venía vendiendo. Si alguno supera los máximos
+de la tabla, que antes no existían, el comando lo indica y hay que ajustarlo para crear el tenant.
+
+### Cómo verificar las políticas
+
+En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`.
+
+**Terminal 1**, la API en el puerto 8000:
+
+```powershell
+docker compose up -d --wait postgres
+cd backend/orders-inventory
+uv run --env-file ../../.env alembic upgrade head
+uv run --env-file ../../.env orders-inventory-tenant
+uv run --env-file ../../.env orders-inventory-seed
+uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory
+```
+
+**Terminal 2**, funciones para cambiar políticas, comprar y ver el motivo de un rechazo:
+
+```powershell
+$tenant = "http://localhost:8000/tenants/default"
+function Set-Policy($changes) {
+    $policies = (Invoke-RestMethod $tenant).policies
+    foreach ($name in $changes.Keys) { $policies.$name = $changes[$name] }
+    Invoke-RestMethod "$tenant/policies" -Method Put -ContentType "application/json" -Body ($policies | ConvertTo-Json)
+}
+function Buy($skus) {
+    $items = @($skus | ForEach-Object { @{ sku = $_; quantity = 1 } })
+    $body = @{ items = $items } | ConvertTo-Json -Depth 3
+    $key = @{ "Idempotency-Key" = [guid]::NewGuid().ToString() }
+    Invoke-RestMethod "http://localhost:8000/orders" -Method Post -ContentType "application/json" -Headers $key -Body $body
+}
+function Show-Error([scriptblock]$call) {
+    try { & $call } catch {
+        $stream = $_.Exception.Response.GetResponseStream()
+        $stream.Position = 0
+        $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+        "$([int]$_.Exception.Response.StatusCode) $($reader.ReadToEnd())"
+    }
+}
+```
+
+1. **Máximo de líneas.** Con un máximo de 1, la orden de dos productos responde 422 ("La orden
+   admite hasta 1 líneas: tiene 2"); sin máximo propio rige 150 y se crea.
+
+   ```powershell
+   (Set-Policy @{ max_order_lines = 1 }).effective_max_order_lines
+   Show-Error { Buy "MUG-003", "TSH-001" }
+   (Set-Policy @{ max_order_lines = $null }).effective_max_order_lines
+   (Buy "MUG-003", "TSH-001").status
+   ```
+
+2. **Tope de la plataforma y moneda.** Los dos cambios responden 422 y no cambian nada.
+
+   ```powershell
+   Show-Error { Set-Policy @{ max_order_lines = 151 } }
+   $withCurrency = (Invoke-RestMethod $tenant).policies | Select-Object *, @{ Name = "currency"; Expression = { "USD" } }
+   Show-Error { Invoke-RestMethod "$tenant/policies" -Method Put -ContentType "application/json" -Body ($withCurrency | ConvertTo-Json) }
+   (Invoke-RestMethod $tenant).currency
+   ```
+
+3. **La base también protege la moneda:** el trigger rechaza el cambio directo.
+
+   ```powershell
+   docker compose exec postgres psql -U orderflow -d orders_inventory -c "UPDATE tenants SET currency = 'USD'"
+   ```
 
 ## Crear una orden (reserva bloqueante)
 
@@ -158,15 +265,8 @@ memoria, que cumple el mismo contrato que la de PostgreSQL.
    `pay_until = ahora + payment_window`, reserva el stock y deja `OrderCreated` en el outbox, todo
    en el mismo commit.
 
-La `OrderPolicy` sale de la configuración con `infrastructure.config.order_policy()`:
-
-| Variable                       | Por defecto | Uso                                           |
-|--------------------------------|-------------|-----------------------------------------------|
-| `ORDER_PAYMENT_WINDOW_MINUTES` | `20`        | Minutos que la orden mantiene el stock reservado esperando el pago. |
-| `ORDER_RETRACT_DAYS`           | `10`        | Días de derecho a retracto tras la entrega.   |
-| `ORDER_LEGAL_TIMEZONE`         | `UTC`       | Zona horaria de los plazos legales (`America/Santiago` en Chile). |
-
-Un valor inválido detiene el arranque con `OrderPolicyConfigError`. Las pruebas de integración
+La `OrderPolicy` sale de las políticas del tenant (`TenantPolicies.order_policy`, ver
+[Tenant y sus políticas](#tenant-y-sus-políticas)). Las pruebas de integración
 (`tests/integration/test_create_order.py`) lanzan compradores simultáneos contra PostgreSQL real:
 de seis por la última unidad solo uno la reserva, y ocho órdenes con los mismos SKU en orden
 inverso terminan todas sin interbloquearse.
@@ -276,7 +376,7 @@ Límites, para que nada que se acepte deje de caber en la base:
 |---------------------------------------|-------------------------------------------------------------|
 | Cantidades y stock                    | Hasta 2147483647, también como resultado de una suma.       |
 | Importes                              | Menores que 10^15, también el subtotal y el total. Una orden cuyo total no cabe se rechaza al crearla, antes de cualquier pago. |
-| Líneas de una orden y productos de un carrito | Hasta 150 (`PLATFORM_MAX_ORDER_LINES`), tope de la plataforma. |
+| Líneas de una orden y productos de un carrito | El máximo del tenant (`max_order_lines`), hasta 150 (`PLATFORM_MAX_ORDER_LINES`), tope de la plataforma. |
 | Nombre, courier y número de seguimiento | Sin caracteres de control ni Unicode inválido.            |
 
 `tests/integration/test_hostile_input.py` recorre cada campo del cuerpo y de la ruta con valores
@@ -314,8 +414,8 @@ Antes de redirigir, ejecutar `[Console]::OutputEncoding = [Text.Encoding]::UTF8`
 
 El carrito (`Cart`) es el paso previo a la orden y **no reserva stock**: la reserva ocurre al
 crear la orden. Está `ACTIVE` hasta que se compra (`CHECKED_OUT`, guarda la orden que generó) o
-vence (`EXPIRED`). Dura 2 horas desde el último cambio del cliente; la capa de aplicación
-elige la `CartPolicy` que aplica.
+vence (`EXPIRED`). Dura 2 horas desde el último cambio del cliente, salvo que el tenant
+defina otra vigencia (`cart_ttl_minutes`).
 
 Cada ítem guarda el precio que vio el cliente. `checkout_cart` es todo o nada y sigue este orden:
 
@@ -344,7 +444,7 @@ servidor (carrito vencido: 410; orden impaga: el job de vencimiento).
 ## Ciclo de vida de la orden
 
 Pensado para una tienda online en Chile. Los plazos viven en `OrderPolicy` (configurable por
-cliente) y el instante actual llega como parámetro, siempre con zona horaria.
+tenant) y el instante actual llega como parámetro, siempre con zona horaria.
 
 | Estado              | Significado                                  | Stock                |
 |---------------------|----------------------------------------------|----------------------|
@@ -366,7 +466,7 @@ cliente) y el instante actual llega como parámetro, siempre con zona horaria.
 - **Retracto:** 10 días corridos por defecto (Ley 19.496, art. 3 bis), contados como los plazos
   legales chilenos (Código Civil, arts. 48 y 50): desde el día siguiente a la entrega, según la
   fecha local, hasta la medianoche del último día. `OrderPolicy` define los días (por ejemplo 90
-  cuando no se envió la confirmación escrita del art. 12 A) y la zona horaria legal del cliente;
+  cuando no se envió la confirmación escrita del art. 12 A) y la zona horaria legal del tenant;
   para empresas chilenas es `America/Santiago`, incluidos sus cambios de horario. El retracto se
   acepta mientras `now < retract_until`, que se guarda en UTC.
 
@@ -375,7 +475,7 @@ cliente) y el instante actual llega como parámetro, siempre con zona horaria.
 | Ruta                               | Qué hace                                                       |
 |------------------------------------|----------------------------------------------------------------|
 | `POST /orders/{id}/payment`        | `{"token"}`: confirma el pago con la pasarela y lo aplica      |
-| `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`         |
+| `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`; 422 si el tenant no usa ese courier |
 | `POST /orders/{id}/deliver`        | Pasa a `DELIVERED` y fija `retract_until` según `OrderPolicy`  |
 | `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURNED`); fuera de plazo, 409    |
 
@@ -427,7 +527,7 @@ gane quien gane, la orden se cancela una sola vez y el pago se devuelve una vez.
 ### Cómo verificar el pago tardío y el motivo del reembolso
 
 En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. El plazo de pago
-baja a 1 minuto y el job de vencimiento (`orders-inventory-expirer`) **no** debe estar corriendo,
+baja a 1 minuto en la terminal 2 y el job de vencimiento (`orders-inventory-expirer`) **no** debe estar corriendo,
 así se ve que es el pago el que vence la orden.
 
 **Terminal 1**, la API en el puerto 8000:
@@ -436,15 +536,22 @@ así se ve que es el pago el que vence la orden.
 docker compose up -d --wait postgres rabbitmq
 cd backend/orders-inventory
 uv run --env-file ../../.env alembic upgrade head
+uv run --env-file ../../.env orders-inventory-tenant
 uv run --env-file ../../.env orders-inventory-seed
-$env:ORDER_PAYMENT_WINDOW_MINUTES = "1"
 uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory
 ```
 
-**Terminal 2**, funciones para crear una orden, pagarla y leer sus eventos del outbox:
+**Terminal 2**, el plazo de 1 minuto y funciones para crear una orden, pagarla y leer sus eventos
+del outbox:
 
 ```powershell
 $api = "http://localhost:8000"
+function Set-PaymentWindow($minutes) {
+    $policies = (Invoke-RestMethod "$api/tenants/default").policies
+    $policies.payment_window_minutes = $minutes
+    (Invoke-RestMethod "$api/tenants/default/policies" -Method Put -ContentType "application/json" -Body ($policies | ConvertTo-Json)).policies.payment_window_minutes
+}
+Set-PaymentWindow 1
 function New-Order {
     $body = @{ items = @(@{ sku = "MUG-003"; quantity = 2 }) } | ConvertTo-Json -Depth 3
     (Invoke-RestMethod "$api/orders" -Method Post -ContentType "application/json" -Headers @{ "Idempotency-Key" = [guid]::NewGuid() } -Body $body).order_id
@@ -490,6 +597,12 @@ function Show-Mugs { Invoke-RestMethod "$api/products/MUG-003" | Select-Object s
    ```powershell
    (Send-Payment $late).result
    Show-Events $late
+   ```
+
+4. **Al terminar**, devolver el plazo de pago a 20 minutos: queda guardado en el tenant.
+
+   ```powershell
+   Set-PaymentWindow 20
    ```
 
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,

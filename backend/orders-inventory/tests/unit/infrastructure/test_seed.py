@@ -11,9 +11,8 @@ from orders_inventory.application.use_cases.products import (
 )
 from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure import seed as module
-from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from orders_inventory.infrastructure.seed import CATALOG, SeedReport, seed
-from tests.unit.application.fakes import InMemoryStore, InMemoryUnitOfWork
+from tests.unit.application.fakes import InMemoryStore, InMemoryUnitOfWork, open_store
 
 TENANT = Tenant("CLP")
 SKUS = tuple(product.sku for product in CATALOG)
@@ -98,37 +97,36 @@ class FakeEngine:
         self.disposed = True
 
 
-def test_main_seeds_postgres_and_prints_a_summary(monkeypatch, capsys):
+@pytest.fixture
+def engine(monkeypatch) -> FakeEngine:
     engine = FakeEngine()
-    used: list[object] = []
     monkeypatch.setattr(module, "configure_logging", lambda: None)
     monkeypatch.setattr(module, "create_database_engine", lambda: engine)
+    return engine
 
-    def fake_seed(new_uow, tenant):
-        used.extend([new_uow(), tenant])
-        return SeedReport(created=("TSH-001",), existing=("MUG-003",))
 
-    monkeypatch.setattr(module, "seed", fake_seed)
-    monkeypatch.setenv("TENANT_CURRENCY", "USD")
+def use_store(monkeypatch, store: InMemoryStore) -> None:
+    monkeypatch.setattr(module, "SqlAlchemyUnitOfWork", lambda _: InMemoryUnitOfWork(store))
+
+
+def test_main_seeds_the_store_and_prints_a_summary(monkeypatch, capsys, engine):
+    store = open_store()
+    use_store(monkeypatch, store)
+    seed(lambda: InMemoryUnitOfWork(store), TENANT, CATALOG[1:])
 
     module.main()
 
-    assert isinstance(used[0], SqlAlchemyUnitOfWork)
-    assert used[1] == Tenant("USD")
     assert engine.disposed
     assert capsys.readouterr().out.splitlines() == [
-        "Seed: 1 productos creados, 1 ya existían (sin cambios).",
+        "Seed: 1 productos creados, 9 ya existían (sin cambios).",
         "  + TSH-001",
-        "  = MUG-003",
+        *(f"  = {sku}" for sku in SKUS[1:]),
     ]
 
 
-def test_main_explains_that_the_catalog_needs_a_clp_store(monkeypatch):
-    engine, store = FakeEngine(), InMemoryStore()
-    monkeypatch.setattr(module, "configure_logging", lambda: None)
-    monkeypatch.setattr(module, "create_database_engine", lambda: engine)
-    monkeypatch.setattr(module, "SqlAlchemyUnitOfWork", lambda _: InMemoryUnitOfWork(store))
-    monkeypatch.setenv("TENANT_CURRENCY", "USD")
+def test_main_explains_that_the_catalog_needs_a_clp_store(monkeypatch, engine):
+    store = open_store(currency="USD")
+    use_store(monkeypatch, store)
 
     with pytest.raises(SystemExit) as stop:
         module.main()
@@ -136,6 +134,20 @@ def test_main_explains_that_the_catalog_needs_a_clp_store(monkeypatch):
     assert stop.value.code == (
         "Seed: los productos de ejemplo están en CLP. "
         "La tienda vende solo en USD: no admite precios en CLP."
+    )
+    assert store.products == {}
+    assert engine.disposed
+
+
+def test_main_explains_that_the_tenant_must_be_created_first(monkeypatch, engine):
+    store = InMemoryStore()
+    use_store(monkeypatch, store)
+
+    with pytest.raises(SystemExit) as stop:
+        module.main()
+
+    assert stop.value.code == (
+        "Seed: No existe el tenant default. Créelo con orders-inventory-tenant."
     )
     assert store.products == {}
     assert engine.disposed

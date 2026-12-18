@@ -294,6 +294,7 @@ en su propia terminal y queda corriendo:
 docker compose up -d --wait
 cd backend/orders-inventory
 uv run --env-file ../../.env alembic upgrade head
+uv run --env-file ../../.env orders-inventory-tenant
 uv run --env-file ../../.env orders-inventory-seed
 uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory
 ```
