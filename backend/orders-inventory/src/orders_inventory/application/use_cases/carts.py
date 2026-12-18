@@ -44,17 +44,14 @@ from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 PRICE_UP = "UP"
 PRICE_DOWN = "DOWN"
-PRICE_CURRENCY = "CURRENCY"
 
 
 def price_change(seen: Money, current: Money) -> str | None:
-    """Cómo cambió el precio desde que el cliente lo vio: subió, bajó, cambió de moneda o
-    ``None`` si sigue igual."""
-    if seen.currency != current.currency:
-        return PRICE_CURRENCY
-    if current.amount > seen.amount:
+    """Cómo cambió el precio desde que el cliente lo vio: subió, bajó o ``None`` si sigue
+    igual. Los dos están en la misma moneda: un producto nunca cambia de moneda."""
+    if seen < current:
         return PRICE_UP
-    if current.amount < seen.amount:
+    if current < seen:
         return PRICE_DOWN
     return None
 

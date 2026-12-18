@@ -2,6 +2,7 @@
 
 from sqlalchemy import Engine, func, select
 
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure.persistence.models import metadata
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from orders_inventory.infrastructure.seed import CATALOG, seed
@@ -20,10 +21,10 @@ def snapshot(engine: Engine) -> tuple[list[tuple[str, int, int]], int]:
 
 
 def test_seeding_twice_leaves_the_same_catalog(clean_engine):
-    first = seed(lambda: SqlAlchemyUnitOfWork(clean_engine))
+    first = seed(lambda: SqlAlchemyUnitOfWork(clean_engine), Tenant())
     after_first = snapshot(clean_engine)
 
-    second = seed(lambda: SqlAlchemyUnitOfWork(clean_engine))
+    second = seed(lambda: SqlAlchemyUnitOfWork(clean_engine), Tenant())
 
     assert len(first.created) == len(CATALOG) == len(second.existing)
     assert second.created == ()

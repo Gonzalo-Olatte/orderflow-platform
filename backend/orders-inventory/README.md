@@ -101,10 +101,29 @@ moneda y existencias), así la API no conoce los agregados:
 
 | Caso de uso      | Qué hace                                                   | Eventos al outbox     |
 |------------------|------------------------------------------------------------|-----------------------|
-| `create_product` | Alta con stock inicial opcional; un SKU repetido da `ProductAlreadyExistsError`. | `StockAdjusted` si hay stock inicial |
+| `create_product` | Alta con stock inicial opcional, en la moneda del tenant; un SKU repetido da `ProductAlreadyExistsError`. | `StockAdjusted` si hay stock inicial |
 | `adjust_stock`   | Ingreso (`change` > 0) o retiro (< 0) con el producto bloqueado; nunca retira lo reservado. | `StockAdjusted` |
 | `change_price`   | Precio nuevo en la moneda del producto; repetir el precio no hace nada. | `ProductPriceChanged` (precio y moneda anteriores y nuevos) |
 | `get_product`, `list_products` | Consultas sin bloqueo, ordenadas por SKU. | — |
+
+### Una sola moneda por tenant
+
+Cada tenant (la tienda) vende en una sola moneda y un producto nunca cambia de moneda. La regla
+vive en el dominio y se exige en cada lugar donde podría romperse, siempre con
+`CurrencyMismatchError` (422) y sin cambiar nada:
+
+| Dónde | Qué impide |
+|---|---|
+| `Tenant` | Es inmutable: su moneda se fija al crearlo. |
+| `Product.create(tenant, ...)` | Dar de alta un producto en una moneda que no es la del tenant. |
+| `Product.change_price` | Pasar un producto a otra moneda. |
+| `Cart.add_item` y `Cart.accept_price` | Que un producto ya agregado cambie de moneda dentro del carrito. |
+
+La moneda del tenant de la instalación sale de `TENANT_CURRENCY` (CLP si falta; un código inválido
+detiene el arranque) y se elige al instalar. El constructor de `Product` no la comprueba, para que
+todo producto guardado se pueda leer. Por eso, si se edita la variable con productos ya cargados,
+ellos conservan su moneda y solo las altas nuevas usan la otra: la moneda todavía no se guarda en
+la base de datos.
 
 Las pruebas (`tests/unit/application/test_product_use_cases.py`) usan la unidad de trabajo en
 memoria, que cumple el mismo contrato que la de PostgreSQL.
@@ -290,9 +309,8 @@ Cada ítem guarda el precio que vio el cliente. `checkout_cart` es todo o nada y
 
 1. Exige un carrito activo, vigente y con ítems.
 2. Si algún precio cambió, lanza `CartPriceChangedError` con los cambios y no toca nada; el
-   cliente acepta el precio nuevo (`accept_price`) y vuelve a intentar. Si el producto cambió
-   de moneda, el precio nuevo se acepta solo cuando el carrito sigue teniendo una sola moneda;
-   si no, el cliente quita ese producto.
+   cliente acepta el precio nuevo (`accept_price`) y vuelve a intentar. El precio nuevo está
+   siempre en la misma moneda: un producto nunca la cambia.
 3. Crea la orden y reserva el stock de todas las líneas (`place_order`).
 4. Marca el carrito como comprado, previa comprobación de que la orden tiene exactamente sus
    ítems, cantidades y precios; así no se puede comprar dos veces ni con precios desactualizados.

@@ -306,9 +306,7 @@ se mantiene.
     precio nuevo" (mismo endpoint: la API exige aceptar también las bajadas antes de comprar).
   - Mientras no se acepta, el subtotal y el total usan el precio que el cliente vio (`unit_price`); el
     precio actual aparece solo en el aviso.
-  - `price_change = CURRENCY` solo puede ocurrir hasta la 3.10 (una moneda por tenant). Mientras
-    exista, el producto muestra "El producto cambió de moneda; quítalo y vuelve a agregarlo" con el
-    botón "Quitar", para que el cliente nunca quede con "Comprar" deshabilitado y sin salida.
+  - `price_change` solo vale `UP`, `DOWN` o `null`: un producto nunca cambia de moneda.
 - **Comprar** queda deshabilitado mientras `price_changes` sea `true`, con el texto de ayuda "Acepta
   los precios nuevos para continuar".
 - **409 al comprar por cambio de precio:** la vista se queda en el carrito, marca los productos de

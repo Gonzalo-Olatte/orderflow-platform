@@ -28,6 +28,7 @@ from orders_inventory.application.use_cases.products import (
     create_product,
 )
 from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.messaging import relay
 from orders_inventory.infrastructure.messaging.publisher import RabbitMqPublisher
@@ -112,6 +113,7 @@ def stock_changes(engine: Engine, *changes: int) -> None:
     create_product(
         SqlAlchemyUnitOfWork(engine),
         CreateProduct(sku="TSH-001", name="Polera", price="9990", currency="CLP", initial_stock=10),
+        Tenant("CLP"),
     )
     for change in changes:
         adjust_stock(SqlAlchemyUnitOfWork(engine), AdjustStock(sku="TSH-001", change=change))

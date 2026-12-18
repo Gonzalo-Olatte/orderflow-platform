@@ -7,10 +7,12 @@ import pytest
 
 from orders_inventory.domain.cart import CartPolicy
 from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure.config import (
     OrderPolicyConfigError,
     cart_policy,
     order_policy,
+    tenant,
 )
 
 
@@ -81,3 +83,20 @@ def test_the_cart_duration_is_read_from_the_environment(monkeypatch):
 def test_an_invalid_cart_duration_stops_the_start(raw):
     with pytest.raises(OrderPolicyConfigError, match="CART_TTL_MINUTES"):
         cart_policy({"CART_TTL_MINUTES": raw})
+
+
+def test_the_tenant_sells_in_clp_by_default():
+    assert tenant({}) == tenant({"TENANT_CURRENCY": " "}) == Tenant("CLP")
+
+
+def test_the_tenant_currency_is_read_from_the_environment(monkeypatch):
+    assert tenant({"TENANT_CURRENCY": " usd "}) == Tenant("USD")
+    monkeypatch.setenv("TENANT_CURRENCY", "PEN")
+    assert tenant() == Tenant("PEN")
+
+
+def test_an_invalid_tenant_currency_stops_the_start():
+    with pytest.raises(
+        OrderPolicyConfigError, match="TENANT_CURRENCY no es un código de moneda ISO 4217: 'pesos'"
+    ):
+        tenant({"TENANT_CURRENCY": "pesos"})

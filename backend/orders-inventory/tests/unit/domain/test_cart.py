@@ -13,6 +13,7 @@ from orders_inventory.domain.cart import (
 from orders_inventory.domain.errors import (
     CartExpiredError,
     CartPriceChangedError,
+    CurrencyMismatchError,
     InvalidCartError,
     InvalidCartStateError,
 )
@@ -265,6 +266,16 @@ class TestAddItem:
         assert cart.items == (item(quantity=2, price="19.99"),)
         assert cart.expires_at == EXPIRES_AT
 
+    def test_adding_more_units_cannot_change_the_currency(self) -> None:
+        cart = cart_with(item(TSHIRT))
+        with raises_exactly(
+            CurrencyMismatchError,
+            "El producto TSH-001 está en el carrito en USD: no puede pasar a CLP",
+        ):
+            cart.add_item(TSHIRT, Quantity(1), Money.of("20000", "CLP"), LATER, POLICY)
+        assert cart.items == (item(TSHIRT),)
+        assert cart.expires_at == EXPIRES_AT
+
     def test_rejects_a_second_currency(self) -> None:
         cart = cart_with(item(TSHIRT))
         with raises_exactly(
@@ -363,19 +374,15 @@ class TestAcceptPrice:
         assert cart.items == (item(quantity=3, price="21"),)
         assert cart.expires_at == LATER + POLICY.ttl
 
-    def test_accepts_another_currency_when_the_cart_keeps_a_single_one(self) -> None:
-        cart = cart_with(item(quantity=2))
-        cart.accept_price(TSHIRT, Money.of("20000", "CLP"), LATER, POLICY)
-        assert cart.items == (CartItem(TSHIRT, Quantity(2), Money.of("20000", "CLP")),)
-        assert cart.currency == "CLP"
-
-    def test_rejects_another_currency_when_other_items_keep_the_old_one(self) -> None:
-        cart = cart_with(item(TSHIRT), item(MUG, price="7.50"))
+    @pytest.mark.parametrize("others", [(), (item(MUG, price="7.50"),)], ids=["solo", "con_otros"])
+    def test_rejects_another_currency(self, others: tuple[CartItem, ...]) -> None:
+        cart = cart_with(item(TSHIRT), *others)
         with raises_exactly(
-            InvalidCartError, f"El carrito {CART_ID} debe usar una sola moneda: ['CLP', 'USD']"
+            CurrencyMismatchError,
+            "El producto TSH-001 está en el carrito en USD: no puede pasar a CLP",
         ):
             cart.accept_price(TSHIRT, Money.of("20000", "CLP"), LATER, POLICY)
-        assert cart.items == (item(TSHIRT), item(MUG, price="7.50"))
+        assert cart.items == (item(TSHIRT), *others)
         assert cart.expires_at == EXPIRES_AT
 
     def test_rejects_a_product_not_in_the_cart(self) -> None:
@@ -399,12 +406,6 @@ class TestPriceChanges:
         assert changes == (
             PriceChange(TSHIRT, seen=usd("19.99"), current=usd("21")),
             PriceChange(MUG, seen=usd("7.50"), current=usd("6")),
-        )
-
-    def test_a_change_of_currency_is_a_price_change(self) -> None:
-        clp = Money.of("20000", "CLP")
-        assert cart_with().price_changes({TSHIRT: clp}) == (
-            PriceChange(TSHIRT, seen=usd("19.99"), current=clp),
         )
 
     def test_no_changes_when_every_price_matches(self) -> None:

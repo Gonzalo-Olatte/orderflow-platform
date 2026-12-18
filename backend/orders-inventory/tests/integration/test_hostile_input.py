@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, func, select
 
 from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.persistence.models import metadata
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
@@ -66,13 +67,13 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "producto.sku": (
         "POST",
         "/products",
-        '{"sku": ?, "name": "Gorro", "price": "1", "currency": "CLP"}',
+        '{"sku": ?, "name": "Gorro", "price": "1", "currency": "CLF"}',
         TEXTS,
     ),
     "producto.name": (
         "POST",
         "/products",
-        '{"sku": "NEW-1", "name": ?, "price": "1", "currency": "CLP"}',
+        '{"sku": "NEW-1", "name": ?, "price": "1", "currency": "CLF"}',
         TEXTS,
     ),
     "producto.currency": (
@@ -90,7 +91,7 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "producto.initial_stock": (
         "POST",
         "/products",
-        '{"sku": "NEW-1", "name": "Gorro", "price": "1", "currency": "CLP", "initial_stock": ?}',
+        '{"sku": "NEW-1", "name": "Gorro", "price": "1", "currency": "CLF", "initial_stock": ?}',
         NUMBERS,
     ),
     "ajuste.change": ("POST", "/products/TSH-001/stock-adjustments", '{"change": ?}', NUMBERS),
@@ -174,13 +175,14 @@ def shop(clean_engine: Engine) -> Shop:
         unit_of_work=lambda: SqlAlchemyUnitOfWork(clean_engine),
         policy=OrderPolicy(),
         gateway=gateway,
+        tenant=Tenant("CLF"),  # 4 decimales: los precios hostiles llegan hasta la base
     )
     ids: dict[str, str] = {}
     shop = Shop(TestClient(app, raise_server_exceptions=False), gateway, ids)
     shop.ok(
         "POST",
         "/products",
-        '{"sku": "TSH-001", "name": "Polera", "price": "1", "currency": "CLP", '
+        '{"sku": "TSH-001", "name": "Polera", "price": "1", "currency": "CLF", '
         '"initial_stock": 10}',
     )
     one = '{"items": [{"sku": "TSH-001", "quantity": 1}]}'
@@ -240,7 +242,7 @@ def test_an_order_whose_total_does_not_fit_is_rejected_before_any_charge(shop, c
     order_id = shop.ok("POST", "/orders", one, "total-maximo")["order_id"]
     shop.gateway.approve("pago-maximo", order_id)
     paid = shop.ok("POST", f"/orders/{order_id}/payment", '{"token": "pago-maximo"}')
-    assert (paid["result"], paid["order"]["total"]) == ("ACCEPTED", MAX_PRICE)
+    assert (paid["result"], paid["order"]["total"]) == ("ACCEPTED", f"{MAX_PRICE}.0000")
 
 
 def test_an_order_with_too_many_lines_is_a_client_error(shop):
@@ -253,7 +255,7 @@ def test_an_order_with_too_many_lines_is_a_client_error(shop):
 def test_the_platform_limit_of_lines(shop):
     """150 líneas se guardan; una más se rechaza, sin orden ni reserva."""
     for n in range(151):
-        product = f'"sku": "LIN-{n}", "name": "Producto", "price": "990", "currency": "CLP"'
+        product = f'"sku": "LIN-{n}", "name": "Producto", "price": "990", "currency": "CLF"'
         shop.ok("POST", "/products", f'{{{product}, "initial_stock": 2}}')
 
     def body(lines: int) -> str:

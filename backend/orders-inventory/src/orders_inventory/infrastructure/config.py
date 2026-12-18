@@ -1,9 +1,9 @@
-"""Reglas de la orden (``OrderPolicy``) y del carrito (``CartPolicy``) desde variables de entorno.
+"""Reglas de la orden, del carrito y del tenant desde variables de entorno.
 
 Cada variable es opcional: si falta o está vacía se usa el valor por defecto de la política
 (20 minutos para pagar, 10 días de retracto, plazos contados en UTC; el carrito dura 2 horas
-desde su último cambio). Un valor inválido
-detiene el arranque con un error claro, en vez de vender con plazos equivocados.
+desde su último cambio; el tenant vende en CLP). Un valor inválido detiene el arranque con un
+error claro, en vez de vender con plazos o en una moneda equivocados.
 """
 
 import os
@@ -12,16 +12,19 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from orders_inventory.domain.cart import CartPolicy
+from orders_inventory.domain.errors import InvalidMoneyError
 from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.domain.tenant import Tenant
 
 PAYMENT_WINDOW = "ORDER_PAYMENT_WINDOW_MINUTES"
 RETRACT_DAYS = "ORDER_RETRACT_DAYS"
 LEGAL_TIMEZONE = "ORDER_LEGAL_TIMEZONE"
 CART_TTL = "CART_TTL_MINUTES"
+TENANT_CURRENCY = "TENANT_CURRENCY"
 
 
 class OrderPolicyConfigError(RuntimeError):
-    """Alguna variable de la política de órdenes o del carrito es inválida."""
+    """Alguna variable de la política de órdenes, del carrito o del tenant es inválida."""
 
 
 def _positive_int(env: Mapping[str, str], name: str) -> int | None:
@@ -66,3 +69,17 @@ def cart_policy(environ: Mapping[str, str] | None = None) -> CartPolicy:
     env = os.environ if environ is None else environ
     minutes = _positive_int(env, CART_TTL)
     return CartPolicy() if minutes is None else CartPolicy(ttl=timedelta(minutes=minutes))
+
+
+def tenant(environ: Mapping[str, str] | None = None) -> Tenant:
+    """El tenant de esta instalación; sin variable, vende en CLP."""
+    env = os.environ if environ is None else environ
+    raw = env.get(TENANT_CURRENCY, "").strip()
+    if not raw:
+        return Tenant()
+    try:
+        return Tenant(raw)
+    except InvalidMoneyError as exc:
+        raise OrderPolicyConfigError(
+            f"{TENANT_CURRENCY} no es un código de moneda ISO 4217: {raw!r}"
+        ) from exc
