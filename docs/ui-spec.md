@@ -209,7 +209,8 @@ Reglas del contrato:
   que no lo cumpla; el panel no recalcula colores.
 - Las imágenes son URLs `https` (o rutas del propio panel); no se aceptan `data:` ni SVG con
   scripts. Toda imagen lleva texto alternativo genérico (`"Logo de {display_name}"`).
-- La moneda, la zona horaria y los plazos **no** son tokens de marca: son políticas (3.11).
+- La moneda, la zona horaria y los plazos **no** son tokens de marca: son políticas (3.11). La
+  moneda es la de venta, se fija al crear el tenant y no se edita.
 
 ### 3.2 Tema visual del Sprint 4 (recorte)
 

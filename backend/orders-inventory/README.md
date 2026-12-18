@@ -129,8 +129,12 @@ la variable, la tienda conserva su moneda: las altas se rechazan todas, en la mo
 nueva, hasta restaurar el valor. Dos altas simultáneas con configuraciones distintas tampoco
 mezclan monedas: la comprobación espera con un bloqueo de asesoría de PostgreSQL.
 
+Una base anterior a esta regla podría tener ya productos en dos monedas: hay que corregirla a mano,
+porque rechaza toda alta con cualquier valor. Se revisa con
+`SELECT currency, count(*) FROM products GROUP BY currency`.
+
 Los productos de ejemplo de `make seed` están en CLP: en una tienda con otra moneda no carga
-ninguno y lo avisa. El constructor de `Product` no comprueba la moneda del tenant, para que todo
+ninguno y lo avisa (si ya estaban cargados, solo informa que existen). El constructor de `Product` no comprueba la moneda del tenant, para que todo
 producto guardado se pueda leer.
 
 Las pruebas (`tests/unit/application/test_product_use_cases.py`) usan la unidad de trabajo en
