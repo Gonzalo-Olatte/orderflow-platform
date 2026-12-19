@@ -12,7 +12,8 @@ from fastapi import FastAPI
 
 from audit_catalog import __version__
 from audit_catalog.application.live import LiveHub
-from audit_catalog.application.ports import CatalogRepository, OrderEventReader
+from audit_catalog.application.ports import BrandRepository, CatalogRepository, OrderEventReader
+from audit_catalog.infrastructure.api.brand import register_brand
 from audit_catalog.infrastructure.api.catalog import register_catalog
 from audit_catalog.infrastructure.api.errors import register_error_handlers
 from audit_catalog.infrastructure.api.health import (
@@ -31,6 +32,7 @@ from audit_catalog.infrastructure.messaging.process import run
 from audit_catalog.infrastructure.messaging.settings import rabbitmq_settings
 from audit_catalog.infrastructure.observability.json_logging import configure_logging
 from audit_catalog.infrastructure.observability.request_logging import RequestLoggingMiddleware
+from audit_catalog.infrastructure.persistence.brand_store import MongoBrandRepository
 from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore, create_client
 from audit_catalog.infrastructure.persistence.settings import mongo_settings
@@ -46,8 +48,9 @@ def _report_feed_failure(reading: asyncio.Task[None]) -> None:
 
 
 DESCRIPTION = """
-Lectura y trazabilidad de OrderFlow: línea de tiempo de auditoría de cada orden y catálogo con
-atributos dinámicos por SKU. Los datos llegan como eventos de dominio desde RabbitMQ.
+Lectura y trazabilidad de OrderFlow: línea de tiempo de auditoría de cada orden, catálogo con
+atributos dinámicos por SKU y marca de cada tenant. La auditoría llega como eventos de dominio
+desde RabbitMQ.
 
 `/ws` (WebSocket, fuera de este documento) envía esos eventos en vivo a quien se suscribe a una
 orden, al stock o a los productos de su carrito, y reanuda tras una desconexión; el protocolo está
@@ -61,20 +64,21 @@ def create_app(
     catalog: CatalogRepository | None = None,
     feed: LiveFeed | None = None,
     live: LiveSettings | None = None,
+    brands: BrandRepository | None = None,
 ) -> FastAPI:
     """Arma la aplicación con logs JSON y el registro de cada petición HTTP.
 
     Arrancar no espera a MongoDB ni a RabbitMQ: la API arranca aunque estén caídos. Las variables
     de conexión sí son obligatorias, salvo que se entreguen otras ``checks``, otro lector de
-    ``events``, otro ``catalog`` y otro ``feed``. Ninguna operación de MongoDB espera más de
-    ``CHECK_TIMEOUT_SECONDS``.
+    ``events``, otro ``catalog``, otras ``brands`` y otro ``feed``. Ninguna
+    operación de MongoDB espera más de ``CHECK_TIMEOUT_SECONDS``.
 
     Mientras la aplicación está arriba, ``feed`` lee los eventos que reparte ``/ws``; si RabbitMQ
     no responde, vuelve a intentarlo con una espera creciente (logs ``live.feed.*``).
     """
     configure_logging()
     client = None
-    if checks is None or events is None or catalog is None:
+    if checks is None or events is None or catalog is None or brands is None:
         settings = mongo_settings()
         client = create_client(settings, timeout=CHECK_TIMEOUT_SECONDS)
         if checks is None:
@@ -86,6 +90,8 @@ def create_app(
             events = MongoEventStore(client, settings.database)
         if catalog is None:
             catalog = MongoCatalogRepository(client, settings.database)
+        if brands is None:
+            brands = MongoBrandRepository(client, settings.database)
     if feed is None:
         feed = rabbitmq_feed(rabbitmq_settings())
     dependencies, follow = checks, feed
@@ -126,6 +132,7 @@ def create_app(
     register_error_handlers(app)
     register_timeline(app, events)
     register_catalog(app, catalog)
+    register_brand(app, brands)
     register_live(app, hub, events, live)
 
     @app.get("/health", tags=["operación"])

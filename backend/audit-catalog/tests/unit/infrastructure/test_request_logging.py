@@ -16,7 +16,7 @@ from audit_catalog.infrastructure.observability.request_logging import (
     RequestLoggingMiddleware,
     incoming_request_id,
 )
-from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore, idle_feed
+from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore, idle_feed
 
 GENERATED_ID = re.compile(r"[0-9a-f]{32}")
 
@@ -28,7 +28,9 @@ def read_timeline() -> str:
 
 @pytest.fixture
 def app(json_logs) -> FastAPI:
-    app = create_app({}, InMemoryEventStore(), InMemoryCatalog(), idle_feed)
+    app = create_app(
+        {}, InMemoryEventStore(), InMemoryCatalog(), idle_feed, brands=InMemoryBrands()
+    )
     configure_logging("DEBUG", json_logs.stream)  # create_app escribe a stdout; aquí se captura
 
     @app.get("/timeline")

@@ -8,7 +8,8 @@ from typing import Any
 
 import pytest
 
-from audit_catalog.domain.catalog import CatalogProduct, Sku, TenantId
+from audit_catalog.domain.catalog import CatalogProduct, Sku
+from audit_catalog.domain.tenant import TenantId
 
 TENANT = TenantId("default")
 OTHER_TENANT = TenantId("otra-tienda")

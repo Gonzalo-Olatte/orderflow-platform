@@ -8,7 +8,7 @@ from audit_catalog.application.use_cases.catalog import MAX_ATTEMPTS
 from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.api.catalog import DEFAULT_TENANT, current_tenant
 from audit_catalog.infrastructure.observability.json_logging import configure_logging
-from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore, idle_feed
+from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore, idle_feed
 
 PRODUCTS = "/catalog/products"
 
@@ -18,7 +18,11 @@ async def answers() -> None:
 
 
 def api(catalog: InMemoryCatalog) -> TestClient:
-    return TestClient(create_app({"mongodb": answers}, InMemoryEventStore(), catalog, idle_feed))
+    return TestClient(
+        create_app(
+            {"mongodb": answers}, InMemoryEventStore(), catalog, idle_feed, brands=InMemoryBrands()
+        )
+    )
 
 
 @pytest.fixture
@@ -355,7 +359,13 @@ def test_an_enormous_name_does_not_come_back_in_the_response(client):
 
 
 def test_a_route_without_a_known_tag_also_answers_503(json_logs):
-    app = create_app({"mongodb": answers}, InMemoryEventStore(), InMemoryCatalog(), idle_feed)
+    app = create_app(
+        {"mongodb": answers},
+        InMemoryEventStore(),
+        InMemoryCatalog(),
+        idle_feed,
+        brands=InMemoryBrands(),
+    )
     configure_logging("DEBUG", json_logs.stream)
 
     @app.get("/sin-tag")

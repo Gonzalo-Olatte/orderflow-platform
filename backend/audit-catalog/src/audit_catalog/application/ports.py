@@ -3,8 +3,10 @@
 from datetime import datetime
 from typing import Protocol
 
-from audit_catalog.domain.catalog import CatalogProduct, Sku, TenantId
+from audit_catalog.domain.brand import Brand
+from audit_catalog.domain.catalog import CatalogProduct, Sku
 from audit_catalog.domain.events import AuditEvent, RecordedEvent
+from audit_catalog.domain.tenant import TenantId
 
 
 class StoreUnavailableError(Exception):
@@ -63,4 +65,19 @@ class CatalogRepository(Protocol):
 
     def page(self, tenant: TenantId, after: Sku | None, limit: int) -> list[CatalogProduct]:
         """Hasta ``limit`` productos del tenant por orden de SKU, los siguientes a ``after``."""
+        ...
+
+
+class BrandRepository(Protocol):
+    """La marca de cada tenant, una sola por tenant.
+
+    Los dos métodos lanzan ``StoreUnavailableError`` si el almacén no responde.
+    """
+
+    def get(self, tenant: TenantId) -> Brand | None:
+        """La marca guardada, o ``None`` si el tenant no tiene una propia."""
+        ...
+
+    def save(self, brand: Brand) -> None:
+        """Reemplaza completa la marca del tenant, o la crea si no tenía."""
         ...

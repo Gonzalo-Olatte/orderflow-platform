@@ -13,8 +13,16 @@ class OrderTimelineNotFoundError(DomainError):
     """No hay eventos registrados de esa orden: no existe o sus eventos todavía no llegan."""
 
 
+class InvalidTenantError(DomainError):
+    """El identificador del tenant no cumple las reglas."""
+
+
+class InvalidBrandError(DomainError):
+    """La marca trae un token desconocido, un valor inválido o un contraste insuficiente."""
+
+
 class InvalidCatalogProductError(DomainError):
-    """El tenant, el SKU o un atributo del catálogo no cumplen las reglas."""
+    """El SKU o un atributo del catálogo no cumplen las reglas."""
 
 
 class CatalogProductNotFoundError(DomainError):

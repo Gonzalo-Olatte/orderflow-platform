@@ -2,7 +2,8 @@
 
 Servicio de lectura y trazabilidad de OrderFlow. Consume los eventos de dominio desde RabbitMQ de forma
 idempotente (índice único por `event_id`), construye la línea de tiempo de auditoría de cada orden y
-administra atributos dinámicos de productos sin esquema rígido.
+administra atributos dinámicos de productos sin esquema rígido. Guarda también la marca con que el
+panel se muestra a cada tenant.
 
 **Stack:** FastAPI · MongoDB · RabbitMQ
 
@@ -526,6 +527,87 @@ contra el doble en memoria y contra MongoDB, incluidos los tipos de cada valor y
 parecidos), `tests/integration/test_catalog_store.py` (unicidad en una base recién creada, uso del
 índice y dos escritores simultáneos que no se pisan) y `tests/integration/test_api_outage.py`
 (MongoDB que se cae con la API en marcha y vuelve, y RabbitMQ caído).
+
+## Marca por tenant
+
+Cada tenant tiene su marca: nombre, colores, íconos, imágenes, fuentes, redondeo y esquema claro u
+oscuro. El frontend la lee al iniciar. Los tokens y su uso están en
+[`docs/ui-spec.md`](../../docs/ui-spec.md#31-tokens-de-marca-contrato-para-la-312) (§3.1), con dos
+marcas de ejemplo en [`brand-tokens.example.json`](../../docs/ui/brand-tokens.example.json); las
+reglas viven en `domain/brand.py`.
+
+| Ruta | Qué hace |
+|------|----------|
+| `GET /tenants/{id}/brand` | La marca completa. Los tokens que el tenant no definió traen el valor de la marca por defecto de OrderFlow. |
+| `PUT /tenants/{id}/brand` | Reemplaza la marca con los tokens enviados y responde cómo queda. El que no viene vuelve al valor por defecto; `{}` quita la marca propia. La última escritura gana. |
+
+Las dos responden 422 si el identificador del tenant no es válido y 503 si MongoDB no responde (log
+`brand.store.unavailable`, `WARNING`). No usan RabbitMQ.
+
+- **Un tenant sin marca responde 200 con la marca por defecto, no 404.** audit-catalog no sabe qué
+  tenants existen, porque los crea orders-inventory: cualquier identificador válido tiene marca.
+- **Validación (422, un mensaje por token, hasta 10):** tokens desconocidos, colores que no son
+  `#RRGGBB`, imágenes que no son una URL `https` ni una ruta del panel (`/assets/...`), fuentes con
+  caracteres que podrían cerrar la declaración CSS. La moneda y las políticas no son parte de la
+  marca: están en `/tenants/{id}` de orders-inventory.
+- **Contraste WCAG AA:** 4,5:1 para texto y 3:1 para el foco y los resaltados. Se mide con los valores
+  por defecto puestos: cambiar solo `colors.text` a blanco se rechaza. Al leer no se vuelve a validar,
+  así que una marca guardada nunca queda ilegible.
+- **Las imágenes no se descargan para revisarlas**, porque pedir desde el servidor una URL ajena
+  abriría el acceso a la red interna. El panel debe mostrarlas con `<img>`, que no ejecuta los
+  scripts de un SVG.
+- **Sin autenticación hasta la 4.11**, como el resto de la API: hoy cualquiera que llegue a ella puede
+  cambiar una marca.
+
+**En MongoDB.** Colección `brands`, un documento por tenant con solo los tokens propios. El tenant es
+el `_id`, así que la unicidad no depende de crear índices al arrancar:
+
+```json
+{"_id": "tienda-andes", "tokens": {"display_name": "Tienda Andes",
+ "colors": {"primary": "#7A1F3D"}, "icons": {"logo": "https://cdn.example.com/tienda-andes/logo.svg"}}}
+```
+
+### Cómo verificar
+
+En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`:
+
+```powershell
+make verify-brand
+```
+
+Sin `make`, los mismos dos pasos:
+
+```powershell
+docker compose up -d --wait
+cd backend/audit-catalog; uv run --env-file ../../.env python -m scripts.verify_brand
+```
+
+Funciona como el recorrido del catálogo (base propia, caídas simuladas con proxys) y termina con
+`Todo como se esperaba.` o con código 1:
+
+```text
+[OK ] Sin marca propia: la de OrderFlow: 200 (esperado 200)
+[OK ] Guardar la marca de Tienda Andes: 200 (esperado 200)
+[OK ] Leerla completa: 200 (esperado 200)
+[OK ] La de default no cambió: 200 (esperado 200)
+[OK ] Texto blanco sobre fondo claro: 422 (esperado 422)
+[OK ] Color con nombre y token desconocido: 422 (esperado 422)
+[OK ] Imagen data:: 422 (esperado 422)
+[OK ] Moneda (no es parte de la marca): 422 (esperado 422)
+[OK ] Tras los rechazos nada cambió: 200 (esperado 200)
+[OK ] Leer con MongoDB caído: 503 (esperado 503) en 2.0 s
+[OK ] Guardar con MongoDB caído: 503 (esperado 503)
+[OK ] Leer al volver MongoDB (nada cambió): 200 (esperado 200)
+[OK ] Guardar con RabbitMQ caído: 200 (esperado 200)
+[OK ] Guardar una marca vacía: 200 (esperado 200)
+```
+
+(La salida real muestra además, bajo cada paso, el cuerpo de la respuesta.)
+
+Las pruebas que cubren lo mismo: `tests/unit/domain/test_brand.py`,
+`tests/unit/contracts/test_brand_tokens.py` (la API y el archivo de ejemplo del frontend usan los
+mismos tokens), `tests/contracts/brand_repository_contract.py`, `tests/integration/test_brand_store.py`
+y `tests/integration/test_api_outage.py`.
 
 ## Conexión en vivo (`/ws`)
 

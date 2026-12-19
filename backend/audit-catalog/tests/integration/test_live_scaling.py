@@ -24,6 +24,7 @@ from websockets.sync.client import ClientConnection, connect
 from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.live.feed import rabbitmq_feed
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
+from audit_catalog.infrastructure.persistence.brand_store import MongoBrandRepository
 from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore, create_client
 from scripts.verify_catalog import free_port
@@ -267,6 +268,7 @@ def test_resume_with_mongodb_down_restores_the_rest_and_lists_the_failed_orders(
                     MongoEventStore(client, TEST_DATABASE),
                     MongoCatalogRepository(client, TEST_DATABASE),
                     rabbitmq_feed(publisher.settings, instance),
+                    brands=MongoBrandRepository(client, TEST_DATABASE),
                 )
             )
             with server:

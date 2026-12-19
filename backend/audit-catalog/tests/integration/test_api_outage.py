@@ -14,6 +14,7 @@ from tests.integration.conftest import mongo_test_settings
 from tests.integration.proxy import TcpProxy
 
 CATALOG = "/catalog/products"
+BRAND = "/tenants/tienda-andes/brand"
 
 
 def test_the_api_starts_and_answers_without_mongodb_or_rabbitmq(monkeypatch):
@@ -166,4 +167,45 @@ def test_the_catalog_works_without_rabbitmq(monkeypatch, test_db):
 
     assert [created.status_code, removed.status_code, read.status_code] == [201, 204, 200]
     assert read.json() == {"sku": "MUG-002", "attributes": {}}
+    assert health["dependencies"] == {"mongodb": "up", "rabbitmq": "down"}
+
+
+def test_the_brand_answers_503_while_mongodb_is_down_and_recovers(monkeypatch, test_db):
+    """MongoDB se cae con la API en marcha: 503 a tiempo, sin cambios a medias, y luego vuelve."""
+    settings = mongo_test_settings()
+    with TcpProxy(settings.host, settings.port) as proxy:
+        _mongo_env(monkeypatch, test_db.name, proxy.port)
+        with TestClient(create_app()) as client:
+            saved = client.put(BRAND, json={"display_name": "Tienda Andes"})
+            assert saved.status_code == 200
+
+            proxy.down()
+            started = time.monotonic()
+            read = client.get(BRAND)
+            elapsed = time.monotonic() - started
+            changed = client.put(BRAND, json={"display_name": "Otra"})
+
+            assert [read.status_code, changed.status_code] == [503, 503]
+            assert read.json() == {
+                "error": "StoreUnavailableError",
+                "detail": "La marca no está disponible; reintentar",
+            }
+            assert elapsed < CHECK_TIMEOUT_SECONDS + 1
+
+            proxy.up()
+            assert _until(lambda: client.get(BRAND), 200).json() == saved.json()
+
+
+def test_the_brand_works_without_rabbitmq(monkeypatch, test_db):
+    """La marca solo depende de MongoDB: con el broker caído se guarda y se lee."""
+    settings = mongo_test_settings()
+    _mongo_env(monkeypatch, test_db.name, settings.port)
+    monkeypatch.setenv("MONGO_HOST", settings.host)
+    with TestClient(create_app()) as client:
+        saved = client.put(BRAND, json={"colors": {"primary": "#7a1f3d"}})
+        health = client.get("/health").json()
+        read = client.get(BRAND)
+
+    assert [saved.status_code, read.status_code] == [200, 200]
+    assert read.json()["colors"]["primary"] == "#7A1F3D"
     assert health["dependencies"] == {"mongodb": "up", "rabbitmq": "down"}

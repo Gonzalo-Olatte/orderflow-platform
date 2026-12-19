@@ -11,7 +11,7 @@ from audit_catalog.domain.events import AuditEvent
 from audit_catalog.infrastructure.api import app as app_module
 from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.live.feed import publish_message
-from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore, body
+from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore, body
 
 
 class Inbox:
@@ -64,7 +64,7 @@ def test_the_feed_is_retried_when_rabbitmq_fails(caplog):
         await stop.wait()
 
     caplog.set_level(logging.INFO, "audit_catalog.live")
-    app = create_app({}, InMemoryEventStore(), InMemoryCatalog(), flaky)
+    app = create_app({}, InMemoryEventStore(), InMemoryCatalog(), flaky, brands=InMemoryBrands())
     with TestClient(app) as client:
         deadline = time.monotonic() + 5
         while len(attempts) < 2:
@@ -91,7 +91,9 @@ def test_a_feed_that_does_not_stop_is_cancelled(monkeypatch):
             raise
 
     monkeypatch.setattr(app_module, "FEED_STOP_SECONDS", 0.05)
-    with TestClient(create_app({}, InMemoryEventStore(), InMemoryCatalog(), stubborn)):
+    with TestClient(
+        create_app({}, InMemoryEventStore(), InMemoryCatalog(), stubborn, brands=InMemoryBrands())
+    ):
         pass
     assert cancelled == [True]
 
@@ -101,7 +103,9 @@ def test_a_feed_that_fails_unexpectedly_is_reported(caplog):
         raise ValueError("error de programación")
 
     caplog.set_level(logging.INFO, "audit_catalog.live")
-    with TestClient(create_app({}, InMemoryEventStore(), InMemoryCatalog(), broken)):
+    with TestClient(
+        create_app({}, InMemoryEventStore(), InMemoryCatalog(), broken, brands=InMemoryBrands())
+    ):
         deadline = time.monotonic() + 5
         while not any(record.getMessage() == "live.feed.failed" for record in caplog.records):
             assert time.monotonic() < deadline, "no se informó la falla"

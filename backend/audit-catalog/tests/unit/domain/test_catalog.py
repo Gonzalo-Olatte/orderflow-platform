@@ -9,22 +9,21 @@ from audit_catalog.domain.catalog import (
     MAX_LIST_ITEMS,
     MAX_NAME_LENGTH,
     MAX_SAFE_INTEGER,
-    MAX_SHOWN,
     MAX_TEXT_LENGTH,
     RESERVED_NAMES,
     RESERVED_PREFIXES,
     CatalogProduct,
     Sku,
-    TenantId,
     attribute_name,
     attribute_value,
-    shown,
 )
 from audit_catalog.domain.errors import (
     CatalogAttributeNotFoundError,
     DomainError,
     InvalidCatalogProductError,
 )
+from audit_catalog.domain.shown import shown
+from audit_catalog.domain.tenant import TenantId
 
 NAME_RULE = "(minúsculas, dígitos y _, empieza con una letra, hasta 40 caracteres)"
 TYPE_RULE = "debe ser texto, número, booleano o lista de textos"
@@ -80,24 +79,6 @@ def test_the_limits_are_the_documented_ones():
         "stock_",
         "stocks_",
     )
-    assert MAX_SHOWN == 60
-
-
-# --- Tenant -------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("value", ["default", "a", "9", "tienda-2", "a" * 32, "0-z"])
-def test_valid_tenants(value):
-    assert TenantId(value).value == value
-    assert str(TenantId(value)) == value
-
-
-@pytest.mark.parametrize(
-    "value", ["", "Default", "-a", "a-", "a" * 33, "a/b", "a b", "a_b", " a", "ñandu", 7, None]
-)
-def test_invalid_tenants(value):
-    with invalid(f"Tenant inválido: {value!r}"):
-        TenantId(value)
 
 
 # --- SKU ----------------------------------------------------------------------------------
@@ -238,12 +219,6 @@ def test_a_price_and_a_currency_in_spanish_are_rejected():
         product(precio=1, moneda="USD")
 
 
-def test_a_long_received_value_is_shown_cut():
-    assert shown("x" * (MAX_SHOWN - 2)) == "'" + "x" * (MAX_SHOWN - 2) + "'"
-    assert shown("x" * (MAX_SHOWN - 1)) == "'" + "x" * (MAX_SHOWN - 2) + "…"
-    assert shown(7) == "7"
-
-
 def test_an_integer_too_long_to_show_is_named_by_its_type():
     with invalid("El SKU debe ser texto: <int demasiado largo>"):
         Sku(10**5000)  # type: ignore[arg-type]
@@ -261,12 +236,11 @@ def test_an_enormous_name_does_not_come_back_whole():
 @pytest.mark.parametrize(
     ("make", "raw"),
     [
-        (lambda raw: TenantId(raw), "t" * 100),
         (lambda raw: Sku(raw), "S" * 100),
         (lambda raw: Sku(raw), 10**100),
     ],
 )
-def test_tenants_and_skus_also_show_the_value_cut(make, raw):
+def test_skus_also_show_the_value_cut(make, raw):
     with pytest.raises(InvalidCatalogProductError) as raised:
         make(raw)
     assert shown(raw) in str(raised.value)

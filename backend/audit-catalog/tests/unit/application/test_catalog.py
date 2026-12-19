@@ -23,6 +23,7 @@ from audit_catalog.domain.errors import (
     CatalogProductNotFoundError,
     CatalogUpdateConflictError,
     InvalidCatalogProductError,
+    InvalidTenantError,
 )
 from tests.contracts.catalog_repository_contract import CatalogRepositoryContract
 from tests.unit.fakes import InMemoryCatalog
@@ -71,11 +72,14 @@ def test_creating_an_existing_product_conflicts(catalog):
 
 
 @pytest.mark.parametrize(
-    ("tenant", "sku", "message"),
-    [("Mala", "TSH-001", "Tenant inválido: 'Mala'"), (TENANT, "x", "SKU inválido: 'x'")],
+    ("tenant", "sku", "error", "message"),
+    [
+        ("Mala", "TSH-001", InvalidTenantError, "Tenant inválido: 'Mala'"),
+        (TENANT, "x", InvalidCatalogProductError, "SKU inválido: 'x'"),
+    ],
 )
-def test_an_invalid_tenant_or_sku_is_rejected(tenant, sku, message):
-    with exactly(InvalidCatalogProductError, message):
+def test_an_invalid_tenant_or_sku_is_rejected(tenant, sku, error, message):
+    with exactly(error, message):
         create_catalog_product(InMemoryCatalog(), tenant, sku, {})
 
 

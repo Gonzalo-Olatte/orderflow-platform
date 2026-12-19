@@ -24,7 +24,7 @@ from audit_catalog.infrastructure.live.websocket import (
     LiveConnection,
     LiveSettings,
 )
-from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore
+from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore
 
 ORDER = "9b2f7c1e-0000-4000-8000-000000000042"
 AT = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
@@ -95,7 +95,7 @@ class Live:
 def live(settings: LiveSettings | None = None, store: InMemoryEventStore | None = None) -> Any:
     store = store if store is not None else InMemoryEventStore()
     feed = QueueFeed()
-    app = create_app({}, store, InMemoryCatalog(), feed, settings)
+    app = create_app({}, store, InMemoryCatalog(), feed, settings, InMemoryBrands())
     return Live(TestClient(app), feed, store)
 
 

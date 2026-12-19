@@ -171,9 +171,10 @@ siempre trabaja dentro de un tenant. Al iniciar lee sus políticas y su moneda d
 
 ### 3.1 Tokens de marca (contrato para la 3.12)
 
-La marca es un documento por tenant que audit-catalog guarda en MongoDB y expone por la API (3.12).
-El panel lo lee al iniciar y lo aplica como variables CSS (`--of-color-primary`, etc.). Estos son
-los nombres y tipos que la 3.12 debe exponer:
+La marca es un documento por tenant que audit-catalog guarda en MongoDB. El panel la lee al iniciar
+con `GET /tenants/{id}/brand` de audit-catalog, que siempre responde todos los tokens, y la aplica
+como variables CSS (`--of-color-primary`, etc.). Se reemplaza con `PUT` en la misma ruta, que acepta
+solo los tokens propios. Estos son sus nombres y tipos:
 
 | Token | Tipo | Uso en la interfaz |
 |---|---|---|
@@ -208,15 +209,17 @@ Reglas del contrato:
 - Todos los tokens son opcionales; el que falte toma el valor de la **marca por defecto de
   OrderFlow**. Si la API de marca no responde, el panel arranca con la marca por defecto, sin error
   visible para el usuario (se registra en consola).
-- Contraste mínimo WCAG AA. Texto, ≥ 4,5:1: `text` sobre `background` y `surface`, `on_primary`
-  sobre `primary`, `on_status` sobre `success`/`warning`/`danger`/`info`, y esos cuatro colores
-  sobre `surface` cuando se usan como texto. Elementos que no son texto, ≥ 3:1: `accent` sobre
-  `surface` (foco y resaltados) y `focus_on_primary` sobre `primary` (foco en la barra lateral). Los
-  puntos de conexión de la barra no dependen de los colores de estado: se dibujan con
-  `focus_on_primary` (relleno, contorno o vacío) y llevan texto. La 3.12 rechaza al guardar una marca
-  que no lo cumpla; el panel no recalcula colores.
-- Las imágenes son URLs `https` (o rutas del propio panel); no se aceptan `data:` ni SVG con
-  scripts. Toda imagen lleva texto alternativo genérico (`"Logo de {display_name}"`).
+- Contraste mínimo WCAG AA. Texto, ≥ 4,5:1: `text` y `text_muted` sobre `background` y `surface`,
+  `on_primary` sobre `primary`, `on_status` sobre `success`/`warning`/`danger`/`info`, y esos cuatro
+  colores sobre `surface` cuando se usan como texto. Elementos que no son texto, ≥ 3:1: `accent`
+  sobre `surface` (foco y resaltados) y `focus_on_primary` sobre `primary` (foco en la barra
+  lateral). Los puntos de conexión de la barra no dependen de los colores de estado: se dibujan con
+  `focus_on_primary` (relleno, contorno o vacío) y llevan texto. La API rechaza al guardar una marca
+  que no lo cumpla, medida con los valores por defecto puestos; el panel no recalcula colores.
+- Las imágenes son URLs `https` (o rutas del propio panel); no se acepta `data:`. La API no descarga
+  las imágenes, así que no revisa su contenido: el panel las muestra siempre con `<img>` (o
+  `<link rel="icon">`), que no ejecuta los scripts de un SVG, y nunca las incrusta en la página. Toda
+  imagen lleva texto alternativo genérico (`"Logo de {display_name}"`).
 - La moneda, la zona horaria y los plazos **no** son tokens de marca: los entrega orders-inventory
   (§3). La moneda es la de venta, se fija al crear el tenant y no se edita; las demás son políticas
   que el tenant puede cambiar.
@@ -238,8 +241,9 @@ con trazabilidad), no una personalización amplia. Por eso el Sprint 4 implement
 - Los demás tokens de §3.1 (`accent`, `background`, `surface`, `text`, bordes, `radius`,
   `typography`) los define el preset en este sprint. Siguen en el contrato para cuando el tenant
   pueda personalizarlos.
-- La API de marca valida el contraste de `primary` contra el fondo claro y el oscuro del preset.
-  Un valor fuera de rango o una propiedad desconocida se rechaza con 422 y un mensaje por campo.
+- La API de marca validará el contraste de `primary` contra el fondo claro y el oscuro del preset
+  cuando el preset esté elegido (§10). Un valor fuera de rango o una propiedad desconocida se rechaza
+  con 422 y un mensaje por campo.
 - Agregar otro preset más adelante es agregar un archivo de tokens, sin tocar componentes.
 
 Queda en el Product Backlog: los otros dos presets, forma y densidad, recetas de layout por tenant,
@@ -533,8 +537,7 @@ Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuest
 | Pendiente | Dónde se resuelve |
 |---|---|
 | `GET /orders` con paginación y filtro por estado | Derivado a planificación |
-| Endpoint de marca por tenant | 3.12 |
 | Protocolo `/ws`, reanudación y avisos del carrito | 3.8 y 3.9 |
 | Resolución del tenant actual | 4.11 |
 | Roles (cliente, operador, administrador del tenant, administrador de plataforma con selector de tenant) y tienda para clientes con el tenant por dominio | Propuesta en revisión con Gonzalo; la tienda va a planificación |
-| Apariencia mínima en audit-catalog (`scheme`, validación de contraste) y preset en `libs/ui` | Tareas nuevas del Sprint 4 (T1 y T2) |
+| Contraste de `primary` contra los fondos del preset en audit-catalog, y preset en `libs/ui` | Tareas nuevas del Sprint 4 (T1 y T2) |
