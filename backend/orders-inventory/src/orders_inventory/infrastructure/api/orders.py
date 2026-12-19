@@ -8,7 +8,11 @@ from fastapi import APIRouter, Header, Response, status
 from orders_inventory.application.ports import PaymentResult
 from orders_inventory.application.use_cases import orders
 from orders_inventory.infrastructure.api.dependencies import CurrentTenant, Gateway, Uow
-from orders_inventory.infrastructure.api.errors import ErrorResponse, error_responses
+from orders_inventory.infrastructure.api.errors import (
+    GATEWAY_UNAVAILABLE,
+    ErrorResponse,
+    error_responses,
+)
 from orders_inventory.infrastructure.api.schemas import (
     CancellationIn,
     DispatchIn,
@@ -98,7 +102,7 @@ def cancel_order(order_id: str, body: CancellationIn, uow: Uow) -> orders.OrderV
     "/{order_id}/payment-transactions",
     response_model=PaymentTransactionOut,
     status_code=status.HTTP_201_CREATED,
-    responses=error_responses(404, 409, 422),
+    responses={**error_responses(404, 409, 422), 503: GATEWAY_UNAVAILABLE},
 )
 def start_payment(order_id: str, uow: Uow, gateway: Gateway) -> orders.PaymentTransactionView:
     """Crea en la pasarela una transacción por el total de la orden, sin cobrar nada.
@@ -129,6 +133,7 @@ def start_payment(order_id: str, uow: Uow, gateway: Gateway) -> orders.PaymentTr
             "description": "La transacción es de otra orden, el cliente aún no responde en la "
             "pasarela o venció: no se cobra nada",
         },
+        503: GATEWAY_UNAVAILABLE,
     },
 )
 def confirm_payment(

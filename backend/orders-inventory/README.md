@@ -378,16 +378,22 @@ transacciones `OPEN`:
 
 El pago cuenta desde que la tienda lo registra: si para entonces el plazo de la orden venció, se
 pide su devolución (`LATE_PAYMENT`). Se pueden correr varios procesos a la vez, y a la vez que la
-API: cada cobro se registra una sola vez. Una transacción que falla se cuenta en `failed_count` del
-log `payments.reconciliation.run` y se reintenta en la pasada siguiente, sin detener a las demás. Si
-PostgreSQL no responde registra `payments.reconciliation.database_unavailable` y reintenta.
+API: cada cobro se registra una sola vez.
+
+| Falla                                              | Qué hace el proceso                           |
+|----------------------------------------------------|-----------------------------------------------|
+| La pasarela no responde, o responde por otra orden | Deja `payments.reconciliation.failed` con la orden, sigue con las demás y reintenta en la pasada siguiente. |
+| PostgreSQL no responde o corta la conexión         | Corta la pasada, deja `payments.reconciliation.database_unavailable` y reintenta en la siguiente. |
+
+Bajar la migración 0003 borra las transacciones: antes hay que correr la conciliación hasta que
+`registered_count` sea 0, o un cobro sin registrar se pierde.
 
 `PAYMENT_RECONCILIATION_INTERVAL_SECONDS` (60 por defecto, a lo más 86400) es la espera entre
 pasadas.
 
 `tests/integration/test_payment_reconciliation.py` pierde el registro de un cobro al confirmar la
 transacción y comprueba que la pasada siguiente lo registra una vez: con cuatro conciliaciones a la
-vez, compitiendo con el cliente, con PostgreSQL caído y con RabbitMQ caído.
+vez, compitiendo con el cliente y con PostgreSQL, la pasarela o RabbitMQ caídos.
 
 ## API y logs estructurados
 
@@ -567,7 +573,8 @@ la confirmación en `payments`:
   pedir otro reembolso;
 - un token que la tienda no creó: 422 `InvalidPaymentTokenError`; uno de otra orden: 409
   `PaymentConflictError`. En ninguno de los dos casos se cobra;
-- el cliente aún no responde o la transacción venció: 409 `PaymentNotCompletedError`, sin cobro.
+- el cliente aún no responde o la transacción venció: 409 `PaymentNotCompletedError`, sin cobro;
+- la pasarela no responde: 503 `PaymentGatewayUnavailableError`. Repetir la petición es seguro.
 
 Si la pasarela cobra y después falla la escritura en la base, la transacción queda `OPEN` y la
 registra el [job de conciliación](#conciliar-los-pagos-job), o el propio cliente si reintenta.

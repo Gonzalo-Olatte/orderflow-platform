@@ -220,6 +220,10 @@ class PaymentNotCompletedError(DomainError):
     """El cliente aún no respondió en la pasarela, o la transacción venció sin cobrarse."""
 
 
+class PaymentGatewayUnavailableError(DomainError):
+    """La pasarela no respondió: no se sabe si hizo lo pedido, pero repetirlo es seguro."""
+
+
 @dataclass(frozen=True, slots=True)
 class GatewayTransaction:
     """Transacción recién creada: el cliente va a ``url`` con ``token`` a pagarla.
@@ -259,7 +263,10 @@ class UnconfirmedTransaction(StrEnum):
 
 
 class PaymentGateway(Protocol):
-    """La pasarela, en los tres pasos de Webpay: *create*, *commit* y *status*."""
+    """La pasarela, en los tres pasos de Webpay: *create*, *commit* y *status*.
+
+    Si no responde, cualquiera de los tres lanza ``PaymentGatewayUnavailableError``.
+    """
 
     def create(self, order_id: str, amount: Money) -> GatewayTransaction:
         """Crea una transacción por ``amount`` para la orden. No cobra nada."""
@@ -310,8 +317,8 @@ class PaymentTransaction:
 class PaymentTransactionRepository(Protocol):
     def get(self, token: str) -> PaymentTransaction | None: ...
 
-    def open_tokens(self) -> Sequence[str]:
-        """Los tokens de las transacciones ``OPEN``, de la más antigua a la más nueva."""
+    def list_open(self) -> Sequence[PaymentTransaction]:
+        """Las transacciones ``OPEN``, de la más antigua a la más nueva."""
         ...
 
     def add(self, transaction: PaymentTransaction) -> None: ...

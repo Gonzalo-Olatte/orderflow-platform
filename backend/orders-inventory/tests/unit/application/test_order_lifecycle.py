@@ -134,6 +134,10 @@ def another_order(uow: InMemoryUnitOfWork) -> str:
     return create_order(uow, command, POLICY, at(NOW)).order_id
 
 
+def open_tokens(uow: InMemoryUnitOfWork) -> list[str]:
+    return [transaction.token for transaction in open_payment_transactions(uow)]
+
+
 def status_of(store: InMemoryStore, token: str) -> PaymentTransactionStatus:
     return store.payment_transactions[token].status
 
@@ -162,7 +166,7 @@ def test_starting_a_payment_creates_a_transaction_for_the_total(uow, store, gate
 def test_each_attempt_creates_another_transaction(uow, store, gateway, order_id):
     tokens = [start_payment(uow, gateway, order_id, at(NOW)).token for _ in range(2)]
 
-    assert tokens == ["tbk-1", "tbk-2"] == list(open_payment_transactions(uow))
+    assert tokens == ["tbk-1", "tbk-2"] == open_tokens(uow)
 
 
 def test_an_order_that_cannot_be_paid_starts_no_transaction(uow, store, gateway, order_id):
@@ -425,12 +429,13 @@ def charge_without_recording(gateway: FakePaymentGateway, token: str) -> str:
 
 
 def reconcile(uow, gateway, token: str, moment: datetime = NOW):
-    return reconcile_payment(uow, gateway, token, at(moment))
+    transaction = uow.store.payment_transactions[token]
+    return reconcile_payment(uow, gateway, transaction, at(moment))
 
 
 def test_an_unrecorded_charge_is_applied_once(uow, store, gateway, order_id):
     token = charge_without_recording(gateway, gateway.approve("tbk-ok", order_id))
-    assert list(open_payment_transactions(uow)) == [token]
+    assert open_tokens(uow) == [token]
 
     view = reconcile(uow, gateway, token)
 
@@ -440,7 +445,7 @@ def test_an_unrecorded_charge_is_applied_once(uow, store, gateway, order_id):
         "ref-tbk-ok",
         "AWAITING_DISPATCH",
     )
-    assert list(open_payment_transactions(uow)) == []
+    assert open_tokens(uow) == []
     assert status_of(store, token) is PaymentTransactionStatus.REGISTERED
     # El cliente vuelve después: recibe lo registrado, sin otro pago.
     assert pay(uow, gateway, order_id, token) == view
@@ -485,14 +490,9 @@ def test_an_expired_transaction_is_closed_without_touching_the_order(uow, store,
     assert reconcile(uow, gateway, token) is None
 
     assert status_of(store, token) is PaymentTransactionStatus.ABANDONED
-    assert list(open_payment_transactions(uow)) == []
+    assert open_tokens(uow) == []
     assert get_order(uow, order_id).status == "PENDING_PAYMENT"
     assert store.payments == {}
-
-
-def test_an_unknown_transaction_cannot_be_reconciled(uow, gateway):
-    with pytest.raises(InvalidPaymentTokenError):
-        reconcile(uow, gateway, "desconocido")
 
 
 # Despacho, entrega y retracto

@@ -21,6 +21,7 @@ from orders_inventory.application.use_cases.orders import (
     create_order,
     get_order,
     reconcile_payment,
+    start_payment,
 )
 from orders_inventory.domain.order import OrderPolicy
 from orders_inventory.infrastructure import reconciliation
@@ -144,9 +145,12 @@ def test_several_reconcilers_at_once_register_the_charge_once(shop):
     order_id = new_order(shop)
     token = unrecorded(shop, order_id, answered(shop, order_id))
 
+    with SqlAlchemyUnitOfWork(shop) as uow:
+        lost = uow.payment_transactions.get(token)
+    assert lost is not None
     views = together(
         [
-            partial(reconcile_payment, SqlAlchemyUnitOfWork(shop), webpay(shop), token)
+            partial(reconcile_payment, SqlAlchemyUnitOfWork(shop), webpay(shop), lost)
             for _ in range(WORKERS)
         ]
     )
@@ -182,6 +186,47 @@ def test_the_process_survives_an_unreachable_database(shop, caplog):
     assert caplog.messages.count("payments.reconciliation.database_unavailable") == 1
     assert order_status(shop, order_id) == "AWAITING_DISPATCH"
     assert Counter(order_events(shop, order_id))["OrderPaid"] == 1
+
+
+def test_a_pass_cut_while_registering_is_completed_by_the_next(shop, caplog):
+    """La base se corta al guardar el primero de dos cobros perdidos: ninguno queda a medias."""
+    orders = [new_order(shop, quantity=1) for _ in range(2)]
+    for order_id in orders:
+        webpay(shop).commit(answered(shop, order_id))
+    # Primera pasada: se listan las transacciones y falla el registro de la primera.
+    units = iter([SqlAlchemyUnitOfWork(shop), CommitFails(shop)])
+
+    reconciliation.run(
+        lambda: next(units, SqlAlchemyUnitOfWork(shop)), webpay(shop), CountingStop(waits=2), 0.01
+    )
+
+    assert caplog.messages.count("payments.reconciliation.database_unavailable") == 1
+    assert [order_status(shop, order_id) for order_id in orders] == ["AWAITING_DISPATCH"] * 2
+    assert (charges(shop), payment_rows(shop)) == (2, 2)
+
+
+def test_a_gateway_down_during_the_pass_is_asked_again_later(shop, caplog):
+    order_id = new_order(shop)
+    unrecorded(shop, order_id, answered(shop, order_id))
+    down = webpay(create_engine(shop.url.set(port=1), connect_args={"connect_timeout": 2}))
+
+    assert reconciliation.reconcile_once(lambda: SqlAlchemyUnitOfWork(shop), down) == 0
+    assert caplog.messages.count("payments.reconciliation.failed") == 1
+
+    assert reconcile(shop) == 1
+
+
+def test_starting_a_payment_that_cannot_be_saved_gives_no_token(shop):
+    """La pasarela crea la transacción y la base se corta al guardarla: no hay qué cobrar."""
+    order_id = new_order(shop)
+
+    with pytest.raises(OperationalError):
+        start_payment(CommitFails(shop), webpay(shop), order_id)
+
+    assert reconcile(shop) == 0
+    retry = start_payment(SqlAlchemyUnitOfWork(shop), webpay(shop), order_id)
+    webpay(shop).answer(retry.token, approve=True)
+    assert confirm(shop, order_id, retry.token).result == "ACCEPTED"
 
 
 def test_with_rabbitmq_down_the_payment_is_registered_and_published_later(shop, broker, publisher):

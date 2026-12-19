@@ -10,7 +10,9 @@ transacciones de base de datos propias. Así se comporta como un sistema externo
 de la API la comparten y un cobro queda hecho aunque la tienda falle justo después, al registrarlo.
 
 Una transacción sin confirmar vence a los ``TRANSACTION_TTL`` y desde entonces no se puede
-cobrar. Es un plazo de la simulación, no de Webpay.
+cobrar. Es un plazo de la simulación, no de Webpay. La hora es la de PostgreSQL, leída con la
+transacción ya bloqueada: todos los procesos la comparan con el mismo reloj, así que una que se
+informó como vencida no se cobra después.
 
 Solo para desarrollo y demostración: quien tenga el token puede aprobar el pago sin pagar. Una
 pasarela real reemplaza este adaptador detrás del mismo puerto.
@@ -18,22 +20,25 @@ pasarela real reemplaza este adaptador detrás del mismo puerto.
 
 import hashlib
 import secrets
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Connection, Engine, Table, insert, select, update
+from sqlalchemy import Connection, Engine, Table, func, insert, select, update
 
 from orders_inventory.application.ports import (
     GatewayPayment,
     GatewayTransaction,
     InvalidPaymentTokenError,
+    PaymentGatewayUnavailableError,
     PaymentNotCompletedError,
     UnconfirmedTransaction,
 )
-from orders_inventory.domain.errors import PaymentConflictError
+from orders_inventory.domain.errors import InvalidMoneyError, PaymentConflictError
 from orders_inventory.domain.value_objects import Money, has_control_characters
+from orders_inventory.infrastructure.persistence.database import DATABASE_UNAVAILABLE
 from orders_inventory.infrastructure.persistence.models import metadata
 
 TRANSACTIONS: Table = metadata.tables["simulated_webpay_transactions"]
@@ -42,8 +47,26 @@ TRANSACTION_TTL = timedelta(hours=1)
 UNKNOWN_TOKEN = "La pasarela no reconoce el token"
 
 
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
+def _now(connection: Connection) -> datetime:
+    now: datetime = connection.execute(select(func.clock_timestamp())).scalar_one()
+    return now
+
+
+def _expired(connection: Connection, row: dict[str, Any]) -> bool:
+    """Se llama con la fila bloqueada: leer la hora antes dejaría cobrar una ya vencida."""
+    return bool(_now(connection) >= row["expires_at"])
+
+
+def _require_current(connection: Connection, row: dict[str, Any]) -> None:
+    if _expired(connection, row):
+        raise PaymentNotCompletedError("La transacción venció sin cobrarse: inicie otra")
+
+
+def _exact_amount(raw: str, currency: str) -> Decimal:
+    amount = Money.of(raw, currency).amount
+    if amount != Decimal(raw) or amount == 0:
+        raise InvalidMoneyError("El monto a cobrar debe ser mayor que cero y sin redondeo")
+    return amount
 
 
 class SimulatedWebpay:
@@ -52,16 +75,13 @@ class SimulatedWebpay:
     ``engine`` entrega el motor al usarlo, no al construir: la API arranca aunque la base no esté.
     """
 
-    def __init__(
-        self, engine: Callable[[], Engine], clock: Callable[[], datetime] = _utc_now
-    ) -> None:
+    def __init__(self, engine: Callable[[], Engine]) -> None:
         self._engine = engine
-        self._clock = clock
 
     def create(self, order_id: str, amount: Money) -> GatewayTransaction:
         token = secrets.token_hex(32)
-        expires_at = self._clock() + TRANSACTION_TTL
-        with self._engine().begin() as connection:
+        with self._transaction() as connection:
+            expires_at = _now(connection) + TRANSACTION_TTL
             connection.execute(
                 insert(TRANSACTIONS).values(
                     token=token,
@@ -77,17 +97,19 @@ class SimulatedWebpay:
         """El cliente aprueba o rechaza el pago; se responde una sola vez.
 
         ``charged_amount`` simula una pasarela que cobra otro monto que el de la transacción, para
-        mostrar que la tienda lo detecta.
+        mostrar que la tienda lo detecta. Debe ser mayor que cero y caber en los decimales de la
+        moneda, sin redondeo.
         """
-        with self._engine().begin() as connection:
+        with self._transaction() as connection:
             row = self._locked(connection, token)
             if row["approved"] is not None:
                 raise PaymentConflictError("La transacción ya fue aprobada o rechazada")
-            self._require_current(row)
+            _require_current(connection, row)
             charged = Decimal(0)
             if approve:
-                amount = row["amount"] if charged_amount is None else charged_amount
-                charged = Money.of(amount, row["currency"]).amount
+                charged = row["amount"]
+                if charged_amount is not None:
+                    charged = _exact_amount(charged_amount, row["currency"])
             connection.execute(
                 update(TRANSACTIONS)
                 .where(TRANSACTIONS.c.token == token)
@@ -95,28 +117,37 @@ class SimulatedWebpay:
             )
 
     def commit(self, token: str) -> GatewayPayment:
-        with self._engine().begin() as connection:
+        with self._transaction() as connection:
             row = self._locked(connection, token)
             if row["committed_at"] is None:
-                self._require_current(row)
+                _require_current(connection, row)
                 if row["approved"] is None:
                     raise PaymentNotCompletedError("El cliente todavía no responde en la pasarela")
                 connection.execute(
                     update(TRANSACTIONS)
                     .where(TRANSACTIONS.c.token == token)
-                    .values(committed_at=self._clock())
+                    .values(committed_at=_now(connection))
                 )
         return self._payment(row)
 
     def status(self, token: str) -> GatewayPayment | UnconfirmedTransaction:
         """Espera a un ``commit`` en curso (bloquea la fila): «vencida» es siempre definitivo."""
-        with self._engine().begin() as connection:
+        with self._transaction() as connection:
             row = self._locked(connection, token)
-        if row["committed_at"] is not None:
-            return self._payment(row)
-        if self._expired(row):
-            return UnconfirmedTransaction.EXPIRED
-        return UnconfirmedTransaction.PENDING
+            if row["committed_at"] is not None:
+                return self._payment(row)
+            if _expired(connection, row):
+                return UnconfirmedTransaction.EXPIRED
+            return UnconfirmedTransaction.PENDING
+
+    @contextmanager
+    def _transaction(self) -> Iterator[Connection]:
+        """Sin PostgreSQL la pasarela simulada no responde, como una pasarela real caída."""
+        try:
+            with self._engine().begin() as connection:
+                yield connection
+        except DATABASE_UNAVAILABLE as error:
+            raise PaymentGatewayUnavailableError("La pasarela no responde; reintentar") from error
 
     def _locked(self, connection: Connection, token: str) -> dict[str, Any]:
         if has_control_characters(token):  # PostgreSQL no admite NUL ni Unicode inválido
@@ -126,13 +157,6 @@ class SimulatedWebpay:
         if row is None:
             raise InvalidPaymentTokenError(UNKNOWN_TOKEN)
         return dict(row)
-
-    def _expired(self, row: dict[str, Any]) -> bool:
-        return bool(self._clock() >= row["expires_at"])
-
-    def _require_current(self, row: dict[str, Any]) -> None:
-        if self._expired(row):
-            raise PaymentNotCompletedError("La transacción venció sin cobrarse: inicie otra")
 
     @staticmethod
     def _payment(row: dict[str, Any]) -> GatewayPayment:

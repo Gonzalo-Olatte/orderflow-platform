@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi.testclient import TestClient
 
+from orders_inventory.application.ports import PaymentGatewayUnavailableError
 from orders_inventory.application.use_cases.tenants import change_policies
 from orders_inventory.domain.order import OrderId
 from orders_inventory.domain.tenant import TenantPolicies
@@ -92,6 +93,25 @@ def test_a_transaction_the_customer_has_not_answered_is_409(client, gateway, ord
     response = pay(client, order_id, gateway.register("tbk-1", order_id))
 
     assert (response.status_code, response.json()["error"]) == (409, "PaymentNotCompletedError")
+
+
+def test_a_gateway_that_does_not_answer_is_503(client, gateway, order_id, monkeypatch):
+    def down(*_: Any) -> Any:
+        raise PaymentGatewayUnavailableError("La pasarela no responde; reintentar")
+
+    token = gateway.approve("tbk-ok", order_id)
+    monkeypatch.setattr(gateway, "create", down)
+    monkeypatch.setattr(gateway, "commit", down)
+
+    started = client.post(f"/orders/{order_id}/payment-transactions")
+    confirmed = pay(client, order_id, token)
+
+    expected = {
+        "error": "PaymentGatewayUnavailableError",
+        "detail": "La pasarela no responde; reintentar",
+    }
+    assert (started.status_code, started.json()) == (503, expected)
+    assert (confirmed.status_code, confirmed.json()) == (503, expected)
 
 
 def test_the_whole_lifecycle(client, gateway, order_id):
@@ -216,9 +236,9 @@ def test_openapi_documents_the_lifecycle(client):
     paths = client.get("/openapi.json").json()["paths"]
 
     payment = paths["/orders/{order_id}/payment"]["post"]["responses"]
-    assert {"200", "202", "404", "409", "422"} <= set(payment)
+    assert {"200", "202", "404", "409", "422", "503"} <= set(payment)
     started = paths["/orders/{order_id}/payment-transactions"]["post"]["responses"]
-    assert {"201", "404", "409", "422"} <= set(started)
+    assert {"201", "404", "409", "422", "503"} <= set(started)
     for action in ("dispatch", "deliver", "retract"):
         assert {"200", "404", "409", "422"} <= set(
             paths[f"/orders/{{order_id}}/{action}"]["post"]["responses"]

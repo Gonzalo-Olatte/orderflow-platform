@@ -511,15 +511,18 @@ def _known_transaction(uow: UnitOfWork, token: str) -> PaymentTransaction:
     return transaction
 
 
-def open_payment_transactions(uow: UnitOfWork) -> Sequence[str]:
-    """Los tokens de las transacciones cuyo resultado la tienda todavía no conoce."""
+def open_payment_transactions(uow: UnitOfWork) -> Sequence[PaymentTransaction]:
+    """Las transacciones cuyo resultado la tienda todavía no conoce."""
     with uow:
-        return uow.payment_transactions.open_tokens()
+        return uow.payment_transactions.list_open()
 
 
 @logged_use_case("reconcile_payment")
 def reconcile_payment(
-    uow: UnitOfWork, gateway: PaymentGateway, token: str, clock: Clock = utc_now
+    uow: UnitOfWork,
+    gateway: PaymentGateway,
+    transaction: PaymentTransaction,
+    clock: Clock = utc_now,
 ) -> PaymentView | None:
     """Pregunta a la pasarela cómo terminó una transacción abierta y lo registra.
 
@@ -528,8 +531,7 @@ def reconcile_payment(
     cierra como ABANDONED. Si aún puede confirmarse, no cambia nada. Devuelve el pago registrado
     o ``None``. Nunca confirma ella misma: no cobra nada que el cliente no haya terminado.
     """
-    with uow:
-        transaction = _known_transaction(uow, token)
+    token = transaction.token
     state = gateway.status(token)
     if state is UnconfirmedTransaction.PENDING:
         return None

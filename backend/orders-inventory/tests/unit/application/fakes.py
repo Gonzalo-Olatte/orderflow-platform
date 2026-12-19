@@ -265,9 +265,9 @@ class InMemoryPaymentTransactionRepository:
     def get(self, token: str) -> PaymentTransaction | None:
         return self._stored.get(token)
 
-    def open_tokens(self) -> Sequence[str]:
+    def list_open(self) -> Sequence[PaymentTransaction]:
         opened = [t for t in self._stored.values() if t.status is PaymentTransactionStatus.OPEN]
-        return [t.token for t in sorted(opened, key=lambda t: (t.created_at, t.token))]
+        return sorted(opened, key=lambda t: (t.created_at, t.token))
 
     def add(self, transaction: PaymentTransaction) -> None:
         self._added.append(transaction)

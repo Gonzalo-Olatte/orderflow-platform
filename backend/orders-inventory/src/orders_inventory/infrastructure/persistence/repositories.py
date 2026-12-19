@@ -376,14 +376,15 @@ class SqlPaymentTransactionRepository:
         )
         return None if row is None else payment_transaction_from_row(row)
 
-    def open_tokens(self) -> Sequence[str]:
+    def list_open(self) -> Sequence[PaymentTransaction]:
         """Usa el índice parcial ``ix_payment_transactions_open_created_at``."""
         statement = (
-            select(PAYMENT_TRANSACTIONS.c.token)
+            select(PAYMENT_TRANSACTIONS)
             .where(PAYMENT_TRANSACTIONS.c.status == PaymentTransactionStatus.OPEN.value)
             .order_by(PAYMENT_TRANSACTIONS.c.created_at, PAYMENT_TRANSACTIONS.c.token)
         )
-        return self._connection.scalars(statement).all()
+        rows = self._connection.execute(statement).mappings()
+        return [payment_transaction_from_row(dict(row)) for row in rows]
 
     def add(self, transaction: PaymentTransaction) -> None:
         self._added.append(transaction)

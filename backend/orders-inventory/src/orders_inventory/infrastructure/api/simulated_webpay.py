@@ -7,7 +7,11 @@ Solo existe cuando la aplicación usa ``SimulatedWebpay``. El token viaja en el 
 from fastapi import APIRouter, status
 from pydantic import BaseModel, Field
 
-from orders_inventory.infrastructure.api.errors import ErrorResponse, error_responses
+from orders_inventory.infrastructure.api.errors import (
+    GATEWAY_UNAVAILABLE,
+    ErrorResponse,
+    error_responses,
+)
 from orders_inventory.infrastructure.payments import PAYMENT_PAGE, SimulatedWebpay
 
 
@@ -16,6 +20,7 @@ class AnswerIn(BaseModel):
     approve: bool = Field(description="true aprueba el pago; false lo rechaza")
     charged_amount: str | None = Field(
         default=None,
+        max_length=32,
         description="Solo para pruebas: hace que la pasarela cobre otro monto, para mostrar que la "
         "tienda lo detecta. Sin él se cobra el de la transacción",
         examples=["1000"],
@@ -34,6 +39,7 @@ def simulated_webpay_router(gateway: SimulatedWebpay) -> APIRouter:
                 "model": ErrorResponse,
                 "description": "La transacción ya se respondió o venció",
             },
+            503: GATEWAY_UNAVAILABLE,
         },
     )
     def answer_payment(body: AnswerIn) -> None:

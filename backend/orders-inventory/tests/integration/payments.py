@@ -1,6 +1,6 @@
 """Transacciones de pago ya respondidas por el cliente, listas para confirmar."""
 
-from datetime import UTC, datetime
+from datetime import timedelta
 
 from sqlalchemy import Engine, func, select, update
 
@@ -40,13 +40,12 @@ def answered(
     return token
 
 
-def expire_transaction(engine: Engine, token: str) -> None:
-    """Adelanta el vencimiento de la transacción en la pasarela."""
+def expire_transaction(engine: Engine, token: str, *, in_seconds: float = 0) -> None:
+    """Mueve el vencimiento de la transacción en la pasarela: a ahora, o a ``in_seconds`` más."""
+    expires_at = func.clock_timestamp() + timedelta(seconds=in_seconds)
     with engine.begin() as connection:
         connection.execute(
-            update(TRANSACTIONS)
-            .where(TRANSACTIONS.c.token == token)
-            .values(expires_at=datetime(2026, 1, 1, tzinfo=UTC))
+            update(TRANSACTIONS).where(TRANSACTIONS.c.token == token).values(expires_at=expires_at)
         )
 
 

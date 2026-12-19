@@ -415,8 +415,11 @@ se mantiene.
   mientras la veías" y recarga del detalle.
 - **409 `PaymentConflictError`** (la transacción es de otra orden o ya se aprobó o rechazó): "Este
   pago no corresponde a la orden o ya fue registrado" y recarga del detalle.
-- **409 `PaymentNotCompletedError`** (la transacción venció sin respuesta): "La sesión de pago
-  venció. Vuelve a pagar" y cierre del diálogo; no se cobró nada.
+- **409 `PaymentNotCompletedError`** (la transacción venció antes de confirmarse, o el cliente no
+  eligió en la pasarela): "No se completó el pago y no se cobró nada. Vuelve a pagar" y cierre del
+  diálogo.
+- **503 `PaymentGatewayUnavailableError`**: "La pasarela no responde. Intenta de nuevo en unos
+  segundos"; el diálogo queda abierto y "Reintentar" repite el mismo paso, que es seguro.
 
 ### 5.6 Línea de tiempo de auditoría (`/auditoria` y `/ordenes/:id/auditoria`)
 
@@ -516,7 +519,8 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | 409 | `CartPriceChangedError` | Comprar | Ver §5.2; usa `changes` |
 | 409 | `InvalidOrderTransitionError` | Acciones de orden | "La orden cambió mientras la veías" y recarga |
 | 409 | `PaymentConflictError` | Pagar | "Este pago no corresponde a la orden o ya fue registrado" |
-| 409 | `PaymentNotCompletedError` | Pagar | "La sesión de pago venció. Vuelve a pagar" |
+| 409 | `PaymentNotCompletedError` | Pagar | "No se completó el pago y no se cobró nada. Vuelve a pagar" |
+| 503 | `PaymentGatewayUnavailableError` | Pagar | "La pasarela no responde. Intenta de nuevo en unos segundos" |
 | 409 | `RetractPeriodExpiredError` | Retracto | "El plazo de retracto venció el {último día}" (fecha desde `retract_until`, §5.5) |
 | 409 | `ProductAlreadyExistsError` | (alta de producto, fuera del panel) | — |
 | 410 | `CartExpiredError` | Carrito | Ver §5.2 |

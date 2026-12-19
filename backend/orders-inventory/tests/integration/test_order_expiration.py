@@ -14,7 +14,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, create_engine
 
+from orders_inventory.application.outbox_relay import relay_outbox
 from orders_inventory.application.use_cases.orders import (
     create_order,
     expire_unpaid_orders,
@@ -31,10 +32,15 @@ from orders_inventory.domain.order import CancelReason, OrderId, OrderPolicy, Or
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure import expiration
+from orders_inventory.infrastructure.messaging.publisher import RabbitMqPublisher
+from orders_inventory.infrastructure.persistence.outbox import SqlOutbox
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from tests.integration.test_create_order import clock, order, stock
+from tests.integration.test_outbox_relay import broker, pending, publisher
 from tests.integration.test_sql_unit_of_work import read_outbox
 from tests.unit.infrastructure.messaging.test_relay_process import CountingStop
+
+__all__ = ["broker", "publisher"]  # fixtures compartidas
 
 POLICY = OrderPolicy()
 OVERDUE = 24
@@ -278,4 +284,19 @@ def test_the_job_survives_an_unreachable_database(shop, caplog):
 
     assert caplog.messages.count("orders.expiration.database_unavailable") == 1
     assert stock(shop.engine)["TSH-001"] == (ON_HAND, KEEPER_UNITS)
+    assert cancelled_events(shop.engine) == Counter(dict.fromkeys(shop.overdue, 1))
+
+
+def test_with_rabbitmq_down_the_orders_expire_and_their_events_wait(shop, broker, publisher):
+    down = RabbitMqPublisher(replace(broker.settings, port=1), timeout=2)
+    try:
+        assert len(expire(shop.engine)) == OVERDUE
+        assert relay_outbox(SqlOutbox(shop.engine), down) == 0
+    finally:
+        down.close()
+    waiting = len(pending(shop.engine))
+    assert waiting >= OVERDUE
+
+    assert relay_outbox(SqlOutbox(shop.engine), publisher) == waiting
+    assert pending(shop.engine) == []
     assert cancelled_events(shop.engine) == Counter(dict.fromkeys(shop.overdue, 1))

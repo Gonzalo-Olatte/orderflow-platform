@@ -472,7 +472,7 @@ class UnitOfWorkContract:
         with new_uow() as uow:
             assert uow.payment_transactions.get("tbk-a") == newer
             assert uow.payment_transactions.get("tbk-x") is None
-            assert list(uow.payment_transactions.open_tokens()) == ["tbk-z", "tbk-a", "tbk-b"]
+            assert list(uow.payment_transactions.list_open()) == [older, newer, same_time]
 
     @pytest.mark.usefixtures("seeded")
     def test_a_closed_transaction_is_no_longer_open(self, new_uow: NewUow):
@@ -485,12 +485,12 @@ class UnitOfWorkContract:
         with new_uow() as uow:
             uow.payment_transactions.close("tbk-1", PaymentTransactionStatus.REGISTERED)
         with new_uow() as uow:
-            assert len(uow.payment_transactions.open_tokens()) == 2  # sin commit no cambia nada
+            assert len(uow.payment_transactions.list_open()) == 2  # sin commit no cambia nada
             uow.payment_transactions.close("tbk-1", PaymentTransactionStatus.REGISTERED)
             uow.payment_transactions.close("tbk-2", PaymentTransactionStatus.ABANDONED)
             uow.commit()
         with new_uow() as uow:
-            assert list(uow.payment_transactions.open_tokens()) == []
+            assert list(uow.payment_transactions.list_open()) == []
             assert uow.payment_transactions.get("tbk-1") == replace(
                 transaction(order, "tbk-1"), status=PaymentTransactionStatus.REGISTERED
             )

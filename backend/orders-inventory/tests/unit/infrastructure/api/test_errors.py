@@ -56,4 +56,4 @@ def test_an_unlisted_subclass_inherits_the_status_of_its_base():
 
 
 def test_the_table_only_uses_the_documented_statuses():
-    assert set(STATUS_BY_ERROR.values()) == {400, 404, 409, 410, 422}
+    assert set(STATUS_BY_ERROR.values()) == {400, 404, 409, 410, 422, 503}

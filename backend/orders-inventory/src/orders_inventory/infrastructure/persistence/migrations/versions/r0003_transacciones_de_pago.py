@@ -3,6 +3,9 @@
 ``simulated_webpay_transactions`` no pertenece a la tienda: hace de base de la pasarela, por eso
 no tiene clave foránea a ``orders``.
 
+Bajar a 0002 borra las transacciones: un cobro que la conciliación no haya registrado se pierde.
+Antes hay que correr ``orders-inventory-reconciler`` hasta que ``registered_count`` sea 0.
+
 Revision ID: 0003
 Revises: 0002
 Create Date: 2026-12-19

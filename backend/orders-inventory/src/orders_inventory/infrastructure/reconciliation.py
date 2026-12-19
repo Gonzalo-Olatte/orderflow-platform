@@ -8,11 +8,12 @@ las transacciones abiertas, cada una en su propia transacción de base de datos,
 ``payments.reconciliation.run``. Se pueden levantar varios procesos a la vez, y a la vez que la
 API: el registro se hace una sola vez por referencia de pago.
 
-Una transacción que no se puede conciliar se cuenta en ``failed_count`` y no detiene a las demás;
-se vuelve a intentar en la pasada siguiente. Si PostgreSQL no responde, registra
+Una transacción que la pasarela no responde, o que responde con datos que no calzan, deja un log
+``payments.reconciliation.failed`` con su orden y no detiene a las demás; se vuelve a intentar en la
+pasada siguiente. Si PostgreSQL falla, la pasada se corta, registra
 ``payments.reconciliation.database_unavailable`` y reintenta tras
 ``PAYMENT_RECONCILIATION_INTERVAL_SECONDS`` (60 por defecto). Se detiene con Ctrl+C o SIGTERM al
-terminar la pasada en curso.
+terminar la transacción en curso.
 """
 
 import logging
@@ -61,19 +62,32 @@ def reconciliation_interval(environ: Mapping[str, str] | None = None) -> float:
     )
 
 
-def reconcile_once(new_uow: Callable[[], UnitOfWork], gateway: PaymentGateway) -> int:
-    """Una pasada con su propio ``correlation_id``; devuelve cuántos cobros registró."""
+def reconcile_once(
+    new_uow: Callable[[], UnitOfWork],
+    gateway: PaymentGateway,
+    stopped: Callable[[], bool] = lambda: False,
+) -> int:
+    """Una pasada con su propio ``correlation_id``; devuelve cuántos cobros registró.
+
+    Pregunta ``stopped`` antes de cada transacción: detener el proceso no espera a las que faltan.
+    """
     run_id = str(uuid.uuid4())
     context = bind_request_id(run_id)
     try:
-        tokens = open_payment_transactions(new_uow())
+        transactions = open_payment_transactions(new_uow())
         registered: list[dict[str, str]] = []
         failed = 0
-        for token in tokens:
+        for transaction in transactions:
+            if stopped():
+                break
             try:
-                view = reconcile_payment(new_uow(), gateway, token)
-            except DomainError:  # ya quedó en el log del caso de uso, con su tipo
+                view = reconcile_payment(new_uow(), gateway, transaction)
+            except DomainError as error:
                 failed += 1
+                logger.warning(
+                    "payments.reconciliation.failed",
+                    extra={"order_id": transaction.order_id, "error": type(error).__name__},
+                )
                 continue
             if view is not None:
                 registered.append(
@@ -86,7 +100,7 @@ def reconcile_once(new_uow: Callable[[], UnitOfWork], gateway: PaymentGateway) -
         logger.info(
             "payments.reconciliation.run",
             extra={
-                "open_count": len(tokens),
+                "open_count": len(transactions),
                 "registered_count": len(registered),
                 "registered": registered,
                 "failed_count": failed,
@@ -107,7 +121,7 @@ def run(
     logger.info("payments.reconciliation.started", extra={"interval_seconds": interval})
     while not stop.is_set():
         try:
-            reconcile_once(new_uow, gateway)
+            reconcile_once(new_uow, gateway, stop.is_set)
         except DATABASE_UNAVAILABLE as error:
             logger.error(
                 "payments.reconciliation.database_unavailable", extra={"error": str(error.orig)}

@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from orders_inventory.application.correlation import current_request_id
+from orders_inventory.application.ports import PaymentGatewayUnavailableError
 from orders_inventory.application.use_cases.orders import CreateOrder, OrderItem, create_order
 from orders_inventory.domain.order import OrderPolicy
 from orders_inventory.domain.product import Product, Stock
@@ -103,14 +104,49 @@ def test_a_pass_logs_what_it_registered_with_its_own_correlation_id(store, gatew
 def test_a_transaction_that_fails_does_not_stop_the_others(store, gateway, json_logs):
     """La pasarela responde por otra orden en la primera: la segunda se registra igual."""
     gateway.commit(gateway.approve("tbk-ajena", new_order(store, "ajena")))
-    gateway.register("tbk-ajena", new_order(store, "propia"))
+    own = new_order(store, "propia")
+    gateway.register("tbk-ajena", own)
     unrecorded_charge(store, gateway, "tbk-ok")
 
     assert reconciliation.reconcile_once(lambda: InMemoryUnitOfWork(store), gateway) == 1
 
-    (run,) = reconciliation_logs(json_logs())
+    lines = json_logs()
+    failed, run = reconciliation_logs(lines)
+    assert (failed["level"], failed["message"]) == ("WARNING", "payments.reconciliation.failed")
+    assert (failed["order_id"], failed["error"]) == (own, "PaymentConflictError")
     assert (run["open_count"], run["registered_count"], run["failed_count"]) == (2, 1, 1)
     assert list(store.payments) == ["WP-1"]
+    assert "tbk-ajena" not in str(lines)
+
+
+def test_a_gateway_that_does_not_answer_leaves_the_transaction_open(
+    store, gateway, json_logs, monkeypatch
+):
+    unrecorded_charge(store, gateway, "tbk-ok")
+
+    def down(token: str) -> Any:
+        raise PaymentGatewayUnavailableError("La pasarela no responde")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gateway, "status", down)
+        assert reconciliation.reconcile_once(lambda: InMemoryUnitOfWork(store), gateway) == 0
+
+    assert reconciliation.reconcile_once(lambda: InMemoryUnitOfWork(store), gateway) == 1
+
+
+def test_stopping_does_not_wait_for_the_remaining_transactions(store, gateway, json_logs):
+    for number in range(3):
+        order_id = new_order(store, f"orden-{number}")
+        gateway.commit(gateway.approve(f"tbk-{number}", order_id))
+    answers = iter([False, True])
+
+    registered = reconciliation.reconcile_once(
+        lambda: InMemoryUnitOfWork(store), gateway, lambda: next(answers)
+    )
+
+    assert registered == 1
+    (run,) = reconciliation_logs(json_logs())
+    assert (run["open_count"], run["registered_count"]) == (3, 1)
 
 
 def test_a_database_outage_is_logged_and_the_next_pass_registers(store, gateway, json_logs):
