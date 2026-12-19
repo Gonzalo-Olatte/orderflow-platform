@@ -547,12 +547,13 @@ Las dos responden 422 si el identificador del tenant no es válido y 503 si Mong
 - **Un tenant sin marca responde 200 con la marca por defecto, no 404.** audit-catalog no sabe qué
   tenants existen, porque los crea orders-inventory: cualquier identificador válido tiene marca.
 - **Validación (422, un mensaje por token, hasta 10):** tokens desconocidos, colores que no son
-  `#RRGGBB`, imágenes que no son una URL `https` ni una ruta del panel (`/assets/...`), fuentes con
+  `#RRGGBB`, imágenes que no son una URL `https` ni una ruta del panel (empieza con `/`), fuentes con
   caracteres que podrían cerrar la declaración CSS. La moneda y las políticas no son parte de la
   marca: están en `/tenants/{id}` de orders-inventory.
 - **Contraste WCAG AA:** 4,5:1 para texto y 3:1 para el foco y los resaltados. Se mide con los valores
-  por defecto puestos: cambiar solo `colors.text` a blanco se rechaza. Al leer no se vuelve a validar,
-  así que una marca guardada nunca queda ilegible.
+  por defecto puestos: cambiar solo `colors.text` a blanco se rechaza. Al leer no se vuelve a medir.
+- **Una marca guardada siempre se puede leer:** si las reglas cambian, el token que ya no se admite
+  toma el valor por defecto.
 - **Las imágenes no se descargan para revisarlas**, porque pedir desde el servidor una URL ajena
   abriría el acceso a la red interna. El panel debe mostrarlas con `<img>`, que no ejecuta los
   scripts de un SVG.

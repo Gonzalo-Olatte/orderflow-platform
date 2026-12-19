@@ -6,10 +6,10 @@ Los tokens son los del contrato de ``docs/ui-spec.md`` (§3.1) y se nombran con 
 sigue a la ``typography.font_family`` del tenant si él define solo esta última.
 
 - **Colores:** ``#RRGGBB``; se guardan en mayúsculas.
-- **Imágenes:** una URL ``https`` o una ruta del propio panel (``/assets/...``), solo con caracteres
-  que no pueden salirse de un atributo HTML ni de un ``url()`` de CSS. Nunca se descargan para
-  revisarlas: pedir desde el servidor una URL ajena abriría el acceso a la red interna. Por eso el
-  panel debe mostrarlas con ``<img>``, que no ejecuta los scripts de un SVG.
+- **Imágenes:** una URL ``https`` o una ruta del propio panel (empieza con ``/``), solo con
+  caracteres que no pueden salirse de un atributo HTML ni de un ``url()`` de CSS. Nunca se descargan
+  para revisarlas: pedir desde el servidor una URL ajena abriría el acceso a la red interna. Por eso
+  el panel debe mostrarlas con ``<img>``, que no ejecuta los scripts de un SVG.
 - **Fuentes:** una lista de familias de CSS, sin caracteres que puedan cerrar la declaración.
 - **Contraste:** WCAG AA. Se mide sobre la marca completa, con los valores por defecto puestos:
   cambiar solo ``colors.text`` a blanco se rechaza, porque el fondo por defecto es casi blanco.
@@ -44,8 +44,10 @@ _URL_PATTERN = re.compile(
     rf"https://{_LABEL}(?:\.{_LABEL})*(?::[0-9]{{1,5}})?(?:[/?#]{_URL_CHARS}*)?"
     rf"|/(?!/){_URL_CHARS}*"
 )
+# Rellenos del alfabeto coreano: Python los cuenta como letras, pero no se ven.
+_BLANK_LETTERS = "\u115f\u1160\u3164\uffa0"
 _FAMILY = (
-    r"(?:[A-Za-z][A-Za-z0-9-]*(?: [A-Za-z][A-Za-z0-9-]*)*|'[A-Za-z0-9 -]+'|\"[A-Za-z0-9 -]+\")"
+    r"(?:-?[A-Za-z][A-Za-z0-9-]*(?: [A-Za-z][A-Za-z0-9-]*)*|'[A-Za-z0-9 -]+'|\"[A-Za-z0-9 -]+\")"
 )
 _FONT_PATTERN = re.compile(rf"{_FAMILY}(?:, ?{_FAMILY})*")
 
@@ -60,7 +62,9 @@ def _text(raw: object) -> str:
 
 def _display_name(raw: object) -> str:
     name = _text(raw).strip()
-    visible = name.isprintable() and any(character.isalnum() for character in name)
+    visible = name.isprintable() and any(
+        character.isalnum() and character not in _BLANK_LETTERS for character in name
+    )
     if not visible or len(name) > MAX_DISPLAY_NAME_LENGTH:
         raise ValueError(
             f"debe tener de 1 a {MAX_DISPLAY_NAME_LENGTH} caracteres visibles: {shown(raw)}"
@@ -253,9 +257,8 @@ def _require_none(problems: list[str]) -> None:
 class Brand:
     """La marca de un tenant. ``own`` son solo los tokens que él definió.
 
-    Una marca nueva se crea con ``create``, que la valida. El constructor es para la que ya está
-    guardada: no la vuelve a validar, así que un cambio en la marca por defecto o en las reglas
-    nunca deja ilegible la de un tenant.
+    Una marca nueva se crea con ``create``, que la valida; la que ya está guardada se lee con
+    ``restore``, que nunca falla.
     """
 
     tenant: TenantId
@@ -269,6 +272,15 @@ class Brand:
         _require_none(problems)
         _require_none(_low_contrasts(brand.tokens))
         return brand
+
+    @classmethod
+    def restore(cls, tenant: TenantId, raw: object) -> Self:
+        """La marca guardada, aunque las reglas hayan cambiado desde entonces.
+
+        Un token que ya no existe o cuyo valor ya no se admite se descarta y toma el valor por
+        defecto. El contraste no se vuelve a medir.
+        """
+        return cls(tenant, _read(raw, RULES, "", []))
 
     @property
     def tokens(self) -> Mapping[str, str]:

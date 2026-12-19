@@ -4,16 +4,19 @@ import threading
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from pymongo import MongoClient
 from pymongo.database import Database
 
 from audit_catalog.application.ports import StoreUnavailableError
 from audit_catalog.domain.brand import Brand
 from audit_catalog.domain.tenant import TenantId
+from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.persistence.brand_store import BRANDS, MongoBrandRepository
 from audit_catalog.infrastructure.persistence.event_store import create_client
 from tests.contracts.brand_repository_contract import RAW, TENANT, BrandRepositoryContract
 from tests.integration.conftest import mongo_test_settings
+from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore, idle_feed
 
 type Db = Database[dict[str, Any]]
 
@@ -35,12 +38,23 @@ def test_the_document_groups_the_tokens_like_the_contract(brands, test_db):
     assert list(test_db[BRANDS].find()) == [{"_id": "tienda-andes", "tokens": RAW}]
 
 
-def test_a_brand_saved_under_older_rules_is_still_readable(brands, test_db):
-    """Sin contraste y con tokens que ya no existen: se lee igual, el panel no queda sin marca."""
-    tokens = {"colors": {"text": "#FFFFFF", "retirado": "#000000"}, "antiguo": "x"}
+def test_the_api_answers_a_brand_saved_under_older_rules(brands, test_db):
+    """Sin contraste y con opciones y tokens retirados: el panel igual recibe su marca."""
+    tokens = {
+        "colors": {"text": "#FFFFFF", "primary": None, "retirado": "#000000"},
+        "icons": {"set": "filled"},
+        "radius": "huge",
+        "antiguo": "x",
+    }
     test_db[BRANDS].insert_one({"_id": "default", "tokens": tokens})
+    app = create_app({}, InMemoryEventStore(), InMemoryCatalog(), idle_feed, brands=brands)
 
-    assert brands.get(TENANT).tokens["colors.text"] == "#FFFFFF"
+    response = TestClient(app).get("/tenants/default/brand")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["colors"]["text"], body["colors"]["primary"]) == ("#FFFFFF", "#1F3A5F")
+    assert (body["icons"]["set"], body["radius"]) == ("outlined", "medium")
 
 
 def test_simultaneous_first_saves_leave_one_whole_brand(brands, test_db):

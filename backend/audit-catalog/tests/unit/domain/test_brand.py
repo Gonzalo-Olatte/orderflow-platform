@@ -81,8 +81,26 @@ def test_the_headings_follow_the_font_of_the_tenant():
     assert heading_only.tokens["typography.font_family"] == "Inter, system-ui, sans-serif"
 
 
-def test_a_stored_brand_is_not_validated_again():
-    assert Brand(TENANT, {"colors.text": "#FFFFFF"}).tokens["colors.text"] == "#FFFFFF"
+def test_a_stored_brand_is_restored_without_measuring_the_contrast():
+    restored = Brand.restore(TENANT, {"colors": {"text": "#FFFFFF"}, "radius": "none"})
+
+    assert restored == Brand(TENANT, {"colors.text": "#FFFFFF", "radius": "none"})
+
+
+def test_restoring_drops_what_the_rules_no_longer_admit():
+    raw = {
+        "display_name": "Tienda Andes",
+        "radius": "enorme",
+        "scheme": None,
+        "antiguo": "x",
+        "colors": {"primary": None, "accent": "#C2410C", "retirado": "#000000"},
+        "icons": "x",
+    }
+
+    restored = Brand.restore(TENANT, raw)
+
+    assert dict(restored.own) == {"display_name": "Tienda Andes", "colors.accent": "#C2410C"}
+    assert restored.tokens["radius"] == "medium"
 
 
 def test_grouping_like_the_contract():
@@ -149,7 +167,19 @@ def test_valid_names(raw, value):
 
 @pytest.mark.parametrize(
     "raw",
-    ["", "  ", "...", "x" * 61, "a\nb", "a\x00b", "a\u202eb", "a\ud800", "\u200b"],
+    [
+        "",
+        "  ",
+        "...",
+        "x" * 61,
+        "a\nb",
+        "a\x00b",
+        "a\u202eb",
+        "a\ud800",
+        "\u200b",
+        "\u3164",
+        "\u115f\u1160\uffa0",
+    ],
 )
 def test_invalid_names(raw):
     with invalid(f"display_name: debe tener de 1 a 60 caracteres visibles: {shown(raw)}"):
@@ -227,6 +257,7 @@ def test_invalid_images(url):
         "Inter, system-ui, sans-serif",
         "Fraunces,Georgia,serif",
         "Playfair Display, serif",
+        "-apple-system, sans-serif",
         "'Source Sans 3', sans-serif",
         '"Source Sans 3"',
         "a" * MAX_FONT_LENGTH,

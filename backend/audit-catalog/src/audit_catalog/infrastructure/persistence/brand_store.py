@@ -30,13 +30,7 @@ def to_document(brand: Brand) -> Document:
 
 
 def from_document(document: Document) -> Brand:
-    own: dict[str, str] = {}
-    for name, value in document["tokens"].items():
-        if isinstance(value, dict):
-            own |= {f"{name}.{token}": stored for token, stored in value.items()}
-        else:
-            own[name] = value
-    return Brand(TenantId(document["_id"]), own)
+    return Brand.restore(TenantId(document["_id"]), document["tokens"])
 
 
 class MongoBrandRepository:
