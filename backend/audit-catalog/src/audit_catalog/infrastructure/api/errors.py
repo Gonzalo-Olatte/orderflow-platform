@@ -31,6 +31,7 @@ from audit_catalog.domain.errors import (
 
 TIMELINE_TAG = "auditoría"
 CATALOG_TAG = "catálogo"
+BRAND_TAG = "marca"
 
 STATUS_BY_ERROR: dict[type[DomainError], int] = {
     OrderTimelineNotFoundError: 404,
@@ -52,6 +53,11 @@ UNAVAILABLE = {
         logging.getLogger("audit_catalog.catalog"),
         "catalog.store.unavailable",
         "El catálogo no está disponible; reintentar",
+    ),
+    BRAND_TAG: (
+        logging.getLogger("audit_catalog.brand"),
+        "brand.store.unavailable",
+        "La marca no está disponible; reintentar",
     ),
 }
 

@@ -8,8 +8,10 @@ from datetime import datetime
 from typing import Any
 
 from audit_catalog.application.live import LiveHub
-from audit_catalog.domain.catalog import CatalogProduct, Sku, TenantId
+from audit_catalog.domain.brand import Brand
+from audit_catalog.domain.catalog import CatalogProduct, Sku
 from audit_catalog.domain.events import AuditEvent, RecordedEvent
+from audit_catalog.domain.tenant import TenantId
 
 EVENT_ID = "12345678-1234-5678-1234-567812345678"
 
@@ -107,6 +109,27 @@ class InMemoryCatalog:
             if owner == str(tenant) and (after is None or sku > str(after))
         )
         return [p for sku in skus[:limit] if (p := self.get(tenant, Sku(sku))) is not None]
+
+
+class InMemoryBrands:
+    """Implementa ``BrandRepository``; ``failures`` son las excepciones de lo que se pida."""
+
+    def __init__(self, *failures: Exception) -> None:
+        self.brands: dict[str, dict[str, str]] = {}
+        self._failures = list(failures)
+
+    def _fail(self) -> None:
+        if self._failures:
+            raise self._failures.pop(0)
+
+    def get(self, tenant: TenantId) -> Brand | None:
+        self._fail()
+        own = self.brands.get(str(tenant))
+        return None if own is None else Brand(tenant, own)
+
+    def save(self, brand: Brand) -> None:
+        self._fail()
+        self.brands[str(brand.tenant)] = dict(brand.own)
 
 
 def envelope(**changes: Any) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 """Casos de uso del catálogo con atributos dinámicos.
 
 Reciben valores primitivos (tal como llegan por HTTP) y los convierten en objetos de dominio, así
-que un tenant, un SKU o un atributo inválido termina en ``InvalidCatalogProductError``.
+que un SKU o un atributo inválido termina en ``InvalidCatalogProductError``.
 
 Los cambios siguen un ciclo leer-cambiar-guardar con control de revisión: si otro cambio al mismo
 producto se guardó entre la lectura y la escritura, se vuelve a leer y se aplica otra vez sobre
@@ -17,12 +17,13 @@ from collections.abc import Callable, Mapping
 
 from audit_catalog.application.ports import CatalogRepository
 from audit_catalog.application.use_case_logging import logged_use_case
-from audit_catalog.domain.catalog import CatalogProduct, Sku, TenantId
+from audit_catalog.domain.catalog import CatalogProduct, Sku
 from audit_catalog.domain.errors import (
     CatalogProductAlreadyExistsError,
     CatalogProductNotFoundError,
     CatalogUpdateConflictError,
 )
+from audit_catalog.domain.tenant import TenantId
 
 MAX_ATTEMPTS = 10
 PAUSE_STEP_SECONDS = 0.01

@@ -14,7 +14,8 @@ from audit_catalog.application.use_cases.catalog import (
     get_catalog_product,
     update_catalog_attributes,
 )
-from audit_catalog.domain.catalog import CatalogProduct, Sku, TenantId
+from audit_catalog.domain.catalog import CatalogProduct, Sku
+from audit_catalog.domain.tenant import TenantId
 from audit_catalog.infrastructure.persistence.catalog_store import CATALOG, MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import create_client
 from tests.contracts.catalog_repository_contract import CatalogRepositoryContract

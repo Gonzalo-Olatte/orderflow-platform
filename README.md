@@ -29,7 +29,7 @@ orderflow-platform/
 | Componente | Responsabilidad |
 |------------|-----------------|
 | [`backend/orders-inventory`](backend/orders-inventory) | Stock, órdenes con `Idempotency-Key`, reservas con bloqueo transaccional y eventos de dominio. |
-| [`backend/audit-catalog`](backend/audit-catalog) | Consumo idempotente de eventos, línea de tiempo de auditoría y catálogo con atributos dinámicos. |
+| [`backend/audit-catalog`](backend/audit-catalog) | Consumo idempotente de eventos, línea de tiempo de auditoría, catálogo con atributos dinámicos y marca de cada tenant. |
 | [`frontend`](frontend) | Catálogo con stock, gestión de órdenes y línea de tiempo de auditoría. |
 | [`docs/adr`](docs/adr) | Registro de decisiones de arquitectura. |
 
@@ -151,7 +151,7 @@ docker compose down           # detiene (añade -v para borrar los volúmenes)
 | Servicio   | Imagen                            | Puerto (`.env`)                                  | Uso                                  |
 |------------|-----------------------------------|--------------------------------------------------|--------------------------------------|
 | PostgreSQL | `postgres:17-alpine`              | `POSTGRES_PORT` (5432)                           | Stock y órdenes (`orders-inventory`) |
-| MongoDB    | `mongo:8.0`                       | `MONGO_PORT` (27017)                             | Auditoría y catálogo (`audit-catalog`) |
+| MongoDB    | `mongo:8.0`                       | `MONGO_PORT` (27017)                             | Auditoría, catálogo y marcas (`audit-catalog`) |
 | RabbitMQ   | `rabbitmq:4.1-management-alpine`  | `RABBITMQ_PORT` (5672), `RABBITMQ_MANAGEMENT_PORT` (15672) | Eventos de dominio           |
 
 Panel de gestión de RabbitMQ: <http://localhost:15672> (usuario y contraseña de `.env`).

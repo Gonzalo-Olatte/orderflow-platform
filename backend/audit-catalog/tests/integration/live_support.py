@@ -19,6 +19,7 @@ from audit_catalog.infrastructure.live.feed import LIVE_QUEUE_PREFIX, rabbitmq_f
 from audit_catalog.infrastructure.live.websocket import LiveSettings
 from audit_catalog.infrastructure.messaging import consumer
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
+from audit_catalog.infrastructure.persistence.brand_store import MongoBrandRepository
 from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore
 from tests.integration.conftest import TEST_DATABASE
@@ -148,6 +149,7 @@ def api(
             MongoCatalogRepository(mongo, TEST_DATABASE),
             rabbitmq_feed(broker, instance),
             live,
+            MongoBrandRepository(mongo, TEST_DATABASE),
         )
     )
 

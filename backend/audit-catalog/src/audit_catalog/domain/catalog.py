@@ -21,8 +21,8 @@ devolver sin sorpresas.
 - **Límites:** hasta ``MAX_ATTRIBUTES`` atributos por producto, textos de hasta
   ``MAX_TEXT_LENGTH`` caracteres y listas de 1 a ``MAX_LIST_ITEMS`` textos.
 
-Los mensajes de error muestran el valor recibido recortado a ``MAX_SHOWN`` caracteres: un nombre
-de cien mil caracteres no vuelve entero en la respuesta.
+Los mensajes de error muestran el valor recibido recortado (``shown``): un nombre de
+cien mil caracteres no vuelve entero en la respuesta.
 """
 
 import math
@@ -35,6 +35,8 @@ from audit_catalog.domain.errors import (
     CatalogAttributeNotFoundError,
     InvalidCatalogProductError,
 )
+from audit_catalog.domain.shown import shown
+from audit_catalog.domain.tenant import TenantId
 
 MAX_ATTRIBUTES = 50
 MAX_NAME_LENGTH = 40
@@ -42,7 +44,6 @@ MAX_TEXT_LENGTH = 500
 MAX_LIST_ITEMS = 20
 # El mayor entero que JavaScript (el frontend) representa sin perder precisión.
 MAX_SAFE_INTEGER = 2**53 - 1
-MAX_SHOWN = 60
 RESERVED_NAMES = frozenset(
     {
         "sku",
@@ -76,7 +77,6 @@ RESERVED_PREFIXES = (
     "stocks_",
 )
 
-_TENANT_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
 # El mismo formato de SKU que orders-inventory, que es quien los crea.
 _SKU_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
 # Mitades de un par sustituto de UTF-16: solas no son caracteres y no se pueden codificar.
@@ -84,29 +84,6 @@ _SURROGATES_START, _SURROGATES_END = 0xD800, 0xDFFF
 _NAME_PATTERN = re.compile(rf"^[a-z][a-z0-9_]{{0,{MAX_NAME_LENGTH - 1}}}$")
 
 type AttributeValue = str | bool | int | float | tuple[str, ...]
-
-
-def shown(raw: object) -> str:
-    """``repr`` del valor recibido, recortado a ``MAX_SHOWN`` caracteres para los mensajes."""
-    try:
-        text = repr(raw)
-    except ValueError:  # un entero de miles de dígitos supera el tope de conversión de Python
-        text = f"<{type(raw).__name__} demasiado largo>"
-    return text if len(text) <= MAX_SHOWN else f"{text[: MAX_SHOWN - 1]}…"
-
-
-@dataclass(frozen=True, slots=True)
-class TenantId:
-    """Cliente de la plataforma: 1 a 32 minúsculas, dígitos o guiones, sin guion a los extremos."""
-
-    value: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.value, str) or not _TENANT_PATTERN.fullmatch(self.value):
-            raise InvalidCatalogProductError(f"Tenant inválido: {shown(self.value)}")
-
-    def __str__(self) -> str:
-        return self.value
 
 
 @dataclass(frozen=True, slots=True, order=True)

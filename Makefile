@@ -9,7 +9,7 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api audit-api consume relay expire verify-catalog verify-live lint format test test-unit test-integration e2e mutation
+.PHONY: help up down migrate seed api audit-api consume relay expire verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -44,6 +44,10 @@ expire: ## Vence las órdenes impagas de orders-inventory y libera su stock (Ctr
 verify-catalog: ## Recorre el catálogo de audit-catalog: CRUD, tipos y MongoDB/RabbitMQ caídos
 	docker compose up -d --wait
 	cd backend/audit-catalog && uv run python -m scripts.verify_catalog
+
+verify-brand: ## Recorre la marca por tenant: valores por defecto, validación y MongoDB/RabbitMQ caídos
+	docker compose up -d --wait
+	cd backend/audit-catalog && uv run python -m scripts.verify_brand
 
 verify-live: ## Recorre /ws de audit-catalog: protocolo, carrito, dos instancias, reanudación, caídas
 	docker compose up -d --wait

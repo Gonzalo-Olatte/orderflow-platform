@@ -24,7 +24,8 @@ from pymongo import MongoClient, WriteConcern
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from audit_catalog.application.ports import StoreUnavailableError
-from audit_catalog.domain.catalog import CatalogProduct, Sku, TenantId
+from audit_catalog.domain.catalog import CatalogProduct, Sku
+from audit_catalog.domain.tenant import TenantId
 
 CATALOG = "catalog"
 DURABLE = WriteConcern(w="majority", j=True)

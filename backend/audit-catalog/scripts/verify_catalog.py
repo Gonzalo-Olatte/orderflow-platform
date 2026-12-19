@@ -84,6 +84,12 @@ class Run:
         if body is not None:
             print(f"      {json.dumps(body, ensure_ascii=False)}")
 
+    def finish(self) -> int:
+        """Muestra el resumen y devuelve el código de salida."""
+        ok = not self.failures
+        print(f"\n{'Todo como se esperaba.' if ok else f'{self.failures} pasos fallaron.'}")
+        return 0 if ok else 1
+
 
 def until(request: Callable[[], Answer], status: int, timeout: float = 30) -> Answer:
     deadline = time.monotonic() + timeout
@@ -207,13 +213,10 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
     run.step("Borrar el producto", 204, api.call("DELETE", product))
     run.step("Leer el producto borrado", 404, api.call("GET", product))
 
-    print(
-        f"\n{'Todo como se esperaba.' if not run.failures else f'{run.failures} pasos fallaron.'}"
-    )
-    return 1 if run.failures else 0
+    return run.finish()
 
 
-def main() -> int:
+def main(scenario: Callable[[Api, TcpProxy, TcpProxy], int] = scenario) -> int:
     mongo_config, broker_config = mongo_settings(), rabbitmq_settings()
     database = f"{mongo_config.database}_verificacion"
     with create_client(mongo_config) as client:

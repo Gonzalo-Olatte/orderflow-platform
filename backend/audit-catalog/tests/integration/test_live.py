@@ -25,13 +25,14 @@ from audit_catalog.infrastructure.live.websocket import (
     LiveSettings,
 )
 from audit_catalog.infrastructure.messaging.process import run
+from audit_catalog.infrastructure.persistence.brand_store import MongoBrandRepository
 from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore, create_client
 from tests.contracts.event_reader_contract import ORDER, event
 from tests.integration.conftest import TEST_DATABASE, mongo_test_settings
 from tests.integration.live_support import Api, api, ask, eventually, live_queue, receive
 from tests.integration.proxy import TcpProxy
-from tests.unit.fakes import InMemoryCatalog, InMemoryEventStore
+from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore
 
 
 def test_each_client_receives_only_the_events_of_its_channels(store, publisher):
@@ -113,6 +114,7 @@ def test_without_mongodb_orders_cannot_be_followed_but_stock_can(publisher):
                     store,
                     MongoCatalogRepository(client, TEST_DATABASE),
                     rabbitmq_feed(publisher.settings, instance),
+                    brands=MongoBrandRepository(client, TEST_DATABASE),
                 )
             )
             with server, server.client() as ws:
@@ -203,6 +205,7 @@ def test_a_client_that_does_not_read_is_closed_with_4429(caplog):
         InMemoryCatalog(),
         flood,
         LiveSettings(max_pending=50, max_replay=0),
+        InMemoryBrands(),
     )
     with Api(app) as server, connect(server.url, open_timeout=5, max_queue=1) as ws:
         ws.send(json.dumps({"type": "subscribe", "channel": "stock"}))
