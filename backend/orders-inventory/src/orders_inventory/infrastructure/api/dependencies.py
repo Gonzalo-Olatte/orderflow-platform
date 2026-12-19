@@ -22,21 +22,26 @@ from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyU
 UnitOfWorkFactory = Callable[[], UnitOfWork]
 
 
-def postgres_unit_of_work(
+def shared_engine(
     create_engine: Callable[[], Engine] = create_database_engine,
-) -> UnitOfWorkFactory:
-    """Fábrica de unidades de trabajo sobre un único motor, creado al primer uso."""
+) -> Callable[[], Engine]:
+    """Entrega siempre el mismo motor, creado al primer uso."""
     engine: Engine | None = None
     lock = threading.Lock()
 
-    def factory() -> UnitOfWork:
+    def get() -> Engine:
         nonlocal engine
         with lock:
             if engine is None:
                 engine = create_engine()
-        return SqlAlchemyUnitOfWork(engine)
+            return engine
 
-    return factory
+    return get
+
+
+def postgres_unit_of_work(engine: Callable[[], Engine]) -> UnitOfWorkFactory:
+    """Fábrica de unidades de trabajo sobre el motor que entrega ``engine``."""
+    return lambda: SqlAlchemyUnitOfWork(engine())
 
 
 def unit_of_work(request: Request) -> UnitOfWork:

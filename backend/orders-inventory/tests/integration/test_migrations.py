@@ -31,6 +31,8 @@ TABLES = {
     "carts",
     "cart_items",
     "payments",
+    "payment_transactions",
+    "simulated_webpay_transactions",
     "idempotency_keys",
     "outbox",
 }
@@ -88,7 +90,7 @@ def test_upgrade_leaves_the_database_at_head(migrated):
     head = ScriptDirectory.from_config(alembic_config()).get_current_head()
     with migrated.connect() as connection:
         current = MigrationContext.configure(connection).get_current_revision()
-    assert current == head == "0002"
+    assert current == head == "0003"
 
 
 def test_upgrade_twice_is_a_no_op(migrated):
@@ -234,6 +236,33 @@ def test_a_payment_reference_is_recorded_only_once(migrated):
             )
 
     assert violates(migrated, duplicate_payment) == "uq_payments_payment_ref"
+
+
+def test_a_payment_transaction_belongs_to_an_order(migrated):
+    name = violates(
+        migrated,
+        lambda c: c.execute(
+            text(
+                "INSERT INTO payment_transactions (token, order_id, amount, currency, status, "
+                "created_at) VALUES ('tbk-1', :order_id, 9990, 'CLP', 'OPEN', now())"
+            ),
+            {"order_id": uuid.uuid4()},
+        ),
+    )
+    assert name == "fk_payment_transactions_order_id_orders"
+
+
+def test_the_gateway_only_charges_an_answered_transaction(migrated):
+    name = violates(
+        migrated,
+        lambda c: c.execute(
+            text(
+                "INSERT INTO simulated_webpay_transactions (token, buy_order, amount, currency, "
+                "expires_at, committed_at) VALUES ('tbk-1', 'o-1', 9990, 'CLP', now(), now())"
+            )
+        ),
+    )
+    assert name == "ck_simulated_webpay_transactions_committed_has_answer"
 
 
 def test_an_idempotency_key_is_stored_only_once(migrated):

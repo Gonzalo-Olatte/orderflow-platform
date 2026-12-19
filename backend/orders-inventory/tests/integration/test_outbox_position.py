@@ -19,9 +19,9 @@ from orders_inventory.application.use_cases.orders import (
 )
 from orders_inventory.domain import services
 from orders_inventory.domain.order import CancelReason, OrderId
-from orders_inventory.infrastructure.payments import SimulatedWebpay
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from tests.integration.locks import wait_until_blocked
+from tests.integration.payments import answered, webpay
 from tests.integration.test_cancel_order import place
 from tests.integration.test_create_order import clock, shop
 from tests.integration.test_sql_unit_of_work import read_outbox
@@ -38,14 +38,14 @@ def events_of(engine: Engine, order_id: str) -> list[tuple[int, str]]:
     ]
 
 
-def pay(engine: Engine, order_id: str) -> PaymentView:
-    command = ConfirmPayment(order_id=order_id, token=order_id)
-    return confirm_payment(SqlAlchemyUnitOfWork(engine), SimulatedWebpay(), command, clock)
+def pay(engine: Engine, order_id: str, token: str) -> PaymentView:
+    command = ConfirmPayment(order_id=order_id, token=token)
+    return confirm_payment(SqlAlchemyUnitOfWork(engine), webpay(engine), command, clock)
 
 
 def test_events_of_one_transaction_keep_the_order_they_were_recorded_in(shop):
     view = place(shop, ("MUG-002", 1))
-    pay(shop, view.order_id)
+    pay(shop, view.order_id, answered(shop, view.order_id))
     cancel_order(SqlAlchemyUnitOfWork(shop), CancelOrder(order_id=view.order_id, reason="CUSTOMER"))
 
     events = events_of(shop, view.order_id)
@@ -63,8 +63,9 @@ def test_events_of_one_transaction_keep_the_order_they_were_recorded_in(shop):
 def test_a_transaction_that_waited_for_the_order_gets_later_positions(shop):
     """El pago llega mientras la tienda cancela: espera la orden y su reembolso queda después."""
     view = place(shop, ("TSH-001", 2))
+    token = answered(shop, view.order_id)
     results: list[PaymentView] = []
-    payer = threading.Thread(target=lambda: results.append(pay(shop, view.order_id)))
+    payer = threading.Thread(target=lambda: results.append(pay(shop, view.order_id, token)))
 
     with SqlAlchemyUnitOfWork(shop) as uow:
         order = uow.orders.get_for_update(OrderId.parse(view.order_id))

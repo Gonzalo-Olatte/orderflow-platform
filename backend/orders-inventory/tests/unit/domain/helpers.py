@@ -62,7 +62,7 @@ def advance(order: Order, status: OrderStatus) -> Order:
         OrderStatus.DELIVERED,
         OrderStatus.RETURNED,
     }:
-        order.confirm_payment(PAYMENT_REF, NOW)
+        order.confirm_payment(PAYMENT_REF, order.total, NOW)
     if status in {OrderStatus.IN_DISPATCH, OrderStatus.DELIVERED, OrderStatus.RETURNED}:
         order.dispatch(SHIPMENT, POLICY)
     if status in {OrderStatus.DELIVERED, OrderStatus.RETURNED}:

@@ -10,16 +10,17 @@ from fastapi.testclient import TestClient
 from orders_inventory.application.use_cases.tenants import change_policies
 from orders_inventory.domain.order import OrderId
 from orders_inventory.domain.tenant import TenantPolicies
+from orders_inventory.domain.value_objects import Money
 from orders_inventory.infrastructure.api.app import create_app
-from orders_inventory.infrastructure.payments import SimulatedWebpay
+from orders_inventory.infrastructure.payments import PAYMENT_PAGE, SimulatedWebpay
 from tests.unit.application.fakes import FakePaymentGateway, InMemoryStore, InMemoryUnitOfWork
 
 SANTIAGO = ZoneInfo("America/Santiago")
 
 
 @pytest.fixture
-def gateway() -> FakePaymentGateway:
-    return FakePaymentGateway()
+def gateway(store: InMemoryStore) -> FakePaymentGateway:
+    return FakePaymentGateway(store)
 
 
 @pytest.fixture
@@ -56,6 +57,41 @@ def dispatch(client: TestClient, order_id: str) -> Any:
 def stock(client: TestClient) -> tuple[int, int]:
     product = client.get("/products/TSH-001").json()
     return product["on_hand"], product["reserved"]
+
+
+def test_starting_a_payment_returns_the_transaction(client, gateway, order_id):
+    response = client.post(f"/orders/{order_id}/payment-transactions")
+
+    assert response.status_code == 201
+    assert response.json() == {
+        "token": "tbk-1",
+        "url": "/pagar",
+        "amount": "19980",
+        "currency": "CLP",
+        "expires_at": "2026-12-11T16:00:00Z",
+    }
+
+
+def test_a_paid_order_cannot_start_another_payment(client, gateway, order_id):
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
+
+    response = client.post(f"/orders/{order_id}/payment-transactions")
+
+    assert (response.status_code, response.json()["error"]) == (409, "InvalidOrderTransitionError")
+
+
+def test_another_amount_is_202_and_the_order_keeps_waiting(client, gateway, order_id):
+    response = pay(client, order_id, gateway.approve("t", order_id, charged=Money.of(1, "CLP")))
+
+    assert response.status_code == 202
+    assert response.json()["result"] == "REFUND_REQUESTED"
+    assert response.json()["order"]["status"] == "PENDING_PAYMENT"
+
+
+def test_a_transaction_the_customer_has_not_answered_is_409(client, gateway, order_id):
+    response = pay(client, order_id, gateway.register("tbk-1", order_id))
+
+    assert (response.status_code, response.json()["error"]) == (409, "PaymentNotCompletedError")
 
 
 def test_the_whole_lifecycle(client, gateway, order_id):
@@ -181,16 +217,23 @@ def test_openapi_documents_the_lifecycle(client):
 
     payment = paths["/orders/{order_id}/payment"]["post"]["responses"]
     assert {"200", "202", "404", "409", "422"} <= set(payment)
+    started = paths["/orders/{order_id}/payment-transactions"]["post"]["responses"]
+    assert {"201", "404", "409", "422"} <= set(started)
     for action in ("dispatch", "deliver", "retract"):
         assert {"200", "404", "409", "422"} <= set(
             paths[f"/orders/{{order_id}}/{action}"]["post"]["responses"]
         )
 
 
-def test_the_default_gateway_is_the_simulated_webpay(store):
+def test_the_default_gateway_is_the_simulated_webpay_with_its_payment_page(store):
     app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store))
 
     assert isinstance(app.state.payment_gateway, SimulatedWebpay)
+    assert PAYMENT_PAGE in app.openapi()["paths"]
+
+
+def test_another_gateway_does_not_publish_the_simulated_payment_page(client):
+    assert client.post(PAYMENT_PAGE, json={"token": "t", "approve": True}).status_code == 404
 
 
 def test_a_payment_of_another_order_is_409(client, gateway, order_id):

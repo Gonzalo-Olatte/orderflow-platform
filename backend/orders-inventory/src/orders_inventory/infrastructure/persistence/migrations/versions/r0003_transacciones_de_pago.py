@@ -1,0 +1,81 @@
+"""Transacciones de pago: las que crea la tienda y el estado de la pasarela simulada.
+
+``simulated_webpay_transactions`` no pertenece a la tienda: hace de base de la pasarela, por eso
+no tiene clave foránea a ``orders``.
+
+Revision ID: 0003
+Revises: 0002
+Create Date: 2026-12-19
+"""
+
+from collections.abc import Sequence
+
+import sqlalchemy as sa
+from alembic import op
+
+revision: str = "0003"
+down_revision: str | Sequence[str] | None = "0002"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "payment_transactions",
+        sa.Column("token", sa.String(length=128), nullable=False),
+        sa.Column("order_id", sa.Uuid(), nullable=False),
+        sa.Column("amount", sa.Numeric(precision=19, scale=4), nullable=False),
+        sa.Column("currency", sa.String(length=3), nullable=False),
+        sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.CheckConstraint(
+            "status IN ('OPEN', 'REGISTERED', 'ABANDONED')",
+            name=op.f("ck_payment_transactions_valid_status"),
+        ),
+        sa.CheckConstraint("amount >= 0", name=op.f("ck_payment_transactions_amount_not_negative")),
+        sa.ForeignKeyConstraint(
+            ["order_id"], ["orders.id"], name=op.f("fk_payment_transactions_order_id_orders")
+        ),
+        sa.PrimaryKeyConstraint("token", name=op.f("pk_payment_transactions")),
+    )
+    op.create_index(op.f("ix_payment_transactions_order_id"), "payment_transactions", ["order_id"])
+    op.create_index(
+        "ix_payment_transactions_open_created_at",
+        "payment_transactions",
+        ["created_at"],
+        postgresql_where=sa.text("status = 'OPEN'"),
+    )
+    op.create_table(
+        "simulated_webpay_transactions",
+        sa.Column("token", sa.String(length=64), nullable=False),
+        sa.Column("buy_order", sa.String(length=64), nullable=False),
+        sa.Column("amount", sa.Numeric(precision=19, scale=4), nullable=False),
+        sa.Column("currency", sa.String(length=3), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("approved", sa.Boolean(), nullable=True),
+        sa.Column("charged_amount", sa.Numeric(precision=19, scale=4), nullable=True),
+        sa.Column("committed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint(
+            "amount >= 0", name=op.f("ck_simulated_webpay_transactions_amount_not_negative")
+        ),
+        sa.CheckConstraint(
+            "charged_amount >= 0",
+            name=op.f("ck_simulated_webpay_transactions_charged_amount_not_negative"),
+        ),
+        sa.CheckConstraint(
+            "committed_at IS NULL OR approved IS NOT NULL",
+            name=op.f("ck_simulated_webpay_transactions_committed_has_answer"),
+        ),
+        sa.PrimaryKeyConstraint("token", name=op.f("pk_simulated_webpay_transactions")),
+    )
+
+
+def downgrade() -> None:
+    op.drop_table("simulated_webpay_transactions")
+    op.drop_table("payment_transactions")

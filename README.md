@@ -78,6 +78,7 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make consume`          | Registra en MongoDB los eventos que llegan a RabbitMQ, una sola vez cada uno. |
 | `make relay`            | Publica en RabbitMQ los eventos pendientes del outbox.                   |
 | `make expire`           | Vence las órdenes impagas y libera su stock (admite varias instancias).  |
+| `make reconcile`        | Registra los cobros que la tienda no alcanzó a guardar (varias instancias). |
 | `make lint`             | Ruff (lint y formato) y mypy en cada servicio y en `e2e/`.               |
 | `make format`           | Aplica las correcciones automáticas de Ruff y formatea el código.        |
 | `make test`             | Gate completo: unit + integración con cobertura 100% (requiere `make up`). |
@@ -120,6 +121,7 @@ uv run --env-file ../../.env orders-inventory-seed           # make seed
 uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory  # make api
 uv run --env-file ../../.env orders-inventory-relay          # make relay
 uv run --env-file ../../.env orders-inventory-expirer        # make expire
+uv run --env-file ../../.env orders-inventory-reconciler     # make reconcile
 ```
 
 Y desde `backend/audit-catalog`:

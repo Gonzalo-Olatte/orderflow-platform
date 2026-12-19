@@ -8,8 +8,8 @@ outbox en memoria con el mismo formato que la tabla ``outbox``.
 import copy
 import json
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import TracebackType
 from typing import Any, Self
@@ -18,18 +18,22 @@ from orders_inventory.application.correlation import current_request_id
 from orders_inventory.application.ports import (
     DuplicateAggregateError,
     GatewayPayment,
+    GatewayTransaction,
     IdempotencyRecord,
-    InvalidPaymentTokenError,
     OutboxMessage,
+    PaymentNotCompletedError,
     PaymentRecord,
+    PaymentTransaction,
+    PaymentTransactionStatus,
     PublishError,
+    UnconfirmedTransaction,
 )
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.tenant import Tenant, TenantPolicies
-from orders_inventory.domain.value_objects import Sku
+from orders_inventory.domain.value_objects import Money, Sku
 from orders_inventory.infrastructure.persistence.mappers import (
     AggregateValues,
     cart_values,
@@ -54,6 +58,7 @@ class InMemoryStore:
     carts: dict[CartId, Cart] = field(default_factory=dict)
     idempotency_keys: dict[str, IdempotencyRecord] = field(default_factory=dict)
     payments: dict[str, PaymentRecord] = field(default_factory=dict)
+    payment_transactions: dict[str, PaymentTransaction] = field(default_factory=dict)
     outbox: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -251,27 +256,107 @@ class InMemoryPaymentRepository:
         self._stored.update(self.added)
 
 
+class InMemoryPaymentTransactionRepository:
+    def __init__(self, stored: dict[str, PaymentTransaction] | None = None) -> None:
+        self._stored = {} if stored is None else stored
+        self._added: list[PaymentTransaction] = []
+        self._closed: dict[str, PaymentTransactionStatus] = {}
+
+    def get(self, token: str) -> PaymentTransaction | None:
+        return self._stored.get(token)
+
+    def open_tokens(self) -> Sequence[str]:
+        opened = [t for t in self._stored.values() if t.status is PaymentTransactionStatus.OPEN]
+        return [t.token for t in sorted(opened, key=lambda t: (t.created_at, t.token))]
+
+    def add(self, transaction: PaymentTransaction) -> None:
+        self._added.append(transaction)
+
+    def close(self, token: str, status: PaymentTransactionStatus) -> None:
+        self._closed[token] = status
+
+    def validate(self) -> None:
+        if any(transaction.token in self._stored for transaction in self._added):
+            raise DuplicateAggregateError("La transacción de pago ya existe")
+
+    def save(self) -> None:
+        self._stored.update({transaction.token: transaction for transaction in self._added})
+        for token, status in self._closed.items():
+            transaction = self._stored[token]
+            if transaction.status is not PaymentTransactionStatus.REGISTERED:
+                self._stored[token] = replace(transaction, status=status)
+
+
+GATEWAY_EXPIRES_AT = datetime(2026, 12, 11, 16, 0, tzinfo=UTC)
+
+
 class FakePaymentGateway:
-    """Pasarela de prueba: cada token conocido tiene su resultado; registra las consultas."""
+    """Pasarela de prueba con el resultado de cada token fijado a mano; registra las consultas.
 
-    def __init__(self, payments: dict[str, GatewayPayment] | None = None) -> None:
-        self.payments = {} if payments is None else payments
+    ``approve`` y ``reject`` dejan una transacción que el cliente ya respondió, también guardada
+    en la tienda (``store``) como si hubiera pasado por ``start_payment``.
+    """
+
+    def __init__(self, store: InMemoryStore) -> None:
+        self.store = store
+        self.payments: dict[str, GatewayPayment] = {}
+        self.created: list[tuple[str, Money]] = []
         self.committed: list[str] = []
+        self.confirmed: set[str] = set()
+        self.expired: set[str] = set()
 
-    def approve(self, token: str, order_id: str, payment_ref: str | None = None) -> str:
-        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", True, order_id)
+    def register(self, token: str, order_id: str) -> str:
+        """La transacción existe en la tienda; el cliente todavía no responde."""
+        number = len(self.store.payment_transactions)
+        created_at = GATEWAY_EXPIRES_AT - timedelta(hours=1) + timedelta(seconds=number)
+        total = self._total(order_id)
+        self.store.payment_transactions[token] = PaymentTransaction(
+            token, order_id, total.amount, total.currency, created_at
+        )
         return token
 
-    def reject(self, token: str, order_id: str, payment_ref: str | None = None) -> str:
-        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", False, order_id)
-        return token
+    def _total(self, order_id: str) -> Money:
+        order = self.store.orders.get(OrderId.parse(order_id))
+        return Money.of(0, "CLP") if order is None else order.total
+
+    def approve(
+        self,
+        token: str,
+        order_id: str,
+        payment_ref: str | None = None,
+        charged: Money | None = None,
+    ) -> str:
+        """Aprobado por ``charged``; sin él, por el total de la orden."""
+        charged = self._total(order_id) if charged is None else charged
+        self.payments[token] = GatewayPayment(
+            payment_ref or f"ref-{token}", True, order_id, charged
+        )
+        return self.register(token, order_id)
+
+    def reject(self, token: str, order_id: str) -> str:
+        nothing = Money.of(0, self._total(order_id).currency)
+        self.payments[token] = GatewayPayment(f"ref-{token}", False, order_id, nothing)
+        return self.register(token, order_id)
+
+    def create(self, order_id: str, amount: Money) -> GatewayTransaction:
+        self.created.append((order_id, amount))
+        token = f"tbk-{len(self.created)}"
+        return GatewayTransaction(token, "/pagar", GATEWAY_EXPIRES_AT)
 
     def commit(self, token: str) -> GatewayPayment:
         self.committed.append(token)
         payment = self.payments.get(token)
         if payment is None:
-            raise InvalidPaymentTokenError(f"La pasarela no reconoce el token {token!r}")
+            raise PaymentNotCompletedError("El cliente todavía no responde en la pasarela")
+        self.confirmed.add(token)
         return payment
+
+    def status(self, token: str) -> GatewayPayment | UnconfirmedTransaction:
+        if token in self.confirmed:
+            return self.payments[token]
+        if token in self.expired:
+            return UnconfirmedTransaction.EXPIRED
+        return UnconfirmedTransaction.PENDING
 
 
 class RecordingEventPublisher:
@@ -345,6 +430,9 @@ class InMemoryUnitOfWork:
         self.carts = InMemoryCartRepository(self.store.carts)
         self.idempotency_keys = InMemoryIdempotencyKeyRepository(self.store.idempotency_keys)
         self.payments = InMemoryPaymentRepository(self.store.payments)
+        self.payment_transactions = InMemoryPaymentTransactionRepository(
+            self.store.payment_transactions
+        )
 
     def __enter__(self) -> Self:
         self._start()
@@ -366,6 +454,7 @@ class InMemoryUnitOfWork:
             carts = self.carts.validate()
             self.idempotency_keys.validate()
             self.payments.validate()
+            self.payment_transactions.validate()
         except DuplicateAggregateError:
             self.rollback()
             raise
@@ -383,6 +472,7 @@ class InMemoryUnitOfWork:
         self.carts.save(carts)
         self.idempotency_keys.save()
         self.payments.save()
+        self.payment_transactions.save()
         self.commits += 1
         self._start()
 

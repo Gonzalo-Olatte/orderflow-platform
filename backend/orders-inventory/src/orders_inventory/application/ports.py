@@ -17,8 +17,8 @@ Reglas que cumple toda implementación de los repositorios:
   SKU) falla al confirmar con ``DuplicateAggregateError``: no se guarda nada y la unidad de
   trabajo sigue abierta con una transacción y repositorios nuevos, como tras ``rollback``.
 
-La pasarela de pago (``PaymentGateway``) es un puerto aparte: se consulta antes de abrir la
-unidad de trabajo, así una llamada de red lenta no mantiene bloqueos en la base.
+La pasarela de pago (``PaymentGateway``) es un puerto aparte: se consulta fuera de la unidad de
+trabajo, así una llamada de red lenta no mantiene bloqueos en la base.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -34,7 +34,7 @@ from orders_inventory.domain.errors import DomainError
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.tenant import Tenant
-from orders_inventory.domain.value_objects import Sku
+from orders_inventory.domain.value_objects import Money, Sku
 
 
 class DuplicateAggregateError(Exception):
@@ -213,35 +213,111 @@ class Outbox(Protocol):
 
 
 class InvalidPaymentTokenError(DomainError):
-    """La pasarela no reconoce el token de la transacción."""
+    """El token no corresponde a ninguna transacción de pago."""
+
+
+class PaymentNotCompletedError(DomainError):
+    """El cliente aún no respondió en la pasarela, o la transacción venció sin cobrarse."""
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayTransaction:
+    """Transacción recién creada: el cliente va a ``url`` con ``token`` a pagarla.
+
+    Después de ``expires_at`` la pasarela ya no la cobra.
+    """
+
+    token: str
+    url: str
+    expires_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
 class GatewayPayment:
-    """Resultado de una transacción según la pasarela.
+    """Resultado de una transacción confirmada, según la pasarela.
 
     ``payment_ref`` identifica el pago en la pasarela y es estable: confirmar dos veces la
     misma transacción devuelve la misma referencia. ``order_id`` es la orden para la que se
-    creó la transacción (el ``buy_order`` de Webpay): un pago solo se aplica a esa orden. El
-    monto cobrado es el total de esa orden, que no cambia después de creada.
+    creó la transacción (el ``buy_order`` de Webpay). ``charged`` es lo que la pasarela dice
+    haber cobrado (cero si rechazó el pago): la tienda lo compara con el total de la orden.
     """
 
     payment_ref: str
     approved: bool
     order_id: str
+    charged: Money
+
+
+class UnconfirmedTransaction(StrEnum):
+    """Estado de una transacción que no se ha cobrado.
+
+    PENDING: todavía puede confirmarse. EXPIRED: venció; es definitivo, nunca se cobrará.
+    """
+
+    PENDING = "PENDING"
+    EXPIRED = "EXPIRED"
 
 
 class PaymentGateway(Protocol):
+    """La pasarela, en los tres pasos de Webpay: *create*, *commit* y *status*."""
+
+    def create(self, order_id: str, amount: Money) -> GatewayTransaction:
+        """Crea una transacción por ``amount`` para la orden. No cobra nada."""
+        ...
+
     def commit(self, token: str) -> GatewayPayment:
-        """Confirma ante la pasarela la transacción del token y devuelve su resultado.
+        """Confirma la transacción que el cliente ya respondió: si la aprobó, aquí se cobra.
 
-        Equivale al *commit* de Webpay: la tienda recibe el token al volver el cliente y le
-        pregunta a la pasarela si el pago se aprobó. ``InvalidPaymentTokenError`` si la
-        pasarela no reconoce el token.
-
-        Límite conocido: si la pasarela cobra y luego falla la escritura en la base, el pago no
-        queda registrado; conciliarlo con la pasarela queda fuera de este puerto.
+        Confirmarla otra vez devuelve el mismo resultado sin cobrar de nuevo.
+        ``InvalidPaymentTokenError`` si la pasarela no reconoce el token y
+        ``PaymentNotCompletedError`` si el cliente no ha respondido o la transacción venció.
         """
+        ...
+
+    def status(self, token: str) -> GatewayPayment | UnconfirmedTransaction:
+        """Consulta la transacción sin confirmarla: el resultado, si ya se confirmó.
+
+        ``InvalidPaymentTokenError`` si la pasarela no reconoce el token.
+        """
+        ...
+
+
+class PaymentTransactionStatus(StrEnum):
+    """OPEN: aún no se sabe cómo terminó. REGISTERED: su resultado está en ``payments``.
+    ABANDONED: venció en la pasarela sin cobrarse."""
+
+    OPEN = "OPEN"
+    REGISTERED = "REGISTERED"
+    ABANDONED = "ABANDONED"
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentTransaction:
+    """Una transacción que la tienda creó en la pasarela.
+
+    Se guarda antes de entregar el token al cliente: todo cobro posible tiene su transacción
+    aquí, y la conciliación pregunta a la pasarela por las que siguen ``OPEN``.
+    """
+
+    token: str
+    order_id: str
+    amount: Decimal
+    currency: str
+    created_at: datetime
+    status: PaymentTransactionStatus = PaymentTransactionStatus.OPEN
+
+
+class PaymentTransactionRepository(Protocol):
+    def get(self, token: str) -> PaymentTransaction | None: ...
+
+    def open_tokens(self) -> Sequence[str]:
+        """Los tokens de las transacciones ``OPEN``, de la más antigua a la más nueva."""
+        ...
+
+    def add(self, transaction: PaymentTransaction) -> None: ...
+
+    def close(self, token: str, status: PaymentTransactionStatus) -> None:
+        """Cambia su estado al confirmar. ``REGISTERED`` es definitivo: no se reemplaza."""
         ...
 
 
@@ -257,7 +333,8 @@ class PaymentResult(StrEnum):
 class PaymentRecord:
     """Una confirmación de pago recibida, aplicada o no.
 
-    ``amount`` es lo que cobró la pasarela: el total de la orden, o cero si se rechazó.
+    ``amount`` y ``currency`` son lo que dijo haber cobrado la pasarela (cero si se rechazó),
+    aunque no coincida con el total de la orden.
     """
 
     payment_ref: str
@@ -308,6 +385,9 @@ class UnitOfWork(Protocol):
 
     @property
     def payments(self) -> PaymentRepository: ...
+
+    @property
+    def payment_transactions(self) -> PaymentTransactionRepository: ...
 
     def __enter__(self) -> Self: ...
 

@@ -15,9 +15,9 @@ from sqlalchemy.exc import OperationalError
 from orders_inventory.application.outbox_relay import relay_outbox
 from orders_inventory.application.use_cases.orders import ConfirmPayment, confirm_payment, get_order
 from orders_inventory.infrastructure.messaging.publisher import RabbitMqPublisher
-from orders_inventory.infrastructure.payments import SimulatedWebpay
 from orders_inventory.infrastructure.persistence.outbox import SqlOutbox
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.integration.payments import answered, webpay
 from tests.integration.test_order_lifecycle_api import (
     PAY_UNTIL,
     due_order,
@@ -34,17 +34,19 @@ __all__ = ["broker", "publisher"]
 def test_a_late_payment_without_database_leaves_nothing_and_can_be_retried(clean_engine):
     order_id = due_order(clean_engine)
     down = create_engine(clean_engine.url.set(port=1), connect_args={"connect_timeout": 2})
-    payment = ConfirmPayment(order_id=order_id, token=f"{order_id}-tarde")
+    payment = ConfirmPayment(order_id=order_id, token=answered(clean_engine, order_id))
 
     with pytest.raises(OperationalError):
-        confirm_payment(SqlAlchemyUnitOfWork(down), SimulatedWebpay(), payment, lambda: PAY_UNTIL)
+        confirm_payment(
+            SqlAlchemyUnitOfWork(down), webpay(clean_engine), payment, lambda: PAY_UNTIL
+        )
 
     assert get_order(SqlAlchemyUnitOfWork(clean_engine), order_id).status == "PENDING_PAYMENT"
     assert order_events(clean_engine, order_id) == ["OrderCreated"]
     assert reserved_units(clean_engine) == 1
 
     # La base vuelve: el mismo pago vence la orden y pide su reembolso una sola vez.
-    view = pay_late(clean_engine, order_id)
+    view = pay_late(clean_engine, order_id, payment.token)
 
     assert (view.result, view.order.status) == ("REFUND_REQUESTED", "CANCELLED")
     assert refund_reasons(clean_engine, order_id) == ["LATE_PAYMENT"]
@@ -66,16 +68,16 @@ def payment_order(engine: Any, order_id: str) -> tuple[str, str | None]:
 def test_a_late_payment_whose_commit_fails_leaves_nothing_and_can_be_retried(clean_engine):
     """La pasarela ya cobró y la transacción que vence la orden se pierde al confirmar."""
     order_id = due_order(clean_engine)
-    payment = ConfirmPayment(order_id=order_id, token=f"{order_id}-tarde")
+    payment = ConfirmPayment(order_id=order_id, token=answered(clean_engine, order_id))
 
     with pytest.raises(OperationalError):
-        confirm_payment(CommitFails(clean_engine), SimulatedWebpay(), payment, lambda: PAY_UNTIL)
+        confirm_payment(CommitFails(clean_engine), webpay(clean_engine), payment, lambda: PAY_UNTIL)
 
     assert payment_order(clean_engine, order_id) == ("PENDING_PAYMENT", None)
     assert order_events(clean_engine, order_id) == ["OrderCreated"]
     assert reserved_units(clean_engine) == 1
 
-    view = pay_late(clean_engine, order_id)
+    view = pay_late(clean_engine, order_id, payment.token)
 
     assert (view.result, view.order.cancel_reason) == ("REFUND_REQUESTED", "PAYMENT_EXPIRED")
     assert order_events(clean_engine, order_id) == [

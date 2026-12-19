@@ -23,8 +23,8 @@ SKUS = ("SKU-1", "SKU-2", "SKU-3")
 
 
 @pytest.fixture
-def gateway() -> FakePaymentGateway:
-    return FakePaymentGateway()
+def gateway(store: InMemoryStore) -> FakePaymentGateway:
+    return FakePaymentGateway(store)
 
 
 @pytest.fixture

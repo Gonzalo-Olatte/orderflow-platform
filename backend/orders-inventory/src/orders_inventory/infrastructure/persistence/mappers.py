@@ -12,7 +12,13 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from orders_inventory.application.ports import IdempotencyRecord, PaymentRecord, PaymentResult
+from orders_inventory.application.ports import (
+    IdempotencyRecord,
+    PaymentRecord,
+    PaymentResult,
+    PaymentTransaction,
+    PaymentTransactionStatus,
+)
 from orders_inventory.domain.cart import Cart, CartId, CartItem, CartStatus
 from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import (
@@ -299,4 +305,26 @@ def payment_record_from_row(row: Row) -> PaymentRecord:
         currency=row["currency"],
         result=PaymentResult(row["outcome"]),
         received_at=row["received_at"],
+    )
+
+
+def payment_transaction_values(transaction: PaymentTransaction) -> Values:
+    return {
+        "token": transaction.token,
+        "order_id": uuid.UUID(transaction.order_id),
+        "amount": transaction.amount,
+        "currency": transaction.currency,
+        "status": transaction.status.value,
+        "created_at": transaction.created_at,
+    }
+
+
+def payment_transaction_from_row(row: Row) -> PaymentTransaction:
+    return PaymentTransaction(
+        token=row["token"],
+        order_id=str(row["order_id"]),
+        amount=row["amount"],
+        currency=row["currency"],
+        created_at=row["created_at"],
+        status=PaymentTransactionStatus(row["status"]),
     )

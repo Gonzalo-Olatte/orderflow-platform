@@ -55,7 +55,7 @@ def test_cancelling_a_paid_order_saves_the_refund_request(shop):
     with SqlAlchemyUnitOfWork(shop) as uow:
         paid = uow.orders.get_for_update(OrderId.parse(view.order_id))
         assert paid is not None
-        paid.confirm_payment(PAYMENT_REF, NOW)
+        paid.confirm_payment(PAYMENT_REF, paid.total, NOW)
         uow.commit()
 
     cancel(shop, view.order_id)

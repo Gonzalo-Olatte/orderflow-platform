@@ -16,6 +16,7 @@ from orders_inventory.infrastructure.api.schemas import (
     OrderOut,
     PaymentIn,
     PaymentOut,
+    PaymentTransactionOut,
 )
 
 router = APIRouter(prefix="/orders", tags=["órdenes"])
@@ -94,34 +95,52 @@ def cancel_order(order_id: str, body: CancellationIn, uow: Uow) -> orders.OrderV
 
 
 @router.post(
+    "/{order_id}/payment-transactions",
+    response_model=PaymentTransactionOut,
+    status_code=status.HTTP_201_CREATED,
+    responses=error_responses(404, 409, 422),
+)
+def start_payment(order_id: str, uow: Uow, gateway: Gateway) -> orders.PaymentTransactionView:
+    """Crea en la pasarela una transacción por el total de la orden, sin cobrar nada.
+
+    El cliente la paga en `url` con el `token` y la tienda la confirma con
+    `POST /orders/{id}/payment`. 409 si la orden no espera pago o su plazo venció. Cada llamada
+    crea otra transacción: sirve para reintentar.
+    """
+    return orders.start_payment(uow, gateway, order_id)
+
+
+@router.post(
     "/{order_id}/payment",
     response_model=PaymentOut,
     responses={
         202: {
             "model": PaymentOut,
             "description": (
-                "Pago tardío, sobre una orden cancelada o duplicado: se pide devolverlo "
-                "(RefundRequested). Si llegó tarde a una orden que esperaba el pago, la orden "
+                "Pago tardío, sobre una orden cancelada, duplicado o por un monto distinto al "
+                "total: se pide devolver lo cobrado (RefundRequested). Con otro monto, la orden "
+                "sigue pendiente. Si llegó tarde a una orden que esperaba el pago, la orden "
                 "se vence (CANCELLED, PAYMENT_EXPIRED) y libera su reserva"
             ),
         },
         **error_responses(404, 409, 422),
         409: {
             "model": ErrorResponse,
-            "description": "El pago es de otra orden, o su referencia ya se registró para otra",
+            "description": "La transacción es de otra orden, el cliente aún no responde en la "
+            "pasarela o venció: no se cobra nada",
         },
     },
 )
 def confirm_payment(
     order_id: str, body: PaymentIn, response: Response, uow: Uow, gateway: Gateway
 ) -> orders.PaymentView:
-    """Confirma con la pasarela el token del cliente y aplica el resultado a la orden.
+    """Confirma la transacción en la pasarela, comprueba el monto y lo aplica a la orden.
 
     200 si el pago se aplicó (AWAITING_DISPATCH) o se rechazó (la orden se cancela y libera su
-    reserva); 202 si llegó tarde, la orden ya estaba cancelada o pagada con otro pago (se pide
-    el reembolso; si llegó tarde a una orden pendiente, la orden además se vence). Repetir la
-    misma confirmación devuelve el resultado ya registrado. 422 si la pasarela no reconoce el
-    token.
+    reserva); 202 si llegó tarde, la orden ya estaba cancelada o pagada con otro pago, o se cobró
+    un monto distinto al total (se pide el reembolso; si llegó tarde a una orden pendiente, la
+    orden además se vence). Repetir la misma confirmación devuelve el resultado ya registrado. 422
+    si la tienda no creó una transacción con ese token.
     """
     view = orders.confirm_payment(
         uow, gateway, orders.ConfirmPayment(order_id=order_id, token=body.token)

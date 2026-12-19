@@ -10,8 +10,11 @@ import pytest
 from orders_inventory.application.ports import (
     DuplicateAggregateError,
     InvalidPaymentTokenError,
+    PaymentNotCompletedError,
     PaymentRecord,
     PaymentResult,
+    PaymentTransaction,
+    PaymentTransactionStatus,
 )
 from orders_inventory.application.use_cases.orders import (
     CancelOrder,
@@ -26,7 +29,10 @@ from orders_inventory.application.use_cases.orders import (
     deliver_order,
     dispatch_order,
     get_order,
+    open_payment_transactions,
+    reconcile_payment,
     retract_order,
+    start_payment,
 )
 from orders_inventory.domain.errors import (
     InvalidOrderError,
@@ -65,8 +71,8 @@ def store() -> InMemoryStore:
 
 
 @pytest.fixture
-def gateway() -> FakePaymentGateway:
-    return FakePaymentGateway()
+def gateway(store: InMemoryStore) -> FakePaymentGateway:
+    return FakePaymentGateway(store)
 
 
 @pytest.fixture
@@ -122,6 +128,58 @@ def delivered(uow, gateway, order_id: str, moment: datetime = NOW) -> str:
     return order_id
 
 
+def another_order(uow: InMemoryUnitOfWork) -> str:
+    items = [OrderItem(sku="MUG-002", quantity=1)]
+    command = CreateOrder(idempotency_key="pedido-2", items=items)
+    return create_order(uow, command, POLICY, at(NOW)).order_id
+
+
+def status_of(store: InMemoryStore, token: str) -> PaymentTransactionStatus:
+    return store.payment_transactions[token].status
+
+
+# Inicio del pago
+
+
+def test_starting_a_payment_creates_a_transaction_for_the_total(uow, store, gateway, order_id):
+    view = start_payment(uow, gateway, order_id, at(NOW))
+
+    assert gateway.created == [(order_id, Money.of("24970", "CLP"))]
+    assert (view.token, view.url, view.amount, view.currency, view.expires_at) == (
+        "tbk-1",
+        "/pagar",
+        "24970",
+        "CLP",
+        fakes.GATEWAY_EXPIRES_AT,
+    )
+    assert store.payment_transactions == {
+        "tbk-1": PaymentTransaction("tbk-1", order_id, Decimal("24970"), "CLP", NOW)
+    }
+    assert get_order(uow, order_id).status == "PENDING_PAYMENT"
+    assert events(store) == ["OrderCreated"]
+
+
+def test_each_attempt_creates_another_transaction(uow, store, gateway, order_id):
+    tokens = [start_payment(uow, gateway, order_id, at(NOW)).token for _ in range(2)]
+
+    assert tokens == ["tbk-1", "tbk-2"] == list(open_payment_transactions(uow))
+
+
+def test_an_order_that_cannot_be_paid_starts_no_transaction(uow, store, gateway, order_id):
+    with pytest.raises(InvalidOrderTransitionError, match="El plazo de pago de la orden"):
+        start_payment(uow, gateway, order_id, at(NOW + POLICY.payment_window))
+    cancel_order(uow, CancelOrder(order_id=order_id, reason="CUSTOMER"))
+    with pytest.raises(InvalidOrderTransitionError, match="no se puede iniciar su pago"):
+        start_payment(uow, gateway, order_id, at(NOW))
+    with pytest.raises(OrderNotFoundError):
+        start_payment(uow, gateway, MISSING, at(NOW))
+    with pytest.raises(InvalidOrderError):
+        start_payment(uow, gateway, "no-es-uuid", at(NOW))
+
+    assert gateway.created == []
+    assert store.payment_transactions == {}
+
+
 # Pago
 
 
@@ -136,6 +194,25 @@ def test_an_approved_payment_on_time_pays_the_order(uow, store, gateway, order_i
     assert events(store) == ["OrderCreated", "OrderPaid"]
     assert stock(store, TSHIRT) == (5, 2)
     assert gateway.committed == ["tbk-ok"]
+    assert status_of(store, "tbk-ok") is PaymentTransactionStatus.REGISTERED
+
+
+def test_another_amount_is_refunded_and_the_order_can_be_paid_again(uow, store, gateway, order_id):
+    wrong = gateway.approve("tbk-mal", order_id, charged=Money.of("24969", "CLP"))
+
+    view = pay(uow, gateway, order_id, wrong)
+
+    assert (view.result, view.order.status) == ("REFUND_REQUESTED", "PENDING_PAYMENT")
+    assert store.payments["ref-tbk-mal"] == PaymentRecord(
+        "ref-tbk-mal", order_id, Decimal("24969"), "CLP", PaymentResult.REFUND_REQUESTED, NOW
+    )
+    refund = store.outbox[-1]["payload"]
+    assert (refund["reason"], refund["amount"]) == ("AMOUNT_MISMATCH", "24969")
+    assert stock(store, TSHIRT) == (5, 2)
+
+    retry = pay(uow, gateway, order_id, gateway.approve("tbk-ok", order_id))
+
+    assert (retry.result, retry.order.status) == ("ACCEPTED", "AWAITING_DISPATCH")
 
 
 def test_the_same_confirmation_again_changes_nothing(uow, store, gateway, order_id):
@@ -271,22 +348,32 @@ def test_a_payment_applied_without_its_record_is_recorded_as_accepted(
 
 
 def test_a_reference_recorded_for_another_order_is_a_conflict(uow, store, gateway, order_id):
-    other = create_order(
-        uow,
-        CreateOrder(idempotency_key="pedido-2", items=[OrderItem(sku="MUG-002", quantity=1)]),
-        POLICY,
-        at(NOW),
-    ).order_id
+    other = another_order(uow)
     pay(uow, gateway, other, gateway.approve("tbk-ok", other))
 
     with pytest.raises(PaymentConflictError, match="ya está registrado para otra orden"):
-        pay(uow, gateway, order_id, "tbk-ok")
+        pay(uow, gateway, order_id, gateway.approve("tbk-2", order_id, "ref-tbk-ok"))
     assert get_order(uow, order_id).status == "PENDING_PAYMENT"
 
 
-def test_a_payment_made_for_another_order_is_a_conflict(uow, store, gateway, order_id):
+def test_a_transaction_of_another_order_is_refused_before_charging(uow, store, gateway, order_id):
+    other = another_order(uow)
+    token = gateway.approve("tbk-ajeno", other)
+
+    with pytest.raises(PaymentConflictError, match="se creó para otra orden"):
+        pay(uow, gateway, order_id, token)
+
+    assert gateway.committed == []
+    assert store.payments == {}
+
+
+def test_a_gateway_that_answers_for_another_order_is_a_conflict(uow, store, gateway, order_id):
+    """La tienda creó la transacción para esta orden, pero la pasarela dice que es de otra."""
+    gateway.approve("tbk-ajeno", MISSING)
+    token = gateway.register("tbk-ajeno", order_id)
+
     with pytest.raises(PaymentConflictError, match=f"corresponde a la orden {MISSING}"):
-        pay(uow, gateway, order_id, gateway.approve("tbk-ajeno", MISSING))
+        pay(uow, gateway, order_id, token)
 
     assert get_order(uow, order_id).status == "PENDING_PAYMENT"
     assert store.payments == {}
@@ -294,14 +381,25 @@ def test_a_payment_made_for_another_order_is_a_conflict(uow, store, gateway, ord
 
 
 def test_payment_errors(uow, store, gateway, order_id):
-    with pytest.raises(InvalidPaymentTokenError):
-        pay(uow, gateway, order_id, "desconocido")
+    for unknown in ("desconocido", "a\x00b", "\ud800"):
+        with pytest.raises(InvalidPaymentTokenError, match="ninguna transacción de pago"):
+            pay(uow, gateway, order_id, unknown)
     with pytest.raises(OrderNotFoundError):
         pay(uow, gateway, MISSING, gateway.approve("tbk-ok", MISSING))
     with pytest.raises(InvalidOrderError):
         pay(uow, gateway, "no-es-uuid", "tbk-ok")
-    assert gateway.committed == ["desconocido"]  # sin orden no se le pide cobrar a la pasarela
+    assert gateway.committed == []  # nunca se le pidió cobrar a la pasarela
     assert store.payments == {}
+
+
+def test_without_an_answer_of_the_customer_nothing_is_recorded(uow, store, gateway, order_id):
+    token = gateway.register("tbk-1", order_id)
+
+    with pytest.raises(PaymentNotCompletedError):
+        pay(uow, gateway, order_id, token)
+
+    assert store.payments == {}
+    assert status_of(store, token) is PaymentTransactionStatus.OPEN
 
 
 def test_the_payment_time_is_read_with_the_order_locked(uow, store, gateway, order_id):
@@ -315,6 +413,86 @@ def test_the_payment_time_is_read_with_the_order_locked(uow, store, gateway, ord
     confirm_payment(uow, gateway, ConfirmPayment(order_id=order_id, token=token), clock)
 
     assert calls == ["lock:1"]
+
+
+# Conciliación
+
+
+def charge_without_recording(gateway: FakePaymentGateway, token: str) -> str:
+    """La pasarela cobró, pero la tienda falló antes de registrarlo."""
+    gateway.commit(token)
+    return token
+
+
+def reconcile(uow, gateway, token: str, moment: datetime = NOW):
+    return reconcile_payment(uow, gateway, token, at(moment))
+
+
+def test_an_unrecorded_charge_is_applied_once(uow, store, gateway, order_id):
+    token = charge_without_recording(gateway, gateway.approve("tbk-ok", order_id))
+    assert list(open_payment_transactions(uow)) == [token]
+
+    view = reconcile(uow, gateway, token)
+
+    assert view is not None
+    assert (view.result, view.payment_ref, view.order.status) == (
+        "ACCEPTED",
+        "ref-tbk-ok",
+        "AWAITING_DISPATCH",
+    )
+    assert list(open_payment_transactions(uow)) == []
+    assert status_of(store, token) is PaymentTransactionStatus.REGISTERED
+    # El cliente vuelve después: recibe lo registrado, sin otro pago.
+    assert pay(uow, gateway, order_id, token) == view
+    assert reconcile(uow, gateway, token) == view
+    assert events(store) == ["OrderCreated", "OrderPaid"]
+
+
+def test_an_unrecorded_charge_found_after_the_deadline_is_refunded(uow, store, gateway, order_id):
+    token = charge_without_recording(gateway, gateway.approve("tbk-ok", order_id))
+
+    view = reconcile(uow, gateway, token, NOW + POLICY.payment_window)
+
+    assert view is not None
+    assert (view.result, view.order.cancel_reason) == ("REFUND_REQUESTED", "PAYMENT_EXPIRED")
+    assert refunds(store) == ["LATE_PAYMENT"]
+
+
+def test_an_unrecorded_rejection_cancels_the_order(uow, store, gateway, order_id):
+    token = charge_without_recording(gateway, gateway.reject("tbk-no", order_id))
+
+    view = reconcile(uow, gateway, token)
+
+    assert view is not None
+    assert (view.result, view.order.cancel_reason) == ("REJECTED", "PAYMENT_REJECTED")
+
+
+def test_a_transaction_that_can_still_be_confirmed_is_left_alone(uow, store, gateway, order_id):
+    """La conciliación nunca cobra: un pago aprobado sin confirmar sigue en manos del cliente."""
+    token = gateway.approve("tbk-ok", order_id)
+
+    assert reconcile(uow, gateway, token) is None
+
+    assert gateway.committed == []
+    assert status_of(store, token) is PaymentTransactionStatus.OPEN
+    assert get_order(uow, order_id).status == "PENDING_PAYMENT"
+
+
+def test_an_expired_transaction_is_closed_without_touching_the_order(uow, store, gateway, order_id):
+    token = gateway.register("tbk-1", order_id)
+    gateway.expired.add(token)
+
+    assert reconcile(uow, gateway, token) is None
+
+    assert status_of(store, token) is PaymentTransactionStatus.ABANDONED
+    assert list(open_payment_transactions(uow)) == []
+    assert get_order(uow, order_id).status == "PENDING_PAYMENT"
+    assert store.payments == {}
+
+
+def test_an_unknown_transaction_cannot_be_reconciled(uow, gateway):
+    with pytest.raises(InvalidPaymentTokenError):
+        reconcile(uow, gateway, "desconocido")
 
 
 # Despacho, entrega y retracto

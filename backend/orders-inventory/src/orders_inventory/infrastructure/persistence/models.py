@@ -37,6 +37,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from orders_inventory.application.ports import PaymentTransactionStatus
 from orders_inventory.domain.cart import CartStatus
 from orders_inventory.domain.order import PLATFORM_MAX_ORDER_LINES, CancelReason, OrderStatus
 
@@ -265,6 +266,61 @@ class PaymentRow(Base):
     currency: Mapped[str] = _currency()
     outcome: Mapped[str] = mapped_column(String(32), nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class PaymentTransactionRow(Base):
+    """Transacción que la tienda creó en la pasarela, guardada antes de entregar el token.
+
+    Las ``OPEN`` son las que la conciliación consulta en la pasarela.
+    """
+
+    __tablename__ = "payment_transactions"
+    __table_args__ = (
+        CheckConstraint(
+            sql_in("status", [s.value for s in PaymentTransactionStatus]), name="valid_status"
+        ),
+        CheckConstraint("amount >= 0", name="amount_not_negative"),
+        Index(
+            "ix_payment_transactions_open_created_at",
+            "created_at",
+            postgresql_where=text("status = 'OPEN'"),
+        ),
+    )
+
+    token: Mapped[str] = mapped_column(String(128), primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"), nullable=False, index=True)
+    amount: Mapped[Decimal] = _money()
+    currency: Mapped[str] = _currency()
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SimulatedWebpayRow(Base):
+    """Lo que sabe la pasarela simulada; la tienda nunca lee esta tabla.
+
+    Hace de base de datos de otra empresa: ``SimulatedWebpay`` la escribe en transacciones
+    propias, así un cobro queda hecho aunque la tienda falle al registrarlo. Por eso tampoco tiene
+    clave foránea a ``orders``.
+    """
+
+    __tablename__ = "simulated_webpay_transactions"
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="amount_not_negative"),
+        CheckConstraint("charged_amount >= 0", name="charged_amount_not_negative"),
+        CheckConstraint(
+            "committed_at IS NULL OR approved IS NOT NULL", name="committed_has_answer"
+        ),
+    )
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    buy_order: Mapped[str] = mapped_column(String(64), nullable=False)
+    amount: Mapped[Decimal] = _money()
+    currency: Mapped[str] = _currency()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved: Mapped[bool | None] = mapped_column()
+    charged_amount: Mapped[Decimal | None] = mapped_column(Numeric(19, 4))
+    committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
 
 

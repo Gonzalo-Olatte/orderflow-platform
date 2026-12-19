@@ -12,6 +12,7 @@ identidad, así que ``cargado == guardado`` no probaría nada.
 
 import copy
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -24,6 +25,8 @@ from orders_inventory.application.ports import (
     IdempotencyRecord,
     PaymentRecord,
     PaymentResult,
+    PaymentTransaction,
+    PaymentTransactionStatus,
     UnitOfWork,
 )
 from orders_inventory.domain.cart import Cart, CartId, CartPolicy
@@ -90,7 +93,7 @@ def order_created_at(moment: datetime) -> Order:
 
 def paid() -> Order:
     order = new_order()
-    order.confirm_payment(PAYMENT_REF, NOW)
+    order.confirm_payment(PAYMENT_REF, order.total, NOW)
     return order
 
 
@@ -129,6 +132,11 @@ def payment_record(
     order: Order, ref: str = "WP-1", result: PaymentResult = PaymentResult.ACCEPTED
 ) -> PaymentRecord:
     return PaymentRecord(ref, str(order.id.value), Decimal("19970"), "CLP", result, NOW)
+
+
+def transaction(order: Order, token: str = "tbk-1", minutes: int = 0) -> PaymentTransaction:
+    created_at = NOW + timedelta(minutes=minutes)
+    return PaymentTransaction(token, str(order.id.value), Decimal("19970"), "CLP", created_at)
 
 
 class UnitOfWorkContract:
@@ -448,6 +456,78 @@ class UnitOfWorkContract:
         with new_uow() as uow:
             assert uow.products.get(CAP) is None
 
+    # Transacciones de pago
+
+    @pytest.mark.usefixtures("seeded")
+    def test_payment_transactions_are_saved_and_listed_while_open(self, new_uow: NewUow):
+        order = new_order()
+        newer, older = transaction(order, "tbk-a", minutes=1), transaction(order, "tbk-z")
+        same_time = transaction(order, "tbk-b", minutes=1)
+        with new_uow() as uow:
+            uow.orders.add(order)
+            for created in (newer, older, same_time):
+                uow.payment_transactions.add(created)
+            assert uow.payment_transactions.get("tbk-a") is None  # se guardan al confirmar
+            uow.commit()
+        with new_uow() as uow:
+            assert uow.payment_transactions.get("tbk-a") == newer
+            assert uow.payment_transactions.get("tbk-x") is None
+            assert list(uow.payment_transactions.open_tokens()) == ["tbk-z", "tbk-a", "tbk-b"]
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_closed_transaction_is_no_longer_open(self, new_uow: NewUow):
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.payment_transactions.add(transaction(order, "tbk-1"))
+            uow.payment_transactions.add(transaction(order, "tbk-2"))
+            uow.commit()
+        with new_uow() as uow:
+            uow.payment_transactions.close("tbk-1", PaymentTransactionStatus.REGISTERED)
+        with new_uow() as uow:
+            assert len(uow.payment_transactions.open_tokens()) == 2  # sin commit no cambia nada
+            uow.payment_transactions.close("tbk-1", PaymentTransactionStatus.REGISTERED)
+            uow.payment_transactions.close("tbk-2", PaymentTransactionStatus.ABANDONED)
+            uow.commit()
+        with new_uow() as uow:
+            assert list(uow.payment_transactions.open_tokens()) == []
+            assert uow.payment_transactions.get("tbk-1") == replace(
+                transaction(order, "tbk-1"), status=PaymentTransactionStatus.REGISTERED
+            )
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_registered_transaction_stays_registered(self, new_uow: NewUow):
+        """``REGISTERED`` es definitivo; ``ABANDONED`` no: un cobro registrado la reemplaza."""
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.payment_transactions.add(transaction(order))
+            uow.commit()
+        seen = []
+        for status in ("ABANDONED", "REGISTERED", "ABANDONED"):
+            with new_uow() as uow:
+                uow.payment_transactions.close("tbk-1", PaymentTransactionStatus(status))
+                uow.commit()
+            with new_uow() as uow:
+                saved = uow.payment_transactions.get("tbk-1")
+            assert saved is not None
+            seen.append(saved.status.value)
+        assert seen == ["ABANDONED", "REGISTERED", "REGISTERED"]
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_token_is_saved_only_once(self, new_uow: NewUow):
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.payment_transactions.add(transaction(order))
+            uow.commit()
+        with new_uow() as uow:
+            uow.payment_transactions.add(transaction(order, minutes=5))
+            with pytest.raises(DuplicateAggregateError, match="La transacción de pago ya existe"):
+                uow.commit()
+        with new_uow() as uow:
+            assert uow.payment_transactions.get("tbk-1") == transaction(order)
+
     # Órdenes
 
     @pytest.mark.usefixtures("seeded")
@@ -474,7 +554,7 @@ class UnitOfWorkContract:
             locked = uow.orders.get_for_update(order.id)
             assert locked is not None
             assert uow.orders.get(order.id) is locked
-            locked.confirm_payment(PAYMENT_REF, NOW)
+            locked.confirm_payment(PAYMENT_REF, locked.total, NOW)
             uow.commit()
         with new_uow() as uow:
             loaded = uow.orders.get(order.id)
@@ -632,7 +712,7 @@ class UnitOfWorkContract:
                 order = new_order()
                 for line in order.lines:
                     products[line.sku].reserve(line.quantity)
-                order.confirm_payment(PAYMENT_REF, NOW)
+                order.confirm_payment(PAYMENT_REF, order.total, NOW)
                 products[TSHIRT].increase_stock(Quantity(4))
                 uow.orders.add(order)
                 uow.commit()

@@ -101,4 +101,4 @@ class CartNotFoundError(DomainError):
 
 
 class PaymentConflictError(DomainError):
-    """La referencia de pago ya está registrada para otra orden."""
+    """El pago es de otra orden, o la transacción ya tiene una respuesta."""

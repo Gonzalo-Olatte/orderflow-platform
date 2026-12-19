@@ -349,7 +349,7 @@ def advance(uow: InMemoryUnitOfWork, order_id: str, *steps: str) -> None:
         assert order is not None
         for step in steps:
             if step == "pay":
-                order.confirm_payment(PAYMENT_REF, NOW)
+                order.confirm_payment(PAYMENT_REF, order.total, NOW)
             else:
                 products = uow.products.get_many_for_update(line.sku for line in order.lines)
                 dispatch_order(order, products, SHIPMENT, POLICY)

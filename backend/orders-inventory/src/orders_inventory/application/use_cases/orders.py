@@ -23,15 +23,21 @@ orden que usan la creación y la cancelación.
 
 El ciclo de vida sigue con ``confirm_payment``, ``dispatch_order``, ``deliver_order`` y
 ``retract_order``; todos bloquean primero la orden y, si mueven stock, después sus productos.
-``confirm_payment`` consulta la pasarela antes de abrir la transacción y registra cada
-confirmación en ``payments`` por su referencia: repetir la misma confirmación devuelve lo
-registrado la primera vez, sin aplicar el pago dos veces ni pedir dos reembolsos.
+
+El pago tiene dos pasos, como en Webpay. ``start_payment`` crea la transacción en la pasarela por
+el total de la orden y la guarda antes de entregar el token. ``confirm_payment`` le pide a la
+pasarela que la confirme y registra el resultado en ``payments`` por su referencia: repetir la
+misma confirmación devuelve lo registrado la primera vez, sin aplicar el pago dos veces ni pedir
+dos reembolsos.
+
+Si la pasarela cobra y la tienda no alcanza a registrarlo (por ejemplo, se cae la base), la
+transacción queda abierta: ``reconcile_payment`` le pregunta a la pasarela cómo terminó y
+registra el cobro por el mismo camino que ``confirm_payment``.
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any
 
 from orders_inventory.application.idempotency import (
@@ -41,10 +47,15 @@ from orders_inventory.application.idempotency import (
 )
 from orders_inventory.application.ports import (
     DuplicateAggregateError,
+    GatewayPayment,
     IdempotencyRecord,
+    InvalidPaymentTokenError,
     PaymentGateway,
     PaymentRecord,
     PaymentResult,
+    PaymentTransaction,
+    PaymentTransactionStatus,
+    UnconfirmedTransaction,
     UnitOfWork,
 )
 from orders_inventory.application.use_case_logging import logged_use_case
@@ -65,7 +76,7 @@ from orders_inventory.domain.order import (
 )
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.services import place_order
-from orders_inventory.domain.value_objects import Quantity, Sku
+from orders_inventory.domain.value_objects import Quantity, Sku, has_control_characters
 
 Clock = Callable[[], datetime]
 
@@ -334,6 +345,50 @@ def get_order(uow: UnitOfWork, order_id: str) -> OrderView:
     return OrderView.of(order)
 
 
+@dataclass(frozen=True, slots=True)
+class PaymentTransactionView:
+    """La transacción creada: el cliente va a ``url`` con ``token`` y paga ``amount``."""
+
+    token: str
+    url: str
+    amount: str
+    currency: str
+    expires_at: datetime
+
+
+@logged_use_case("start_payment")
+def start_payment(
+    uow: UnitOfWork, gateway: PaymentGateway, order_id: str, clock: Clock = utc_now
+) -> PaymentTransactionView:
+    """Crea en la pasarela una transacción por el total de la orden. No cobra ni cambia la orden.
+
+    Una orden que no espera pago, o cuyo plazo venció, lanza ``InvalidOrderTransitionError`` sin
+    llamar a la pasarela. La transacción se guarda antes de devolver el token: si no se puede
+    guardar, el cliente nunca lo recibe y no hay nada que cobrar.
+    """
+    parsed = OrderId.parse(order_id)
+    now = clock()
+    with uow:
+        order = uow.orders.get(parsed)
+        if order is None:
+            raise OrderNotFoundError(f"No existe la orden {parsed}")
+        order.require_payable(now)
+    total = order.total
+    created = gateway.create(str(parsed), total)
+    with uow:
+        uow.payment_transactions.add(
+            PaymentTransaction(created.token, str(parsed), total.amount, total.currency, now)
+        )
+        uow.commit()
+    return PaymentTransactionView(
+        token=created.token,
+        url=created.url,
+        amount=str(total.amount),
+        currency=total.currency,
+        expires_at=created.expires_at,
+    )
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConfirmPayment:
     """El cliente volvió de la pasarela con el token de su transacción."""
@@ -359,16 +414,16 @@ _RESULT_OF_OUTCOME = {
 
 
 def _apply_payment(
-    uow: UnitOfWork, order: Order, payment_ref: str, approved: bool, now: datetime
+    uow: UnitOfWork, order: Order, payment: GatewayPayment, now: datetime
 ) -> PaymentResult:
-    if approved:
+    if payment.approved:
         if order.status is OrderStatus.PENDING_PAYMENT and order.payment_expired(now):
             # Igual que un rechazo tardío: la orden se vence (como haría el job) y libera su
             # reserva; después el dominio pide el reembolso del pago (LATE_PAYMENT).
             services.expire_order(order, _locked_products(uow, order), now)
         # ALREADY_APPLIED solo ocurre si la orden quedó pagada con esta referencia sin que se
         # registrara (por ejemplo, datos cargados a mano): se registra como aceptado.
-        return _RESULT_OF_OUTCOME[order.confirm_payment(payment_ref, now)]
+        return _RESULT_OF_OUTCOME[order.confirm_payment(payment.payment_ref, payment.charged, now)]
     if order.status is OrderStatus.PENDING_PAYMENT:
         # Un rechazo cancela la orden (regla del dominio): otro intento requiere otra orden.
         # Si el plazo de pago ya pasó, la cancelación es por vencimiento, como haría el job.
@@ -381,28 +436,10 @@ def _apply_payment(
     return PaymentResult.REJECTED
 
 
-@logged_use_case("confirm_payment")
-def confirm_payment(
-    uow: UnitOfWork, gateway: PaymentGateway, command: ConfirmPayment, clock: Clock = utc_now
+def _register_payment(
+    uow: UnitOfWork, order_id: OrderId, token: str, payment: GatewayPayment, clock: Clock
 ) -> PaymentView:
-    """Aplica el resultado de la pasarela a la orden, una sola vez por referencia de pago.
-
-    Aprobado y a tiempo: la orden pasa a AWAITING_DISPATCH (``OrderPaid``). Aprobado pero
-    tarde sobre una orden pendiente: la orden se vence (CANCELLED, PAYMENT_EXPIRED), libera su
-    reserva y se registra ``RefundRequested(LATE_PAYMENT)``. Aprobado sobre una orden ya
-    cancelada o pagada con otra referencia: la orden no cambia y se registra ``RefundRequested``
-    (motivos en ``Order.confirm_payment``). Rechazado: la orden se cancela y libera su
-    reserva. La misma referencia otra vez devuelve el resultado registrado sin cambiar nada.
-    Un pago creado para otra orden, o una referencia ya registrada para otra, lanza
-    ``PaymentConflictError`` sin registrar nada. El instante del pago se toma con la orden ya
-    bloqueada.
-    """
-    order_id = OrderId.parse(command.order_id)
-    with uow:
-        # Una orden inexistente se rechaza antes de pedirle a la pasarela que cobre.
-        if uow.orders.get(order_id) is None:
-            raise OrderNotFoundError(f"No existe la orden {order_id}")
-    payment = gateway.commit(command.token)
+    """Aplica a la orden un resultado de la pasarela y lo registra, una vez por referencia."""
     with uow:
         stored = uow.payments.claim(payment.payment_ref)
         order = _locked_order(uow, order_id)
@@ -414,18 +451,18 @@ def confirm_payment(
                 f"no a {order_id}"
             )
         now = clock()
-        result = _apply_payment(uow, order, payment.payment_ref, payment.approved, now)
+        result = _apply_payment(uow, order, payment, now)
         uow.payments.add(
             PaymentRecord(
                 payment_ref=payment.payment_ref,
                 order_id=str(order_id),
-                # Un pago rechazado no cobró nada.
-                amount=Decimal(0) if result is PaymentResult.REJECTED else order.total.amount,
-                currency=order.currency,
+                amount=payment.charged.amount,
+                currency=payment.charged.currency,
                 result=result,
                 received_at=now,
             )
         )
+        uow.payment_transactions.close(token, PaymentTransactionStatus.REGISTERED)
         try:
             uow.commit()
         except DuplicateAggregateError:
@@ -435,6 +472,73 @@ def confirm_payment(
                 raise
             return _replay_payment(stored, _locked_order(uow, order_id))
     return PaymentView(result.value, payment.payment_ref, OrderView.of(order))
+
+
+@logged_use_case("confirm_payment")
+def confirm_payment(
+    uow: UnitOfWork, gateway: PaymentGateway, command: ConfirmPayment, clock: Clock = utc_now
+) -> PaymentView:
+    """Confirma la transacción en la pasarela y aplica su resultado a la orden, una sola vez.
+
+    Aprobado, a tiempo y por el total: la orden pasa a AWAITING_DISPATCH (``OrderPaid``). Aprobado
+    por otro monto: la orden sigue pendiente y se registra ``RefundRequested(AMOUNT_MISMATCH)``
+    por lo cobrado. Aprobado pero tarde sobre una orden pendiente: la orden se vence (CANCELLED,
+    PAYMENT_EXPIRED), libera su reserva y se registra ``RefundRequested(LATE_PAYMENT)``. Aprobado
+    sobre una orden ya cancelada o pagada con otra referencia: la orden no cambia y se registra
+    ``RefundRequested`` (motivos en ``Order.confirm_payment``). Rechazado: la orden se cancela y
+    libera su reserva. La misma transacción otra vez devuelve el resultado registrado sin cambiar
+    nada. El instante del pago se toma con la orden ya bloqueada.
+
+    Un token que la tienda no creó (``InvalidPaymentTokenError``) o que creó para otra orden
+    (``PaymentConflictError``) se rechaza antes de llamar a la pasarela: no se cobra nada.
+    """
+    order_id = OrderId.parse(command.order_id)
+    with uow:
+        if uow.orders.get(order_id) is None:
+            raise OrderNotFoundError(f"No existe la orden {order_id}")
+        transaction = _known_transaction(uow, command.token)
+    if transaction.order_id != str(order_id):
+        raise PaymentConflictError("La transacción de pago se creó para otra orden")
+    payment = gateway.commit(command.token)
+    return _register_payment(uow, order_id, command.token, payment, clock)
+
+
+def _known_transaction(uow: UnitOfWork, token: str) -> PaymentTransaction:
+    # Un token con NUL o Unicode inválido no puede existir, y la base ni siquiera lo acepta.
+    transaction = None if has_control_characters(token) else uow.payment_transactions.get(token)
+    if transaction is None:
+        raise InvalidPaymentTokenError("El token no corresponde a ninguna transacción de pago")
+    return transaction
+
+
+def open_payment_transactions(uow: UnitOfWork) -> Sequence[str]:
+    """Los tokens de las transacciones cuyo resultado la tienda todavía no conoce."""
+    with uow:
+        return uow.payment_transactions.open_tokens()
+
+
+@logged_use_case("reconcile_payment")
+def reconcile_payment(
+    uow: UnitOfWork, gateway: PaymentGateway, token: str, clock: Clock = utc_now
+) -> PaymentView | None:
+    """Pregunta a la pasarela cómo terminó una transacción abierta y lo registra.
+
+    Si ya se confirmó, aplica el resultado igual que ``confirm_payment`` (el pago cuenta desde
+    que la tienda lo registra: si el plazo ya venció, se devuelve). Si venció sin cobrarse, la
+    cierra como ABANDONED. Si aún puede confirmarse, no cambia nada. Devuelve el pago registrado
+    o ``None``. Nunca confirma ella misma: no cobra nada que el cliente no haya terminado.
+    """
+    with uow:
+        transaction = _known_transaction(uow, token)
+    state = gateway.status(token)
+    if state is UnconfirmedTransaction.PENDING:
+        return None
+    if state is UnconfirmedTransaction.EXPIRED:
+        with uow:
+            uow.payment_transactions.close(token, PaymentTransactionStatus.ABANDONED)
+            uow.commit()
+        return None
+    return _register_payment(uow, OrderId.parse(transaction.order_id), token, state, clock)
 
 
 def _replay_payment(stored: PaymentRecord, order: Order) -> PaymentView:

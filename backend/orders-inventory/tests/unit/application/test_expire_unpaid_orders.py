@@ -147,7 +147,7 @@ def test_a_payment_after_expiry_is_refunded_as_late(uow, store):
     with uow:
         order = uow.orders.get_for_update(OrderId.parse(view.order_id))
         assert order is not None
-        outcome = order.confirm_payment(PAYMENT_REF, AFTER)
+        outcome = order.confirm_payment(PAYMENT_REF, order.total, AFTER)
         (event,) = order.pull_events()
 
     assert outcome is PaymentOutcome.REFUND_REQUESTED

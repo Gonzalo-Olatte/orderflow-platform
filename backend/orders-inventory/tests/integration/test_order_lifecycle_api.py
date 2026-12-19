@@ -25,9 +25,9 @@ from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.tenant import TenantPolicies
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure.api.app import create_app
-from orders_inventory.infrastructure.payments import SimulatedWebpay
 from orders_inventory.infrastructure.persistence.models import metadata
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.integration.payments import answered, charges, transaction_status, webpay
 from tests.integration.test_sql_unit_of_work import read_outbox
 
 PAYMENTS = metadata.tables["payments"]
@@ -38,7 +38,9 @@ ROUNDS = 10
 
 
 def shop(engine: Engine) -> TestClient:
-    client = TestClient(create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine)))
+    client = TestClient(
+        create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine), gateway=webpay(engine))
+    )
     policies = TenantPolicies(timezone="America/Santiago")
     change_policies(SqlAlchemyUnitOfWork(engine), "default", policies)
     product = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
@@ -111,7 +113,7 @@ def test_different_payments_at_once_pay_the_order_once(clean_engine):
     client = shop(clean_engine)
     order_id = new_order(client)
 
-    responses = pay_all(client, order_id, [f"{order_id}-{n}" for n in range(BUYERS)])
+    responses = pay_all(client, order_id, [answered(clean_engine, order_id) for _ in range(BUYERS)])
 
     assert Counter(response.status_code for response in responses) == {200: 1, 202: BUYERS - 1}
     (accepted,) = [response.json() for response in responses if response.status_code == 200]
@@ -127,11 +129,12 @@ def test_a_payment_waits_for_a_cancellation_in_progress(clean_engine):
     la ve cancelada y pide el reembolso, en vez de pisar la cancelación."""
     client = shop(clean_engine)
     order_id = new_order(client)
+    token = answered(clean_engine, order_id)
     done = threading.Event()
     responses: list[Any] = []
 
     def pay() -> None:
-        responses.append(client.post(f"/orders/{order_id}/payment", json={"token": order_id}))
+        responses.append(client.post(f"/orders/{order_id}/payment", json={"token": token}))
         done.set()
 
     with SqlAlchemyUnitOfWork(clean_engine) as uow:
@@ -156,7 +159,7 @@ def test_the_same_confirmation_at_once_is_applied_once(clean_engine):
     client = shop(clean_engine)
     order_id = new_order(client)
 
-    responses = pay_all(client, order_id, [f"{order_id}-42"] * BUYERS)
+    responses = pay_all(client, order_id, [answered(clean_engine, order_id)] * BUYERS)
 
     assert [response.status_code for response in responses] == [200] * BUYERS
     assert {response.json()["result"] for response in responses} == {"ACCEPTED"}
@@ -175,7 +178,7 @@ def test_the_same_late_payment_at_once_expires_the_order_and_asks_for_one_refund
         uow.orders.add(Order.create(order_id, [line], created_at, POLICY))
         uow.commit()
 
-    responses = pay_all(client, str(order_id), [f"{order_id}-tarde"] * 3)
+    responses = pay_all(client, str(order_id), [answered(clean_engine, str(order_id))] * 3)
 
     assert [response.status_code for response in responses] == [202] * 3
     assert {response.json()["order"]["status"] for response in responses} == {"CANCELLED"}
@@ -213,22 +216,22 @@ def due_order(engine: Engine) -> str:
     return str(order_id)
 
 
-def pay_on_time(engine: Engine, order_id: str) -> Any:
+def pay_on_time(engine: Engine, order_id: str, token: str | None = None) -> Any:
     """Pago aprobado un segundo antes de que venza el plazo."""
     return confirm_payment(
         SqlAlchemyUnitOfWork(engine),
-        SimulatedWebpay(),
-        ConfirmPayment(order_id=order_id, token=f"{order_id}-a-tiempo"),
+        webpay(engine),
+        ConfirmPayment(order_id=order_id, token=token or answered(engine, order_id)),
         lambda: PAY_UNTIL - timedelta(seconds=1),
     )
 
 
-def pay_late(engine: Engine, order_id: str) -> Any:
+def pay_late(engine: Engine, order_id: str, token: str | None = None) -> Any:
     """Pago aprobado justo al cumplirse el plazo, el mismo instante en que corre el job."""
     return confirm_payment(
         SqlAlchemyUnitOfWork(engine),
-        SimulatedWebpay(),
-        ConfirmPayment(order_id=order_id, token=f"{order_id}-tarde"),
+        webpay(engine),
+        ConfirmPayment(order_id=order_id, token=token or answered(engine, order_id)),
         lambda: PAY_UNTIL,
     )
 
@@ -292,13 +295,14 @@ def test_a_payment_racing_the_expirer_never_leaves_a_mix(clean_engine):
     paid = 0
     for round_ in range(ROUNDS):
         order_id = due_order(clean_engine)
+        token = answered(clean_engine, order_id)
         # El pago primero consulta la orden y la pasarela; sin ventaja, el job siempre llega
         # antes al bloqueo. Retrasar el job de 0 a 36 ms reparte quién gana entre las rondas.
         head_start = round_ * 0.004
 
         payment, expired = together(
             [
-                partial(pay_on_time, clean_engine, order_id),
+                partial(pay_on_time, clean_engine, order_id, token),
                 partial(after, head_start, partial(expire, clean_engine)),
             ]
         )
@@ -316,7 +320,10 @@ def test_the_lifecycle_through_postgres_and_the_outbox(clean_engine):
     client = shop(clean_engine)
     order_id = new_order(client)
 
-    paid = client.post(f"/orders/{order_id}/payment", json={"token": order_id})
+    created = client.post(f"/orders/{order_id}/payment-transactions").json()
+    approval = client.post(created["url"], json={"token": created["token"], "approve": True})
+    assert (approval.status_code, charges(clean_engine)) == (204, 0)
+    paid = client.post(f"/orders/{order_id}/payment", json={"token": created["token"]})
     client.post(
         f"/orders/{order_id}/dispatch", json={"courier": "Starken", "tracking_number": "ST-1"}
     )
@@ -346,12 +353,44 @@ def test_the_lifecycle_through_postgres_and_the_outbox(clean_engine):
 def test_a_rejected_payment_releases_the_stock(clean_engine):
     client = shop(clean_engine)
     order_id = new_order(client)
+    token = answered(clean_engine, order_id, approve=False)
 
-    response = client.post(f"/orders/{order_id}/payment", json={"token": f"RECHAZO-{order_id}"})
+    response = client.post(f"/orders/{order_id}/payment", json={"token": token})
 
     assert response.json()["result"] == "REJECTED"
     assert response.json()["order"]["cancel_reason"] == "PAYMENT_REJECTED"
     assert reserved(client) == (10, 0)
+
+
+def test_another_amount_is_refunded_and_the_order_can_be_paid_again(clean_engine):
+    client = shop(clean_engine)
+    order_id = new_order(client)
+    wrong = answered(clean_engine, order_id, charged_amount="1000")
+
+    response = client.post(f"/orders/{order_id}/payment", json={"token": wrong})
+
+    assert response.status_code == 202
+    assert response.json()["order"]["status"] == "PENDING_PAYMENT"
+    refund = read_outbox(clean_engine)[-1]["payload"]
+    assert (refund["reason"], refund["amount"]) == ("AMOUNT_MISMATCH", "1000")
+    assert reserved(client) == (10, 2)
+    assert transaction_status(clean_engine, wrong) == "REGISTERED"
+
+    token = answered(clean_engine, order_id)
+    retry = client.post(f"/orders/{order_id}/payment", json={"token": token})
+
+    assert (retry.status_code, retry.json()["order"]["status"]) == (200, "AWAITING_DISPATCH")
+
+
+def test_a_token_of_another_order_is_refused_before_charging(clean_engine):
+    client = shop(clean_engine)
+    token = answered(clean_engine, new_order(client))
+    other = new_order(client, "pedido-2")
+
+    response = client.post(f"/orders/{other}/payment", json={"token": token})
+
+    assert (response.status_code, response.json()["error"]) == (409, "PaymentConflictError")
+    assert charges(clean_engine) == 0
 
 
 def test_different_late_payments_at_once_expire_the_order_once(clean_engine):
@@ -364,11 +403,11 @@ def test_different_late_payments_at_once_expire_the_order_once(clean_engine):
             partial(
                 confirm_payment,
                 SqlAlchemyUnitOfWork(clean_engine),
-                SimulatedWebpay(),
-                ConfirmPayment(order_id=order_id, token=f"{order_id}-tarde-{n}"),
+                webpay(clean_engine),
+                ConfirmPayment(order_id=order_id, token=answered(clean_engine, order_id)),
                 lambda: PAY_UNTIL,
             )
-            for n in range(3)
+            for _ in range(3)
         ]
     )
 
@@ -394,11 +433,12 @@ def test_a_late_payment_racing_the_expirer_cancels_the_order_once(clean_engine):
     by_payment = 0
     for round_ in range(ROUNDS):
         order_id = due_order(clean_engine)
+        token = answered(clean_engine, order_id)
         head_start = round_ * 0.004
 
         payment, expired = together(
             [
-                partial(pay_late, clean_engine, order_id),
+                partial(pay_late, clean_engine, order_id, token),
                 partial(after, head_start, partial(expire, clean_engine)),
             ]
         )

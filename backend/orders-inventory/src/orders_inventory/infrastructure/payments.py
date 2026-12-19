@@ -1,50 +1,145 @@
-"""Pasarela de pago simulada con la forma del *commit* de Webpay.
+"""Pasarela de pago simulada con la forma de Webpay Plus: *create*, pago del cliente y *commit*.
 
-En Webpay la tienda crea la transacción para una orden (``buy_order``), el cliente paga en el
-sitio de la pasarela y vuelve con un token; la tienda confirma ese token (``commit``) y recién
-ahí sabe si el pago se aprobó y para qué orden era. Esta simulación conserva ese último paso
-sin llamar a nadie, con un token que se lee así:
+1. La tienda crea la transacción por un monto (``create``) y recibe un token y una URL.
+2. El cliente aprueba o rechaza el pago en el sitio de la pasarela. Aquí ese sitio es una ruta de
+   esta misma API (``POST /simulated-webpay/payments``), que llama a ``answer``.
+3. La tienda confirma el token (``commit``): recién ahí se cobra, y la pasarela dice cuánto.
 
-- ``<id de la orden>`` o ``<id de la orden>-<sufijo>``: pago aprobado para esa orden; el sufijo
-  (letras ASCII, dígitos, ``-`` y ``_``, hasta 64) distingue transacciones de la misma orden;
-- con el prefijo ``RECHAZO-`` (sin importar mayúsculas): la transacción, rechazada;
-- la referencia del pago es ``WP-`` más los primeros 20 caracteres hexadecimales del SHA-256
-  del token normalizado (prefijo en mayúsculas e id de la orden en minúsculas): el mismo token
-  da siempre la misma referencia, se escriba como se escriba el id.
+La simulación guarda su estado en su propia tabla, ``simulated_webpay_transactions``, con
+transacciones de base de datos propias. Así se comporta como un sistema externo: varios procesos
+de la API la comparten y un cobro queda hecho aunque la tienda falle justo después, al registrarlo.
 
-No guarda estado, así que varios procesos de la API la comparten sin coordinarse y una
-confirmación repetida se reconoce por su referencia (tabla ``payments``). El paso de creación
-de la transacción (y el monto que cobra la pasarela) queda fuera de la simulación.
+Una transacción sin confirmar vence a los ``TRANSACTION_TTL`` y desde entonces no se puede
+cobrar. Es un plazo de la simulación, no de Webpay.
 
-Solo para desarrollo y demostración: cualquiera que conozca el id de una orden puede marcarla
-pagada o rechazada. Una pasarela real reemplaza este adaptador detrás del mismo puerto.
+Solo para desarrollo y demostración: quien tenga el token puede aprobar el pago sin pagar. Una
+pasarela real reemplaza este adaptador detrás del mismo puerto.
 """
 
 import hashlib
-import re
+import secrets
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
 
-from orders_inventory.application.ports import GatewayPayment, InvalidPaymentTokenError
+from sqlalchemy import Connection, Engine, Table, insert, select, update
 
-REJECTED_PREFIX = "RECHAZO-"
-TOKEN = re.compile(
-    r"(?P<order_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
-    r"(?P<suffix>-[A-Za-z0-9_-]{1,64})?"
+from orders_inventory.application.ports import (
+    GatewayPayment,
+    GatewayTransaction,
+    InvalidPaymentTokenError,
+    PaymentNotCompletedError,
+    UnconfirmedTransaction,
 )
-MAX_TOKEN_LENGTH = len(REJECTED_PREFIX) + 36 + 1 + 64
+from orders_inventory.domain.errors import PaymentConflictError
+from orders_inventory.domain.value_objects import Money, has_control_characters
+from orders_inventory.infrastructure.persistence.models import metadata
+
+TRANSACTIONS: Table = metadata.tables["simulated_webpay_transactions"]
+PAYMENT_PAGE = "/simulated-webpay/payments"
+TRANSACTION_TTL = timedelta(hours=1)
 UNKNOWN_TOKEN = "La pasarela no reconoce el token"
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 class SimulatedWebpay:
-    """Implementa ``PaymentGateway`` de forma determinista, para desarrollo y demostración."""
+    """Implementa ``PaymentGateway`` sobre PostgreSQL, para desarrollo y demostración.
+
+    ``engine`` entrega el motor al usarlo, no al construir: la API arranca aunque la base no esté.
+    """
+
+    def __init__(
+        self, engine: Callable[[], Engine], clock: Callable[[], datetime] = _utc_now
+    ) -> None:
+        self._engine = engine
+        self._clock = clock
+
+    def create(self, order_id: str, amount: Money) -> GatewayTransaction:
+        token = secrets.token_hex(32)
+        expires_at = self._clock() + TRANSACTION_TTL
+        with self._engine().begin() as connection:
+            connection.execute(
+                insert(TRANSACTIONS).values(
+                    token=token,
+                    buy_order=order_id,
+                    amount=amount.amount,
+                    currency=amount.currency,
+                    expires_at=expires_at,
+                )
+            )
+        return GatewayTransaction(token=token, url=PAYMENT_PAGE, expires_at=expires_at)
+
+    def answer(self, token: str, *, approve: bool, charged_amount: str | None = None) -> None:
+        """El cliente aprueba o rechaza el pago; se responde una sola vez.
+
+        ``charged_amount`` simula una pasarela que cobra otro monto que el de la transacción, para
+        mostrar que la tienda lo detecta.
+        """
+        with self._engine().begin() as connection:
+            row = self._locked(connection, token)
+            if row["approved"] is not None:
+                raise PaymentConflictError("La transacción ya fue aprobada o rechazada")
+            self._require_current(row)
+            charged = Decimal(0)
+            if approve:
+                amount = row["amount"] if charged_amount is None else charged_amount
+                charged = Money.of(amount, row["currency"]).amount
+            connection.execute(
+                update(TRANSACTIONS)
+                .where(TRANSACTIONS.c.token == token)
+                .values(approved=approve, charged_amount=charged)
+            )
 
     def commit(self, token: str) -> GatewayPayment:
-        if not isinstance(token, str) or len(token) > MAX_TOKEN_LENGTH:
+        with self._engine().begin() as connection:
+            row = self._locked(connection, token)
+            if row["committed_at"] is None:
+                self._require_current(row)
+                if row["approved"] is None:
+                    raise PaymentNotCompletedError("El cliente todavía no responde en la pasarela")
+                connection.execute(
+                    update(TRANSACTIONS)
+                    .where(TRANSACTIONS.c.token == token)
+                    .values(committed_at=self._clock())
+                )
+        return self._payment(row)
+
+    def status(self, token: str) -> GatewayPayment | UnconfirmedTransaction:
+        """Espera a un ``commit`` en curso (bloquea la fila): «vencida» es siempre definitivo."""
+        with self._engine().begin() as connection:
+            row = self._locked(connection, token)
+        if row["committed_at"] is not None:
+            return self._payment(row)
+        if self._expired(row):
+            return UnconfirmedTransaction.EXPIRED
+        return UnconfirmedTransaction.PENDING
+
+    def _locked(self, connection: Connection, token: str) -> dict[str, Any]:
+        if has_control_characters(token):  # PostgreSQL no admite NUL ni Unicode inválido
             raise InvalidPaymentTokenError(UNKNOWN_TOKEN)
-        rejected = token[: len(REJECTED_PREFIX)].upper() == REJECTED_PREFIX
-        match = TOKEN.fullmatch(token[len(REJECTED_PREFIX) :] if rejected else token)
-        if match is None:
+        statement = select(TRANSACTIONS).where(TRANSACTIONS.c.token == token).with_for_update()
+        row = connection.execute(statement).mappings().first()
+        if row is None:
             raise InvalidPaymentTokenError(UNKNOWN_TOKEN)
-        order_id = match["order_id"].lower()
-        canonical = f"{REJECTED_PREFIX if rejected else ''}{order_id}{match['suffix'] or ''}"
-        digest = hashlib.sha256(canonical.encode()).hexdigest()[:20]
-        return GatewayPayment(payment_ref=f"WP-{digest}", approved=not rejected, order_id=order_id)
+        return dict(row)
+
+    def _expired(self, row: dict[str, Any]) -> bool:
+        return bool(self._clock() >= row["expires_at"])
+
+    def _require_current(self, row: dict[str, Any]) -> None:
+        if self._expired(row):
+            raise PaymentNotCompletedError("La transacción venció sin cobrarse: inicie otra")
+
+    @staticmethod
+    def _payment(row: dict[str, Any]) -> GatewayPayment:
+        digest = hashlib.sha256(row["token"].encode()).hexdigest()[:20]
+        return GatewayPayment(
+            payment_ref=f"WP-{digest}",
+            approved=row["approved"],
+            order_id=row["buy_order"],
+            charged=Money.of(row["charged_amount"], row["currency"]),
+        )

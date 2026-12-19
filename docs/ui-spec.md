@@ -392,10 +392,15 @@ se mantiene.
 | `RETURNED` | "Devuelta", neutra | — |
 | `CANCELLED` | "Cancelada", `danger` | — |
 
-- **Pagar:** abre la pasarela simulada (diálogo "Pasarela de pago de prueba" con "Aprobar pago" y
-  "Rechazar pago"). Resultado `ACCEPTED` (200): toast "Pago aprobado". `REJECTED` (200): la orden
-  pasa a Cancelada con "Pago rechazado". `REFUND_REQUESTED` (202): aviso "No pudimos aplicar este
-  pago a la orden (llegó tarde, la orden ya estaba cancelada o ya tenía otro pago); se solicitó su
+- **Pagar:** crea la transacción (`POST /orders/{id}/payment-transactions`) y abre la pasarela
+  simulada: diálogo "Pasarela de pago de prueba" con el monto que entregó esa respuesta, "Aprobar
+  pago" y "Rechazar pago". La elección se envía a la `url` de la transacción (`{token, approve}`) y
+  después se confirma con `POST /orders/{id}/payment` (`{token}`). Cerrar el diálogo sin elegir no
+  cobra nada y "Pagar" crea otra transacción. Resultado `ACCEPTED` (200): toast "Pago aprobado".
+  `REJECTED` (200): la orden pasa a Cancelada con "Pago rechazado". `REFUND_REQUESTED` (202) con la
+  orden todavía `PENDING_PAYMENT`: "Se cobró un monto distinto al total; se solicitó su devolución.
+  Puedes volver a pagar". `REFUND_REQUESTED` con otro estado: "No pudimos aplicar este pago a la
+  orden (llegó tarde, la orden ya estaba cancelada o ya tenía otro pago); se solicitó su
   devolución". La respuesta no trae el motivo exacto; está en el evento `RefundRequested` de la
   línea de tiempo.
 - **Cancelar:** diálogo de confirmación con motivo (Cliente / Tienda). Si estaba pagada: "Se
@@ -408,8 +413,10 @@ se mantiene.
   de pago) actualiza la cabecera y las acciones sin recargar y muestra un toast.
 - **409 `InvalidOrderTransitionError`** (otra pestaña ya la canceló): toast "La orden cambió
   mientras la veías" y recarga del detalle.
-- **409 `PaymentConflictError`** (la referencia de pago ya se registró o es de otra orden): "Este
+- **409 `PaymentConflictError`** (la transacción es de otra orden o ya se aprobó o rechazó): "Este
   pago no corresponde a la orden o ya fue registrado" y recarga del detalle.
+- **409 `PaymentNotCompletedError`** (la transacción venció sin respuesta): "La sesión de pago
+  venció. Vuelve a pagar" y cierre del diálogo; no se cobró nada.
 
 ### 5.6 Línea de tiempo de auditoría (`/auditoria` y `/ordenes/:id/auditoria`)
 
@@ -509,6 +516,7 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | 409 | `CartPriceChangedError` | Comprar | Ver §5.2; usa `changes` |
 | 409 | `InvalidOrderTransitionError` | Acciones de orden | "La orden cambió mientras la veías" y recarga |
 | 409 | `PaymentConflictError` | Pagar | "Este pago no corresponde a la orden o ya fue registrado" |
+| 409 | `PaymentNotCompletedError` | Pagar | "La sesión de pago venció. Vuelve a pagar" |
 | 409 | `RetractPeriodExpiredError` | Retracto | "El plazo de retracto venció el {último día}" (fecha desde `retract_until`, §5.5) |
 | 409 | `ProductAlreadyExistsError` | (alta de producto, fuera del panel) | — |
 | 410 | `CartExpiredError` | Carrito | Ver §5.2 |

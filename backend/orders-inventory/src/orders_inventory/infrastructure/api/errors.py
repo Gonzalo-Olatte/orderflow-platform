@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
 from orders_inventory.application.idempotency import InvalidIdempotencyKeyError
+from orders_inventory.application.ports import PaymentNotCompletedError
 from orders_inventory.domain.errors import (
     CartExpiredError,
     CartNotFoundError,
@@ -50,6 +51,7 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     CartPriceChangedError: 409,
     RetractPeriodExpiredError: 409,
     PaymentConflictError: 409,
+    PaymentNotCompletedError: 409,
     CartExpiredError: 410,
     DomainError: 422,
 }

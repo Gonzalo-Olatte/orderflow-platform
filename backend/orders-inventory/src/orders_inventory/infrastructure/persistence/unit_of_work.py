@@ -1,9 +1,9 @@
 """Unidad de trabajo SQLAlchemy: una transacción de PostgreSQL por caso de uso.
 
 ``commit`` escribe en este orden (el que piden las claves foráneas): tenants, productos, órdenes y
-sus líneas, carritos y sus ítems, claves de idempotencia, pagos y, al final, los eventos de dominio
-en el outbox, todo en la misma transacción. Así un evento queda guardado si y solo si quedó
-guardado el cambio que lo produjo; el relay del outbox
+sus líneas, carritos y sus ítems, claves de idempotencia, pagos, transacciones de la pasarela y, al
+final, los eventos de dominio en el outbox, todo en la misma transacción. Así un evento queda
+guardado si y solo si quedó guardado el cambio que lo produjo; el relay del outbox
 (``application.outbox_relay``) los publica después.
 """
 
@@ -25,6 +25,7 @@ from orders_inventory.infrastructure.persistence.repositories import (
     SqlIdempotencyKeyRepository,
     SqlOrderRepository,
     SqlPaymentRepository,
+    SqlPaymentTransactionRepository,
     SqlProductRepository,
     SqlTenantRepository,
 )
@@ -38,6 +39,7 @@ PRIMARY_KEYS = {
     "pk_carts": "El carrito",
     "pk_idempotency_keys": "La clave de idempotencia",
     "uq_payments_payment_ref": "El pago",
+    "pk_payment_transactions": "La transacción de pago",
 }
 
 
@@ -81,6 +83,7 @@ class SqlAlchemyUnitOfWork:
         self._carts: SqlCartRepository | None = None
         self._idempotency_keys: SqlIdempotencyKeyRepository | None = None
         self._payments: SqlPaymentRepository | None = None
+        self._payment_transactions: SqlPaymentTransactionRepository | None = None
 
     def _active[R](self, repository: R | None) -> R:
         if repository is None:
@@ -112,6 +115,10 @@ class SqlAlchemyUnitOfWork:
         return self._active(self._payments)
 
     @property
+    def payment_transactions(self) -> SqlPaymentTransactionRepository:
+        return self._active(self._payment_transactions)
+
+    @property
     def connection(self) -> Connection:
         """Conexión de la transacción en curso, para adaptadores que deban compartirla."""
         return self._active(self._connection)
@@ -132,6 +139,7 @@ class SqlAlchemyUnitOfWork:
         self._carts = SqlCartRepository(connection)
         self._idempotency_keys = SqlIdempotencyKeyRepository(connection)
         self._payments = SqlPaymentRepository(connection)
+        self._payment_transactions = SqlPaymentTransactionRepository(connection)
 
     def __exit__(
         self,
@@ -149,6 +157,7 @@ class SqlAlchemyUnitOfWork:
             self._products = self._orders = self._carts = None
             self._idempotency_keys = None
             self._payments = None
+            self._payment_transactions = None
 
     def commit(self) -> None:
         products, orders, carts = self.products, self.orders, self.carts
@@ -159,6 +168,7 @@ class SqlAlchemyUnitOfWork:
             carts.flush()
             self.idempotency_keys.flush()
             self.payments.flush()
+            self.payment_transactions.flush()
         except IntegrityError as error:
             duplicate = duplicate_of(error)
             if duplicate is None:
