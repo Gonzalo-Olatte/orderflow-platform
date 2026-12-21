@@ -14,6 +14,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -129,7 +130,8 @@ def test_one_pass_expires_the_overdue_orders_and_keeps_the_rest(shop):
 
 def test_an_order_locked_by_another_transaction_is_skipped_without_waiting(shop):
     """SKIP LOCKED: mientras otra transacción tiene bloqueada una orden, el job sigue con las
-    demás en vez de esperarla; la vence en la pasada siguiente."""
+    demás en vez de esperarla (esperar daría error por ``lock_timeout``); la vence en la pasada
+    siguiente."""
     held = shop.overdue[0]
     locked, release = threading.Event(), threading.Event()
 
@@ -143,16 +145,13 @@ def test_an_order_locked_by_another_transaction_is_skipped_without_waiting(shop)
     holder.start()
     try:
         assert locked.wait(timeout=10)
-        started = time.monotonic()
         first = expire(shop.engine)
-        elapsed = time.monotonic() - started
     finally:
         release.set()
         holder.join(timeout=10)
 
     assert held not in first
     assert len(first) == OVERDUE - 1
-    assert elapsed < 5, f"la pasada esperó el bloqueo ({elapsed:.1f} s)"
     assert expire(shop.engine) == (held,)
     assert_expired_exactly_once(shop, [*first, held])
 
@@ -164,37 +163,33 @@ def test_two_parallel_workers_never_expire_the_same_order(shop):
     un motor sin ``lock_timeout``: esperar al otro worker no es un error.
     """
     engine = create_engine(shop.engine.url, hide_parameters=True)
-    by_worker: dict[str, list[str]] = {"A": [], "B": []}
-    errors: list[str] = []
+    workers: list[Future[list[str]]] = []
 
-    def worker(name: str) -> None:
-        try:
-            while batch := expire(engine, batch_size=2):
-                by_worker[name].extend(batch)
-        except Exception as error:
-            errors.append(repr(error))
-
-    threads = [threading.Thread(target=worker, args=(name,)) for name in by_worker]
+    def drain() -> list[str]:
+        expired: list[str] = []
+        while batch := expire(engine, batch_size=2):
+            expired.extend(batch)
+        return expired
 
     def both_waiting(queue: Counter[str]) -> bool:
-        assert errors == []
+        for worker in workers:
+            if worker.done():
+                worker.result()  # si falló, su error detiene la prueba aquí
         return queue.total() == 2
 
     try:
-        with hold_product(shop.engine, SKU):
-            for thread in threads:
-                thread.start()
-            wait_for_product_queue(shop.engine, both_waiting, RUN_SECONDS)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            with hold_product(shop.engine, SKU):
+                workers.extend(executor.submit(drain) for _ in range(2))
+                wait_for_product_queue(shop.engine, both_waiting, RUN_SECONDS)
+            first, second = (worker.result(timeout=RUN_SECONDS) for worker in workers)
     finally:
-        for thread in threads:
-            thread.join(timeout=RUN_SECONDS)
         engine.dispose()
 
-    assert errors == []
-    assert by_worker["A"]
-    assert by_worker["B"]
-    assert not set(by_worker["A"]) & set(by_worker["B"])
-    assert_expired_exactly_once(shop, by_worker["A"] + by_worker["B"])
+    assert first
+    assert second
+    assert not set(first) & set(second)
+    assert_expired_exactly_once(shop, first + second)
 
 
 @pytest.fixture

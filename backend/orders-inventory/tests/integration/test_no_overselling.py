@@ -24,6 +24,7 @@ from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -37,6 +38,8 @@ REQUESTS = 40
 STOCK = 10
 SKU = "TSH-001"
 STARTUP_SECONDS = 120
+QUEUE_SECONDS = 60
+REPLY_SECONDS = 120  # más que QUEUE_SECONDS: las respuestas esperan a que se suelte el producto
 ORDERS = metadata.tables["orders"]
 OUTBOX = metadata.tables["outbox"]
 
@@ -48,7 +51,7 @@ class Reply:
 
 
 # El proceso toma su puerto y lo conserva: elegirlo antes desde la prueba dejaría un lapso en que
-# otro programa podría ocuparlo. Después de informarlo, su salida se descarta.
+# otro programa podría ocuparlo.
 SERVER = """
 import os, socket
 import uvicorn
@@ -59,7 +62,6 @@ sock.bind(("127.0.0.1", 0))
 base = f"http://127.0.0.1:{sock.getsockname()[1]}"
 os.environ["PGAPPNAME"] = base
 print(base, flush=True)
-os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
 uvicorn.Server(uvicorn.Config(create_app, factory=True)).run(sockets=[sock])
 """
 
@@ -71,27 +73,31 @@ def call(base: str, method: str, path: str, body: Any = None, key: str | None = 
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(base + path, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=REPLY_SECONDS) as response:
             return Reply(response.status, json.loads(response.read()))
     except urllib.error.HTTPError as error:
         return Reply(error.code, json.loads(error.read()))
 
 
-def wait_until_healthy(base: str, process: subprocess.Popen[bytes]) -> None:
+def wait_until_healthy(process: subprocess.Popen[bytes], log: Path) -> str:
+    """La dirección que el proceso informó en su log, cuando ya responde ``/health``."""
     deadline = time.monotonic() + STARTUP_SECONDS
     while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError(f"El proceso de {base} terminó al arrancar")
-        try:
-            if call(base, "GET", "/health").status == 200:
-                return
-        except OSError:
-            time.sleep(0.2)
-    raise RuntimeError(f"{base} no respondió /health en {STARTUP_SECONDS} s")
+        output = log.read_text(encoding="utf-8", errors="replace")
+        assert process.poll() is None, f"la API terminó al arrancar:\n{output}"
+        for line in output.splitlines(keepends=True):
+            if line.startswith("http://") and line.endswith("\n"):
+                try:
+                    if call(line.strip(), "GET", "/health").status == 200:
+                        return line.strip()
+                except OSError:
+                    break  # informó su puerto, pero todavía no atiende
+        time.sleep(0.1)
+    raise AssertionError(f"la API no respondió /health en {STARTUP_SECONDS} s:\n{output}")
 
 
 @pytest.fixture
-def api_processes(clean_engine: Engine) -> Iterator[list[str]]:
+def api_processes(clean_engine: Engine, tmp_path: Path) -> Iterator[list[str]]:
     """Dos procesos uvicorn reales contra la base temporal de la prueba."""
     url = clean_engine.url
     env = {
@@ -104,29 +110,22 @@ def api_processes(clean_engine: Engine) -> Iterator[list[str]]:
         "LOG_LEVEL": "WARNING",
     }
     processes: list[subprocess.Popen[bytes]] = []
-    bases: list[str] = []
+    logs = [tmp_path / f"api-{number}.log" for number in range(PROCESSES)]
     try:
-        for _ in range(PROCESSES):
-            processes.append(
-                subprocess.Popen(
-                    [sys.executable, "-c", SERVER],
-                    env=env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
+        for log in logs:
+            with log.open("wb") as output:
+                processes.append(
+                    subprocess.Popen(
+                        [sys.executable, "-c", SERVER],
+                        env=env,
+                        stdout=output,
+                        stderr=subprocess.STDOUT,
+                    )
                 )
-            )
-        for process in processes:
-            assert process.stdout is not None
-            with process.stdout:
-                base = process.stdout.readline().decode().strip()
-            assert base, "un proceso de la API terminó al arrancar"
-            bases.append(base)
-        for base, process in zip(bases, processes, strict=True):
-            wait_until_healthy(base, process)
-        yield bases
+        yield [wait_until_healthy(*pair) for pair in zip(processes, logs, strict=True)]
     finally:
         for process in processes:
-            process.terminate()
+            process.kill()
         for process in processes:
             process.wait(timeout=10)
 
@@ -134,20 +133,14 @@ def api_processes(clean_engine: Engine) -> Iterator[list[str]]:
 def all_at_once(bases: list[str], keys: list[str], quantity: int = 1) -> list[Reply]:
     """Una petición por clave, repartidas por turnos entre los procesos y lanzadas a la vez."""
     start = threading.Barrier(len(keys))
-    replies: list[Reply | None] = [None] * len(keys)
     body = {"items": [{"sku": SKU, "quantity": quantity}]}
 
-    def send(index: int, key: str) -> None:
-        start.wait(timeout=10)
-        replies[index] = call(bases[index % len(bases)], "POST", "/orders", body, key)
+    def send(index: int, key: str) -> Reply:
+        start.wait(timeout=QUEUE_SECONDS)
+        return call(bases[index % len(bases)], "POST", "/orders", body, key)
 
-    threads = [threading.Thread(target=send, args=pair) for pair in enumerate(keys)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=60)
-    assert all(reply is not None for reply in replies)
-    return [reply for reply in replies if reply is not None]
+    with ThreadPoolExecutor(max_workers=len(keys)) as executor:
+        return list(executor.map(send, range(len(keys)), keys))
 
 
 def compete(engine: Engine, bases: list[str], quantity: int = 1) -> list[Reply]:
@@ -161,7 +154,9 @@ def compete(engine: Engine, bases: list[str], quantity: int = 1) -> list[Reply]:
     with ThreadPoolExecutor(max_workers=1) as executor:
         with hold_product(engine, SKU):
             race = executor.submit(all_at_once, bases, keys, quantity)
-            wait_for_product_queue(engine, lambda queue: all(queue[b] >= STOCK for b in bases))
+            wait_for_product_queue(
+                engine, lambda queue: all(queue[base] >= STOCK for base in bases), QUEUE_SECONDS
+            )
         return race.result()
 
 
