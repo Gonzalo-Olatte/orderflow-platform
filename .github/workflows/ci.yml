@@ -165,6 +165,42 @@ jobs:
         working-directory: .
         run: docker compose logs --tail=100
 
+  repeticion:
+    name: Repetición temporal (${{ matrix.shard }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: backend/orders-inventory
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Levantar PostgreSQL y RabbitMQ
+        working-directory: .
+        run: |
+          cp .env.example .env
+          for attempt in 1 2 3 4 5; do
+            docker compose pull --quiet && break
+            sleep $((attempt * 20))
+          done
+          docker compose up -d --wait
+
+      - name: 50 repeticiones de cada prueba
+        run: |
+          set -a; . ../../.env; set +a
+          uv run --with pytest-repeat pytest --no-cov -q --count 50 \
+            tests/integration/test_no_overselling.py::test_n_simultaneous_orders_reserve_exactly_the_stock \
+            tests/integration/test_order_expiration.py::test_two_expirer_processes_share_the_work_without_duplicates \
+            tests/integration/test_order_expiration.py::test_two_parallel_workers_never_expire_the_same_order
+
   ci:
     name: CI
     if: always()
