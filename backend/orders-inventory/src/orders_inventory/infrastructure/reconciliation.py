@@ -8,9 +8,10 @@ sigue así. Cada pasada termina esos pagos, cada uno en sus propias transaccione
 y deja un log ``payments.reconciliation.run``. Se pueden levantar varios procesos a la vez, y a la
 vez que la API: la pasarela cobra una sola vez por token y el pago se registra una sola vez.
 
-Un pago que la pasarela no responde, o que responde por otra orden u otro monto, deja un log
-``payments.reconciliation.failed`` con su orden y no detiene a los demás; se vuelve a intentar en
-la pasada siguiente. Si PostgreSQL falla, la pasada se corta, registra
+Un pago que la pasarela no responde deja un log ``payments.reconciliation.failed`` con su orden y
+no detiene a los demás; se vuelve a intentar en la pasada siguiente. Si responde por otra orden u
+otro monto, el log es ``payments.reconciliation.mismatch`` (ERROR, con el detalle): falló la
+pasarela y hay que revisarlo a mano. Si PostgreSQL falla, la pasada se corta, registra
 ``payments.reconciliation.database_unavailable`` y reintenta tras
 ``PAYMENT_RECONCILIATION_INTERVAL_SECONDS`` (60 por defecto). Se detiene con Ctrl+C o SIGTERM al
 terminar el pago en curso.
@@ -29,7 +30,7 @@ from orders_inventory.application.use_cases.orders import (
     payments_in_progress,
     reconcile_payment,
 )
-from orders_inventory.domain.errors import DomainError
+from orders_inventory.domain.errors import DomainError, PaymentMismatchError
 from orders_inventory.infrastructure.job_settings import positive_number
 from orders_inventory.infrastructure.observability.json_logging import configure_logging
 from orders_inventory.infrastructure.payments import SimulatedWebpay
@@ -82,6 +83,13 @@ def reconcile_once(
                 break
             try:
                 view = reconcile_payment(new_uow(), gateway, transaction)
+            except PaymentMismatchError as error:
+                failed += 1
+                logger.error(
+                    "payments.reconciliation.mismatch",
+                    extra={"order_id": transaction.order_id, "detail": str(error)},
+                )
+                continue
             except DomainError as error:
                 failed += 1
                 logger.warning(

@@ -279,6 +279,7 @@ class PaymentGateway(Protocol):
 class PaymentTransaction:
     """Una transacción que la tienda creó en la pasarela, guardada antes de entregar el token.
 
+    ``amount`` y ``currency`` son lo que se pidió cobrar; quedan para revisar el pago después.
     ``payment_ref`` es la del pago registrado (``payments``); ``None`` si no se registró ninguno.
     """
 
@@ -313,11 +314,7 @@ class PaymentResult(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class PaymentRecord:
-    """Una confirmación de pago recibida, aplicada o no.
-
-    ``amount`` y ``currency`` son lo que dijo haber cobrado la pasarela (cero si se rechazó),
-    aunque no coincida con el total de la orden.
-    """
+    """Un pago que la pasarela aprobó, por el total de la orden, o rechazó, con monto cero."""
 
     payment_ref: str
     order_id: str

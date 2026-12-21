@@ -382,11 +382,17 @@ vez. Una transacción que el cliente nunca confirmó no se cobra, así que no ha
 
 | Falla                                              | Qué hace el proceso                           |
 |----------------------------------------------------|-----------------------------------------------|
-| La pasarela no responde, o responde por otra orden u otro monto | Deja `payments.reconciliation.failed` con la orden, sigue con las demás y reintenta en la pasada siguiente. Si es por otra orden u otro monto, falló la pasarela y hay que revisarlo a mano. |
+| La pasarela no responde                            | Deja `payments.reconciliation.failed` con la orden, sigue con las demás y reintenta en la pasada siguiente. |
+| La pasarela responde por otra orden u otro monto   | Deja `payments.reconciliation.mismatch` (ERROR) con el detalle y sigue con las demás. |
 | PostgreSQL no responde o corta la conexión         | Corta la pasada, deja `payments.reconciliation.database_unavailable` y reintenta en la siguiente. |
 
-Bajar la migración 0003 borra los pagos en curso: antes hay que correr la conciliación hasta que
-`in_progress_count` sea 0, o un cobro sin registrar se pierde.
+El segundo caso no puede salir de la tienda, porque la transacción nace con la orden y su total: es
+una falla de la pasarela. La orden queda con el pago en curso, sin vencer ni admitir otro cobro,
+hasta que alguien lo revise. `payment_transactions` tiene lo que se pidió cobrar y el log, lo que
+informó la pasarela; al corregirse allá, la pasada siguiente termina el pago.
+
+Bajar la migración 0003 borra los pagos en curso: antes hay que detener la API y correr la
+conciliación hasta que `in_progress_count` sea 0, o un cobro sin registrar se pierde.
 
 `PAYMENT_RECONCILIATION_INTERVAL_SECONDS` (60 por defecto, a lo más 86400) es la espera entre
 pasadas.
@@ -499,7 +505,8 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
   admite otro pago, así que un cobro siempre encuentra a la orden esperándolo y no hace falta
   devolverlo. Termina con la orden pagada, con la orden cancelada si la pasarela rechazó el pago, o
   libre otra vez si no se cobró. El monto es el total con que se creó la transacción, que no
-  cambia: si la pasarela informa otro, es una falla suya y no se registra (`PaymentConflictError`).
+  cambia: si la pasarela informa otro, es una falla suya y no se registra (`PaymentMismatchError`).
+  `payment_in_progress` lo muestra en toda respuesta con la orden.
 - **Cancelación:** desde `PENDING_PAYMENT` (sin un pago en curso) o `AWAITING_DISPATCH`; si la orden estaba pagada,
   también pide el reembolso.
 - **Retracto:** 10 días corridos por defecto (Ley 19.496, art. 3 bis), contados como los plazos
@@ -513,7 +520,7 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
 
 | Ruta                               | Qué hace                                                       |
 |------------------------------------|----------------------------------------------------------------|
-| `POST /orders/{id}/payment-transactions` | Crea la transacción por el total de la orden: `token`, `url`, `amount`, `currency` y `expires_at` (hasta cuándo se puede pagar); 409 si no espera pago o ya tiene uno en curso |
+| `POST /orders/{id}/payment-transactions` | Crea la transacción por el total de la orden: `token`, `url`, `amount`, `currency` y `expires_at` (hasta cuándo se puede confirmar); 409 si no espera pago o ya tiene uno en curso |
 | `POST /simulated-webpay/payments`  | `{"token", "approve"}`: el cliente aprueba o rechaza en la pasarela simulada |
 | `POST /orders/{id}/payment`        | `{"token"}`: toma el pago, lo cobra y registra el resultado |
 | `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`; 422 si el tenant no usa ese courier |
@@ -567,6 +574,8 @@ sin mantenerla bloqueada y registra el resultado en `payments`:
   `PaymentConflictError`. No se cobra;
 - el cliente no respondió en la pasarela o la transacción venció: 409 `PaymentNotCompletedError`,
   sin cobro, y la orden queda libre para pagar con otra transacción;
+- la pasarela informa otro monto u otra orden: 502 `PaymentMismatchError`; no se registra y la
+  orden sigue con el pago en curso hasta revisarlo;
 - la pasarela no responde: 503 `PaymentGatewayUnavailableError`. No se sabe si cobró, así que el
   pago sigue en curso hasta que el cliente repita la petición, que es seguro, o lo termine el
   [job de conciliación](#conciliar-los-pagos-job). Lo mismo pasa si falla la escritura en la base

@@ -117,7 +117,7 @@ def test_a_pass_logs_what_it_registered_with_its_own_correlation_id(store, gatew
 
 def test_a_transaction_that_fails_does_not_stop_the_others(store, gateway, json_logs):
     """La pasarela responde por otra orden en la primera: la segunda se registra igual."""
-    gateway.approve("tbk-ajena", new_order(store, "ajena"))
+    gateway.approve("tbk-ajena", new_order(store, "ajena"), "WP-9")
     own = new_order(store, "propia")
     begin(store, own, gateway.register("tbk-ajena", own))
     halfway(store, gateway, "tbk-ok")
@@ -126,8 +126,9 @@ def test_a_transaction_that_fails_does_not_stop_the_others(store, gateway, json_
 
     lines = json_logs()
     failed, run = reconciliation_logs(lines)
-    assert (failed["level"], failed["message"]) == ("WARNING", "payments.reconciliation.failed")
-    assert (failed["order_id"], failed["error"]) == (own, "PaymentConflictError")
+    assert (failed["level"], failed["message"]) == ("ERROR", "payments.reconciliation.mismatch")
+    assert failed["order_id"] == own
+    assert "El pago WP-9 corresponde a la orden" in failed["detail"]
     assert (run["in_progress_count"], run["registered_count"], run["failed_count"]) == (2, 1, 1)
     assert list(store.payments) == ["WP-1"]
     assert "tbk-ajena" not in str(lines)

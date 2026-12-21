@@ -83,10 +83,10 @@ def test_a_paid_order_cannot_start_another_payment(client, gateway, order_id):
     assert (response.status_code, response.json()["error"]) == (409, "InvalidOrderTransitionError")
 
 
-def test_a_gateway_that_charges_another_amount_is_409(client, gateway, order_id):
+def test_a_gateway_that_charges_another_amount_is_502(client, gateway, order_id):
     response = pay(client, order_id, gateway.approve("t", order_id, charged=Money.of(1, "CLP")))
 
-    assert (response.status_code, response.json()["error"]) == (409, "PaymentConflictError")
+    assert (response.status_code, response.json()["error"]) == (502, "PaymentMismatchError")
 
 
 def test_a_transaction_the_customer_has_not_answered_is_409(client, gateway, order_id):
@@ -114,6 +114,7 @@ def test_a_gateway_that_does_not_answer_is_503(client, gateway, order_id, monkey
     assert (confirmed.status_code, confirmed.json()) == (503, expected)
 
     # No se sabe si cobró: la orden queda con ese pago en curso y no se puede cancelar.
+    assert client.get(f"/orders/{order_id}").json()["payment_in_progress"] is True
     cancelled = client.post(f"/orders/{order_id}/cancellation", json={"reason": "CUSTOMER"})
     assert (cancelled.status_code, cancelled.json()["error"]) == (409, "PaymentInProgressError")
 
@@ -240,7 +241,7 @@ def test_openapi_documents_the_lifecycle(client):
     paths = client.get("/openapi.json").json()["paths"]
 
     payment = paths["/orders/{order_id}/payment"]["post"]["responses"]
-    assert set(payment) == {"200", "404", "409", "422", "503"}
+    assert set(payment) == {"200", "404", "409", "422", "502", "503"}
     started = paths["/orders/{order_id}/payment-transactions"]["post"]["responses"]
     assert {"201", "404", "409", "422", "503"} <= set(started)
     for action in ("dispatch", "deliver", "retract"):

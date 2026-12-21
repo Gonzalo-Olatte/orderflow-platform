@@ -157,6 +157,12 @@ class OrderOut(BaseModel):
         description="PAYMENT_REJECTED, PAYMENT_EXPIRED, CUSTOMER o STORE, si se canceló",
     )
 
+    payment_in_progress: bool = Field(
+        default=False,
+        description="La pasarela está cobrando un pago de esta orden: hasta conocer el resultado "
+        "no vence, no se cancela y no admite otro pago",
+    )
+
     @computed_field(  # type: ignore[prop-decorator]
         description="Segundos que quedan para pagar, calculados al responder; null si la orden "
         "no está en PENDING_PAYMENT. El panel cuenta hacia atrás desde aquí"
@@ -190,8 +196,8 @@ class PaymentTransactionOut(BaseModel):
     amount: str = Field(description="Lo que debe cobrar la pasarela: el total de la orden")
     currency: str = Field(examples=["CLP"])
     expires_at: datetime = Field(
-        description="Hasta cuándo se puede pagar (UTC): lo que venza antes entre la transacción y "
-        "el plazo de la orden"
+        description="Hasta cuándo se puede confirmar (UTC): lo que venza antes entre la "
+        "transacción y el plazo de la orden"
     )
 
 

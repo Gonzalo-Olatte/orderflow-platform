@@ -8,8 +8,8 @@ import pytest
 from orders_inventory.domain.errors import (
     InvalidOrderError,
     InvalidOrderTransitionError,
-    PaymentConflictError,
     PaymentInProgressError,
+    PaymentMismatchError,
     RetractPeriodExpiredError,
 )
 from orders_inventory.domain.events import (
@@ -319,6 +319,13 @@ class TestOrderRehydration:
         )
         assert order.pull_events() == []
 
+    def test_rebuilds_an_order_with_its_payment_in_progress(self):
+        """Si se perdiera al leerla, la orden se podría cancelar mientras se cobra."""
+        order = Order(ORDER_ID, [order_line()], pay_until=PAY_UNTIL, payment_token=TOKEN)
+        assert order.payment_token == TOKEN
+        with raises_exactly(PaymentInProgressError, IN_PROGRESS):
+            order.cancel(CancelReason.CUSTOMER)
+
     def test_rebuilds_a_cancelled_order(self):
         order = Order(
             ORDER_ID,
@@ -518,9 +525,10 @@ class TestConfirmPayment:
     def test_another_amount_or_currency_is_a_failure_of_the_gateway(self, amount, currency):
         order = paying(order_line(quantity=2, price="19.99"))
         message = (
-            f"La pasarela cobró {amount} {currency} por la orden {ORDER_ID}, que vale 39.98 USD"
+            f"El pago {PAYMENT_REF} cobró {amount} {currency} por la orden {ORDER_ID}, "
+            "que vale 39.98 USD"
         )
-        with raises_exactly(PaymentConflictError, message):
+        with raises_exactly(PaymentMismatchError, message):
             order.confirm_payment(PAYMENT_REF, Money.of(amount, currency))
 
         assert order.status is OrderStatus.PENDING_PAYMENT

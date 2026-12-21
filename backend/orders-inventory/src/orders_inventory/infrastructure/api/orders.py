@@ -127,6 +127,11 @@ def start_payment(order_id: str, uow: Uow, gateway: Gateway) -> orders.PaymentTr
             "curso), la transacción es de otra orden, el cliente no respondió en la pasarela o la "
             "transacción venció: no se cobra nada",
         },
+        502: {
+            "model": ErrorResponse,
+            "description": "La pasarela informó un pago de otra orden o por otro monto: no se "
+            "registra y la orden queda con el pago en curso hasta revisarlo",
+        },
         503: GATEWAY_UNAVAILABLE,
     },
 )

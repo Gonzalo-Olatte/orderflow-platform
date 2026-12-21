@@ -4,7 +4,8 @@
 no tiene clave foránea a ``orders``.
 
 Bajar a 0002 borra las transacciones y los pagos en curso: un cobro sin registrar se pierde. Antes
-hay que correr ``orders-inventory-reconciler`` hasta que ``in_progress_count`` sea 0.
+hay que detener la API y correr ``orders-inventory-reconciler`` hasta que ``in_progress_count`` sea
+0.
 
 Revision ID: 0003
 Revises: 0002

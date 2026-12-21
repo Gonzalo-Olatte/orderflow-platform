@@ -74,6 +74,7 @@ def test_a_rejected_transaction_charges_nothing(gateway):
 def test_the_customer_answers_only_once(gateway):
     token = gateway.create(ORDER, TOTAL).token
     gateway.answer(token, approve=False)
+    gateway.answer(token, approve=False)  # la misma respuesta otra vez no cambia nada
 
     with pytest.raises(PaymentConflictError, match="ya fue aprobada o rechazada"):
         gateway.answer(token, approve=True)

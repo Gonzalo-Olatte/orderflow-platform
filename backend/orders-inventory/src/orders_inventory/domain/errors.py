@@ -101,7 +101,11 @@ class CartNotFoundError(DomainError):
 
 
 class PaymentConflictError(DomainError):
-    """El pago es de otra orden o por otro monto, o la transacción ya tiene una respuesta."""
+    """La transacción es de otra orden, o el cliente ya la respondió."""
+
+
+class PaymentMismatchError(DomainError):
+    """La pasarela informó un pago que no es el que la tienda creó: hay que revisarlo a mano."""
 
 
 class PaymentInProgressError(DomainError):

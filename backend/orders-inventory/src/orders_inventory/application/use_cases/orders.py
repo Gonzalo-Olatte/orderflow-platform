@@ -66,6 +66,7 @@ from orders_inventory.domain.errors import (
     InvalidOrderError,
     OrderNotFoundError,
     PaymentConflictError,
+    PaymentMismatchError,
 )
 from orders_inventory.domain.order import (
     CancelReason,
@@ -142,6 +143,7 @@ class OrderView:
     tracking_number: str | None = None
     retract_until: datetime | None = None
     cancel_reason: str | None = None
+    payment_in_progress: bool = False
     replayed: bool = field(default=False, compare=False)
 
     @classmethod
@@ -166,6 +168,7 @@ class OrderView:
             tracking_number=None if order.shipment is None else order.shipment.tracking_number,
             retract_until=order.retract_until,
             cancel_reason=None if order.cancel_reason is None else order.cancel_reason.value,
+            payment_in_progress=order.payment_token is not None,
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -349,8 +352,8 @@ def get_order(uow: UnitOfWork, order_id: str) -> OrderView:
 class PaymentTransactionView:
     """La transacción creada: el cliente va a ``url`` con ``token`` y paga ``amount``.
 
-    ``expires_at`` es hasta cuándo puede pagar: lo que venza antes entre la transacción en la
-    pasarela y el plazo de la orden.
+    ``expires_at`` es hasta cuándo se puede confirmar: lo que venza antes entre la transacción en
+    la pasarela y el plazo de la orden.
     """
 
     token: str
@@ -425,6 +428,9 @@ def confirm_payment(
     orden no espera pago o su plazo venció (``InvalidOrderTransitionError``), si tiene otro pago
     en curso (``PaymentInProgressError``) o si el cliente no respondió a tiempo en la pasarela
     (``PaymentNotCompletedError``). El instante se toma con la orden ya bloqueada.
+
+    Si la pasarela informa un pago de otra orden o por otro monto, falló ella: no se registra y
+    la orden sigue con el pago en curso, para que nadie cobre otra vez (``PaymentMismatchError``).
     """
     order_id = OrderId.parse(command.order_id)
     with uow:
@@ -467,13 +473,18 @@ def _charge(
         if stored is not None:
             return _replay_payment(stored, order)
         if payment.order_id != transaction.order_id:
-            raise PaymentConflictError(
+            raise PaymentMismatchError(
                 f"El pago {payment.payment_ref} corresponde a la orden {payment.order_id}, "
                 f"no a {order_id}"
             )
         if payment.approved:
             order.confirm_payment(payment.payment_ref, payment.charged)
             result = PaymentResult.ACCEPTED
+        elif payment.charged.amount:
+            raise PaymentMismatchError(
+                f"La pasarela rechazó el pago {payment.payment_ref} de la orden {order_id}, "
+                f"pero cobró {payment.charged.amount} {payment.charged.currency}"
+            )
         else:
             services.reject_payment(order, _locked_products(uow, order))
             result = PaymentResult.REJECTED
@@ -518,7 +529,7 @@ def reconcile_payment(
 
 def _replay_payment(stored: PaymentRecord, order: Order) -> PaymentView:
     if stored.order_id != str(order.id):
-        raise PaymentConflictError(
+        raise PaymentMismatchError(
             f"El pago {stored.payment_ref} ya está registrado para otra orden"
         )
     return PaymentView(stored.result.value, stored.payment_ref, OrderView.of(order))

@@ -33,10 +33,9 @@ Comprar un carrito con precios desactualizados responde 409 con la lista de camb
 El pago usa una pasarela simulada con la forma de Webpay, solo para desarrollo y demostración:
 `POST /orders/{id}/payment-transactions` crea la transacción por el total de la orden, el cliente
 la aprueba o rechaza en `POST /simulated-webpay/payments` y `POST /orders/{id}/payment` la confirma
-y comprueba el monto cobrado. Un pago que no se puede aplicar (tardío, sobre una orden
-cancelada, duplicado o por otro monto) responde 202 y se pide devolver lo cobrado
-(`RefundRequested`); si llegó tarde a una orden que esperaba el pago, además la vence y libera su
-reserva.
+y cobra. Una orden cancelada, vencida, ya pagada o con otro pago en curso responde 409 sin cobrar.
+Mientras se cobra, la orden no vence ni se cancela (`payment_in_progress`). Si la pasarela no
+responde, 503: repetir la petición es seguro. Si informa otro monto u otra orden, 502.
 """
 
 

@@ -3,11 +3,13 @@
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any, Self
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from orders_inventory.application.ports import (
+    GatewayPayment,
     InvalidPaymentTokenError,
     PaymentGatewayUnavailableError,
     PaymentNotCompletedError,
@@ -40,6 +42,7 @@ from orders_inventory.domain.errors import (
     OrderNotFoundError,
     PaymentConflictError,
     PaymentInProgressError,
+    PaymentMismatchError,
     RetractPeriodExpiredError,
 )
 from orders_inventory.domain.order import OrderId, OrderPolicy
@@ -291,7 +294,7 @@ def test_a_reference_recorded_for_another_order_is_a_conflict(uow, store, gatewa
     other = another_order(uow)
     pay(uow, gateway, other, gateway.approve("tbk-ok", other))
 
-    with pytest.raises(PaymentConflictError, match="ya está registrado para otra orden"):
+    with pytest.raises(PaymentMismatchError, match="ya está registrado para otra orden"):
         pay(uow, gateway, order_id, gateway.approve("tbk-2", order_id, "ref-tbk-ok"))
     assert get_order(uow, order_id).status == "PENDING_PAYMENT"
 
@@ -312,7 +315,7 @@ def test_a_gateway_that_answers_for_another_order_is_a_conflict(uow, store, gate
     gateway.approve("tbk-ajeno", MISSING)
     token = gateway.register("tbk-ajeno", order_id)
 
-    with pytest.raises(PaymentConflictError, match=f"corresponde a la orden {MISSING}"):
+    with pytest.raises(PaymentMismatchError, match=f"corresponde a la orden {MISSING}"):
         pay(uow, gateway, order_id, token)
 
     assert get_order(uow, order_id).status == "PENDING_PAYMENT"
@@ -327,12 +330,55 @@ def test_a_gateway_that_charges_another_amount_is_a_conflict(uow, store, gateway
     """
     token = gateway.approve("tbk-mal", order_id, charged=Money.of("24969", "CLP"))
 
-    with pytest.raises(PaymentConflictError, match=r"cobró 24969 CLP .* que vale 24970 CLP"):
+    with pytest.raises(PaymentMismatchError, match=r"cobró 24969 CLP .* que vale 24970 CLP"):
         pay(uow, gateway, order_id, token)
 
     assert in_progress(uow) == [token]
     assert store.payments == {}
     assert events(store) == ["OrderCreated"]
+
+
+def test_a_rejection_that_charged_is_a_failure_of_the_gateway(
+    uow, store, gateway, order_id, monkeypatch
+):
+    token = gateway.register("tbk-no", order_id)
+    payment = GatewayPayment("WP-1", False, order_id, Money.of(1, "CLP"))
+    monkeypatch.setattr(gateway, "commit", lambda _: payment)
+
+    with pytest.raises(PaymentMismatchError, match=r"rechazó el pago WP-1 .* pero cobró 1 CLP"):
+        pay(uow, gateway, order_id, token)
+
+    assert get_order(uow, order_id).status == "PENDING_PAYMENT"
+    assert in_progress(uow) == [token]
+
+
+def test_the_gateway_is_called_outside_the_unit_of_work(uow, store, gateway, order_id, monkeypatch):
+    """Con una transacción abierta, una pasarela lenta mantendría ocupada la conexión."""
+    entered: list[str] = []
+    for name in ("create", "commit"):
+        real = getattr(gateway, name)
+
+        def outside(*args: object, real=real) -> object:
+            assert entered.count("entra") == entered.count("sale")
+            return real(*args)
+
+        monkeypatch.setattr(gateway, name, outside)
+
+    class Watched(InMemoryUnitOfWork):
+        def __enter__(self) -> Self:
+            entered.append("entra")
+            return super().__enter__()
+
+        def __exit__(self, *error: Any) -> None:
+            entered.append("sale")
+            super().__exit__(*error)
+
+    uow = Watched(store)
+
+    token = start_payment(uow, gateway, order_id, at(NOW)).token
+    pay(uow, gateway, order_id, gateway.approve(token, order_id))
+
+    assert entered.count("entra") == 4  # dos al crear, dos al cobrar
 
 
 def test_payment_errors(uow, store, gateway, order_id):
@@ -414,6 +460,7 @@ def test_while_a_payment_is_in_progress_the_order_cannot_change(
 
     assert_never_charged(gateway, store, other)
     assert in_progress(uow) == [halfway]
+    assert get_order(uow, order_id).payment_in_progress
     assert stock(store, TSHIRT) == (5, 2)
 
 

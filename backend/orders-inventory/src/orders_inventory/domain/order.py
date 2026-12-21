@@ -15,8 +15,8 @@ from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.errors import (
     InvalidOrderError,
     InvalidOrderTransitionError,
-    PaymentConflictError,
     PaymentInProgressError,
+    PaymentMismatchError,
     RetractPeriodExpiredError,
 )
 from orders_inventory.domain.events import (
@@ -396,12 +396,12 @@ class Order(AggregateRoot):
         """Registra que la pasarela cobró ``charged`` por el pago en curso.
 
         La transacción se creó por el total de la orden, que no cambia: otro monto u otra moneda
-        es una falla de la pasarela (``PaymentConflictError``) y la orden queda como estaba.
+        es una falla de la pasarela (``PaymentMismatchError``) y la orden queda como estaba.
         """
         ref = _required_text(payment_ref, "La referencia de pago no puede estar vacía")
         if charged != self.total:
-            raise PaymentConflictError(
-                f"La pasarela cobró {charged.amount} {charged.currency} por la orden {self._id}, "
+            raise PaymentMismatchError(
+                f"El pago {ref} cobró {charged.amount} {charged.currency} por la orden {self._id}, "
                 f"que vale {self.total.amount} {self.currency}"
             )
         self._finish_payment()

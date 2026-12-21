@@ -79,9 +79,11 @@ class SimulatedWebpay:
         return GatewayTransaction(token=token, url=PAYMENT_PAGE, expires_at=expires_at)
 
     def answer(self, token: str, *, approve: bool) -> None:
-        """El cliente aprueba o rechaza el pago; se responde una sola vez."""
+        """El cliente aprueba o rechaza el pago. Repetir la misma respuesta no cambia nada."""
         with self._transaction() as connection:
             row = self._locked(connection, token)
+            if row["approved"] == approve:
+                return
             if row["approved"] is not None:
                 raise PaymentConflictError("La transacción ya fue aprobada o rechazada")
             if _now(connection) >= row["expires_at"]:

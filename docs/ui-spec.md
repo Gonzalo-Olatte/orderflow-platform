@@ -386,6 +386,7 @@ se mantiene.
 | Estado | Insignia | Acciones visibles |
 |---|---|---|
 | `PENDING_PAYMENT` | "Pendiente de pago", `warning` | Pagar (solo mientras `seconds_left > 0`), Cancelar |
+| `PENDING_PAYMENT` con `payment_in_progress` | "Confirmando pago", `info` | — (no vence: se oculta la cuenta regresiva y se relee la orden cada 5 segundos) |
 | `AWAITING_DISPATCH` | "Pagada, por despachar", `info` | Despachar, Cancelar |
 | `IN_DISPATCH` | "En despacho", `info` | Marcar entregada |
 | `DELIVERED` | "Entregada", `success` | Retracto (solo mientras `now < retract_until`) |
@@ -519,6 +520,7 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | 409 | `InvalidOrderTransitionError` | Acciones de orden | "La orden cambió mientras la veías" y recarga |
 | 409 | `PaymentInProgressError` | Pagar, cancelar | "Estamos confirmando un pago de esta orden. Espera unos segundos" |
 | 409 | `PaymentConflictError` | Pagar | "Este pago no corresponde a la orden o ya fue registrado" |
+| 502 | `PaymentMismatchError` | Pagar | "No pudimos confirmar tu pago. Lo estamos revisando; no vuelvas a pagar" |
 | 409 | `PaymentNotCompletedError` | Pagar | "No se completó el pago y no se cobró nada. Vuelve a pagar" |
 | 503 | `PaymentGatewayUnavailableError` | Pagar | "La pasarela no responde. Intenta de nuevo en unos segundos" |
 | 409 | `RetractPeriodExpiredError` | Retracto | "El plazo de retracto venció el {último día}" (fecha desde `retract_until`, §5.5) |
