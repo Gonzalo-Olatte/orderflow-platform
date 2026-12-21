@@ -101,4 +101,8 @@ class CartNotFoundError(DomainError):
 
 
 class PaymentConflictError(DomainError):
-    """El pago es de otra orden, o la transacción ya tiene una respuesta."""
+    """El pago es de otra orden o por otro monto, o la transacción ya tiene una respuesta."""
+
+
+class PaymentInProgressError(DomainError):
+    """La orden tiene un pago en curso: hasta conocer su resultado no se paga, cancela ni vence."""

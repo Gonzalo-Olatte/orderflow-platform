@@ -88,6 +88,8 @@ class OrderRepository(Protocol):
     def lock_expired_unpaid(self, now: datetime, limit: int) -> Sequence[Order]:
         """Hasta ``limit`` órdenes en PENDING_PAYMENT con ``pay_until <= now``, bloqueadas.
 
+        Una orden con un pago en curso no vence, así que no aparece.
+
         Las más antiguas primero (por ``pay_until`` y luego por id). Una orden que otra
         transacción tiene bloqueada se salta (``SELECT ... FOR UPDATE SKIP LOCKED``): dos
         procesos que vencen órdenes a la vez se reparten el trabajo sin esperarse ni tomar la
@@ -217,7 +219,7 @@ class InvalidPaymentTokenError(DomainError):
 
 
 class PaymentNotCompletedError(DomainError):
-    """El cliente aún no respondió en la pasarela, o la transacción venció sin cobrarse."""
+    """La transacción no se cobró y ya no se cobrará: el cliente no respondió o venció."""
 
 
 class PaymentGatewayUnavailableError(DomainError):
@@ -243,7 +245,7 @@ class GatewayPayment:
     ``payment_ref`` identifica el pago en la pasarela y es estable: confirmar dos veces la
     misma transacción devuelve la misma referencia. ``order_id`` es la orden para la que se
     creó la transacción (el ``buy_order`` de Webpay). ``charged`` es lo que la pasarela dice
-    haber cobrado (cero si rechazó el pago): la tienda lo compara con el total de la orden.
+    haber cobrado (cero si rechazó el pago): la tienda comprueba que sea el total de la orden.
     """
 
     payment_ref: str
@@ -252,20 +254,10 @@ class GatewayPayment:
     charged: Money
 
 
-class UnconfirmedTransaction(StrEnum):
-    """Estado de una transacción que no se ha cobrado.
-
-    PENDING: todavía puede confirmarse. EXPIRED: venció; es definitivo, nunca se cobrará.
-    """
-
-    PENDING = "PENDING"
-    EXPIRED = "EXPIRED"
-
-
 class PaymentGateway(Protocol):
-    """La pasarela, en los tres pasos de Webpay: *create*, *commit* y *status*.
+    """La pasarela, con los pasos de Webpay: *create*, el pago del cliente y *commit*.
 
-    Si no responde, cualquiera de los tres lanza ``PaymentGatewayUnavailableError``.
+    Si no responde, ambos métodos lanzan ``PaymentGatewayUnavailableError``.
     """
 
     def create(self, order_id: str, amount: Money) -> GatewayTransaction:
@@ -278,32 +270,16 @@ class PaymentGateway(Protocol):
         Confirmarla otra vez devuelve el mismo resultado sin cobrar de nuevo.
         ``InvalidPaymentTokenError`` si la pasarela no reconoce el token y
         ``PaymentNotCompletedError`` si el cliente no ha respondido o la transacción venció.
+        Los dos son definitivos: ese token no se cobrará nunca.
         """
         ...
-
-    def status(self, token: str) -> GatewayPayment | UnconfirmedTransaction:
-        """Consulta la transacción sin confirmarla: el resultado, si ya se confirmó.
-
-        ``InvalidPaymentTokenError`` si la pasarela no reconoce el token.
-        """
-        ...
-
-
-class PaymentTransactionStatus(StrEnum):
-    """OPEN: aún no se sabe cómo terminó. REGISTERED: su resultado está en ``payments``.
-    ABANDONED: venció en la pasarela sin cobrarse."""
-
-    OPEN = "OPEN"
-    REGISTERED = "REGISTERED"
-    ABANDONED = "ABANDONED"
 
 
 @dataclass(frozen=True, slots=True)
 class PaymentTransaction:
-    """Una transacción que la tienda creó en la pasarela.
+    """Una transacción que la tienda creó en la pasarela, guardada antes de entregar el token.
 
-    Se guarda antes de entregar el token al cliente: todo cobro posible tiene su transacción
-    aquí, y la conciliación pregunta a la pasarela por las que siguen ``OPEN``.
+    ``payment_ref`` es la del pago registrado (``payments``); ``None`` si no se registró ninguno.
     """
 
     token: str
@@ -311,20 +287,20 @@ class PaymentTransaction:
     amount: Decimal
     currency: str
     created_at: datetime
-    status: PaymentTransactionStatus = PaymentTransactionStatus.OPEN
+    payment_ref: str | None = None
 
 
 class PaymentTransactionRepository(Protocol):
     def get(self, token: str) -> PaymentTransaction | None: ...
 
-    def list_open(self) -> Sequence[PaymentTransaction]:
-        """Las transacciones ``OPEN``, de la más antigua a la más nueva."""
+    def list_in_progress(self) -> Sequence[PaymentTransaction]:
+        """Las que son el pago en curso de su orden, de la más antigua a la más nueva."""
         ...
 
     def add(self, transaction: PaymentTransaction) -> None: ...
 
-    def close(self, token: str, status: PaymentTransactionStatus) -> None:
-        """Cambia su estado al confirmar. ``REGISTERED`` es definitivo: no se reemplaza."""
+    def register(self, token: str, payment_ref: str) -> None:
+        """Anota al confirmar con qué referencia quedó registrado su pago."""
         ...
 
 
@@ -333,7 +309,6 @@ class PaymentResult(StrEnum):
 
     ACCEPTED = "ACCEPTED"
     REJECTED = "REJECTED"
-    REFUND_REQUESTED = "REFUND_REQUESTED"
 
 
 @dataclass(frozen=True, slots=True)

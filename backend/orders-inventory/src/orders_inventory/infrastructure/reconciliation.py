@@ -1,19 +1,19 @@
-"""Proceso que concilia con la pasarela los cobros que la tienda no registró.
+"""Proceso que concilia los pagos que quedaron a medias.
 
 Se levanta con ``uv run orders-inventory-reconciler`` (``make reconcile`` desde la raíz).
 
-Un cobro queda sin registrar si la pasarela lo hizo y la tienda falló justo después (se cayó la
-base o el proceso) y el cliente no volvió a intentar. Cada pasada pregunta a la pasarela por todas
-las transacciones abiertas, cada una en su propia transacción de base de datos, y deja un log
-``payments.reconciliation.run``. Se pueden levantar varios procesos a la vez, y a la vez que la
-API: el registro se hace una sola vez por referencia de pago.
+La tienda deja la orden con su pago en curso antes de cobrar. Si falla antes de registrar el
+resultado (se cayó la base, el proceso o la pasarela) y el cliente no vuelve a intentar, la orden
+sigue así. Cada pasada termina esos pagos, cada uno en sus propias transacciones de base de datos,
+y deja un log ``payments.reconciliation.run``. Se pueden levantar varios procesos a la vez, y a la
+vez que la API: la pasarela cobra una sola vez por token y el pago se registra una sola vez.
 
-Una transacción que la pasarela no responde, o que responde con datos que no calzan, deja un log
-``payments.reconciliation.failed`` con su orden y no detiene a las demás; se vuelve a intentar en la
-pasada siguiente. Si PostgreSQL falla, la pasada se corta, registra
+Un pago que la pasarela no responde, o que responde por otra orden u otro monto, deja un log
+``payments.reconciliation.failed`` con su orden y no detiene a los demás; se vuelve a intentar en
+la pasada siguiente. Si PostgreSQL falla, la pasada se corta, registra
 ``payments.reconciliation.database_unavailable`` y reintenta tras
 ``PAYMENT_RECONCILIATION_INTERVAL_SECONDS`` (60 por defecto). Se detiene con Ctrl+C o SIGTERM al
-terminar la transacción en curso.
+terminar el pago en curso.
 """
 
 import logging
@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping
 from orders_inventory.application.correlation import bind_request_id, unbind_request_id
 from orders_inventory.application.ports import PaymentGateway, UnitOfWork
 from orders_inventory.application.use_cases.orders import (
-    open_payment_transactions,
+    payments_in_progress,
     reconcile_payment,
 )
 from orders_inventory.domain.errors import DomainError
@@ -67,14 +67,14 @@ def reconcile_once(
     gateway: PaymentGateway,
     stopped: Callable[[], bool] = lambda: False,
 ) -> int:
-    """Una pasada con su propio ``correlation_id``; devuelve cuántos cobros registró.
+    """Una pasada con su propio ``correlation_id``; devuelve cuántos pagos registró.
 
-    Pregunta ``stopped`` antes de cada transacción: detener el proceso no espera a las que faltan.
+    Pregunta ``stopped`` antes de cada pago: detener el proceso no espera a los que faltan.
     """
     run_id = str(uuid.uuid4())
     context = bind_request_id(run_id)
     try:
-        transactions = open_payment_transactions(new_uow())
+        transactions = payments_in_progress(new_uow())
         registered: list[dict[str, str]] = []
         failed = 0
         for transaction in transactions:
@@ -100,7 +100,7 @@ def reconcile_once(
         logger.info(
             "payments.reconciliation.run",
             extra={
-                "open_count": len(transactions),
+                "in_progress_count": len(transactions),
                 "registered_count": len(registered),
                 "registered": registered,
                 "failed_count": failed,

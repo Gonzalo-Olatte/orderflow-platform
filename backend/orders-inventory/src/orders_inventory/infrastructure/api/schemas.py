@@ -189,7 +189,10 @@ class PaymentTransactionOut(BaseModel):
     )
     amount: str = Field(description="Lo que debe cobrar la pasarela: el total de la orden")
     currency: str = Field(examples=["CLP"])
-    expires_at: datetime = Field(description="Desde entonces la pasarela ya no la cobra (UTC)")
+    expires_at: datetime = Field(
+        description="Hasta cuándo se puede pagar (UTC): lo que venza antes entre la transacción y "
+        "el plazo de la orden"
+    )
 
 
 class PaymentOut(BaseModel):
@@ -197,9 +200,8 @@ class PaymentOut(BaseModel):
 
     result: str = Field(
         description=(
-            "ACCEPTED (orden pagada), REJECTED (pago rechazado: la orden se cancela si esperaba "
-            "pago) o REFUND_REQUESTED (pago tardío, sobre una orden cancelada, duplicado o "
-            "por un monto distinto al total: se pide devolver lo cobrado)"
+            "ACCEPTED (orden pagada) o REJECTED (pago rechazado: la orden se cancela y libera su "
+            "reserva)"
         ),
         examples=["ACCEPTED"],
     )

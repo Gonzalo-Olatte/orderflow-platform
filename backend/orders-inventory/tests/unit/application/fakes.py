@@ -24,9 +24,7 @@ from orders_inventory.application.ports import (
     PaymentNotCompletedError,
     PaymentRecord,
     PaymentTransaction,
-    PaymentTransactionStatus,
     PublishError,
-    UnconfirmedTransaction,
 )
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.cart import Cart, CartId
@@ -152,7 +150,9 @@ class InMemoryOrderRepository(_InMemoryRepository[OrderId, Order]):
             (
                 order
                 for order in self._stored.values()
-                if order.status is OrderStatus.PENDING_PAYMENT and order.payment_expired(now)
+                if order.status is OrderStatus.PENDING_PAYMENT
+                and order.payment_expired(now)
+                and order.payment_token is None
             ),
             key=lambda order: (order.pay_until, str(order.id)),
         )
@@ -257,23 +257,25 @@ class InMemoryPaymentRepository:
 
 
 class InMemoryPaymentTransactionRepository:
-    def __init__(self, stored: dict[str, PaymentTransaction] | None = None) -> None:
-        self._stored = {} if stored is None else stored
+    def __init__(self, stored: dict[str, PaymentTransaction], orders: dict[OrderId, Order]) -> None:
+        self._stored = stored
+        self._orders = orders
         self._added: list[PaymentTransaction] = []
-        self._closed: dict[str, PaymentTransactionStatus] = {}
+        self._registered: dict[str, str] = {}
 
     def get(self, token: str) -> PaymentTransaction | None:
         return self._stored.get(token)
 
-    def list_open(self) -> Sequence[PaymentTransaction]:
-        opened = [t for t in self._stored.values() if t.status is PaymentTransactionStatus.OPEN]
-        return sorted(opened, key=lambda t: (t.created_at, t.token))
+    def list_in_progress(self) -> Sequence[PaymentTransaction]:
+        tokens = {order.payment_token for order in self._orders.values()}
+        found = [t for t in self._stored.values() if t.token in tokens]
+        return sorted(found, key=lambda t: (t.created_at, t.token))
 
     def add(self, transaction: PaymentTransaction) -> None:
         self._added.append(transaction)
 
-    def close(self, token: str, status: PaymentTransactionStatus) -> None:
-        self._closed[token] = status
+    def register(self, token: str, payment_ref: str) -> None:
+        self._registered[token] = payment_ref
 
     def validate(self) -> None:
         if any(transaction.token in self._stored for transaction in self._added):
@@ -281,10 +283,8 @@ class InMemoryPaymentTransactionRepository:
 
     def save(self) -> None:
         self._stored.update({transaction.token: transaction for transaction in self._added})
-        for token, status in self._closed.items():
-            transaction = self._stored[token]
-            if transaction.status is not PaymentTransactionStatus.REGISTERED:
-                self._stored[token] = replace(transaction, status=status)
+        for token, payment_ref in self._registered.items():
+            self._stored[token] = replace(self._stored[token], payment_ref=payment_ref)
 
 
 GATEWAY_EXPIRES_AT = datetime(2026, 12, 11, 16, 0, tzinfo=UTC)
@@ -302,8 +302,7 @@ class FakePaymentGateway:
         self.payments: dict[str, GatewayPayment] = {}
         self.created: list[tuple[str, Money]] = []
         self.committed: list[str] = []
-        self.confirmed: set[str] = set()
-        self.expired: set[str] = set()
+        self.expires_at = GATEWAY_EXPIRES_AT
 
     def register(self, token: str, order_id: str) -> str:
         """La transacción existe en la tienda; el cliente todavía no responde."""
@@ -341,22 +340,14 @@ class FakePaymentGateway:
     def create(self, order_id: str, amount: Money) -> GatewayTransaction:
         self.created.append((order_id, amount))
         token = f"tbk-{len(self.created)}"
-        return GatewayTransaction(token, "/pagar", GATEWAY_EXPIRES_AT)
+        return GatewayTransaction(token, "/pagar", self.expires_at)
 
     def commit(self, token: str) -> GatewayPayment:
         self.committed.append(token)
         payment = self.payments.get(token)
         if payment is None:
-            raise PaymentNotCompletedError("El cliente todavía no responde en la pasarela")
-        self.confirmed.add(token)
+            raise PaymentNotCompletedError("La transacción terminó sin cobrarse")
         return payment
-
-    def status(self, token: str) -> GatewayPayment | UnconfirmedTransaction:
-        if token in self.confirmed:
-            return self.payments[token]
-        if token in self.expired:
-            return UnconfirmedTransaction.EXPIRED
-        return UnconfirmedTransaction.PENDING
 
 
 class RecordingEventPublisher:
@@ -431,7 +422,7 @@ class InMemoryUnitOfWork:
         self.idempotency_keys = InMemoryIdempotencyKeyRepository(self.store.idempotency_keys)
         self.payments = InMemoryPaymentRepository(self.store.payments)
         self.payment_transactions = InMemoryPaymentTransactionRepository(
-            self.store.payment_transactions
+            self.store.payment_transactions, self.store.orders
         )
 
     def __enter__(self) -> Self:

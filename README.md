@@ -78,7 +78,7 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make consume`          | Registra en MongoDB los eventos que llegan a RabbitMQ, una sola vez cada uno. |
 | `make relay`            | Publica en RabbitMQ los eventos pendientes del outbox.                   |
 | `make expire`           | Vence las órdenes impagas y libera su stock (admite varias instancias).  |
-| `make reconcile`        | Registra los cobros que la tienda no alcanzó a guardar (varias instancias). |
+| `make reconcile`        | Termina los pagos que quedaron a medias (varias instancias).             |
 | `make lint`             | Ruff (lint y formato) y mypy en cada servicio y en `e2e/`.               |
 | `make format`           | Aplica las correcciones automáticas de Ruff y formatea el código.        |
 | `make test`             | Gate completo: unit + integración con cobertura 100% (requiere `make up`). |

@@ -11,7 +11,7 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 from orders_inventory.application.correlation import current_request_id
 from orders_inventory.application.ports import PaymentGatewayUnavailableError
 from orders_inventory.application.use_cases.orders import CreateOrder, OrderItem, create_order
-from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.domain.order import OrderId, OrderPolicy
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure import reconciliation
@@ -41,11 +41,23 @@ def new_order(store: InMemoryStore, key: str) -> str:
     return create_order(InMemoryUnitOfWork(store), command, OrderPolicy(), lambda: now).order_id
 
 
-def unrecorded_charge(store: InMemoryStore, gateway: FakePaymentGateway, token: str) -> str:
-    """Una orden cuyo pago cobró la pasarela sin que la tienda lo registrara."""
-    order_id = new_order(store, token)
-    gateway.commit(gateway.approve(token, order_id, "WP-1"))
+def begin(store: InMemoryStore, order_id: str, token: str) -> str:
+    """Deja el pago en curso, como si la tienda hubiera fallado antes de registrarlo."""
+    with InMemoryUnitOfWork(store) as uow:
+        order = uow.orders.get_for_update(OrderId.parse(order_id))
+        assert order is not None
+        order.begin_payment(token, datetime.now(UTC))
+        uow.commit()
     return order_id
+
+
+def halfway(
+    store: InMemoryStore, gateway: FakePaymentGateway, token: str, payment_ref: str = "WP-1"
+) -> str:
+    """Una orden cuyo pago quedó a medias."""
+    order_id = new_order(store, token)
+    gateway.approve(token, order_id, payment_ref)
+    return begin(store, order_id, token)
 
 
 def reconciliation_logs(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -81,8 +93,10 @@ def test_an_invalid_interval_stops_the_start(raw, text):
 
 
 def test_a_pass_logs_what_it_registered_with_its_own_correlation_id(store, gateway, json_logs):
-    order_id = unrecorded_charge(store, gateway, "tbk-ok")
-    gateway.register("tbk-pendiente", new_order(store, "sin-respuesta"))
+    order_id = halfway(store, gateway, "tbk-ok")
+    unanswered = new_order(store, "sin-respuesta")
+    begin(store, unanswered, gateway.register("tbk-pendiente", unanswered))
+    gateway.approve("tbk-sin-confirmar", new_order(store, "sin-confirmar"))
 
     registered = reconciliation.reconcile_once(lambda: InMemoryUnitOfWork(store), gateway)
 
@@ -90,7 +104,7 @@ def test_a_pass_logs_what_it_registered_with_its_own_correlation_id(store, gatew
     lines = json_logs()
     (run,) = reconciliation_logs(lines)
     assert run["message"] == "payments.reconciliation.run"
-    assert (run["open_count"], run["registered_count"], run["failed_count"]) == (2, 1, 0)
+    assert (run["in_progress_count"], run["registered_count"], run["failed_count"]) == (2, 1, 0)
     assert run["registered"] == [
         {"order_id": order_id, "payment_ref": "WP-1", "result": "ACCEPTED"}
     ]
@@ -103,10 +117,10 @@ def test_a_pass_logs_what_it_registered_with_its_own_correlation_id(store, gatew
 
 def test_a_transaction_that_fails_does_not_stop_the_others(store, gateway, json_logs):
     """La pasarela responde por otra orden en la primera: la segunda se registra igual."""
-    gateway.commit(gateway.approve("tbk-ajena", new_order(store, "ajena")))
+    gateway.approve("tbk-ajena", new_order(store, "ajena"))
     own = new_order(store, "propia")
-    gateway.register("tbk-ajena", own)
-    unrecorded_charge(store, gateway, "tbk-ok")
+    begin(store, own, gateway.register("tbk-ajena", own))
+    halfway(store, gateway, "tbk-ok")
 
     assert reconciliation.reconcile_once(lambda: InMemoryUnitOfWork(store), gateway) == 1
 
@@ -114,30 +128,29 @@ def test_a_transaction_that_fails_does_not_stop_the_others(store, gateway, json_
     failed, run = reconciliation_logs(lines)
     assert (failed["level"], failed["message"]) == ("WARNING", "payments.reconciliation.failed")
     assert (failed["order_id"], failed["error"]) == (own, "PaymentConflictError")
-    assert (run["open_count"], run["registered_count"], run["failed_count"]) == (2, 1, 1)
+    assert (run["in_progress_count"], run["registered_count"], run["failed_count"]) == (2, 1, 1)
     assert list(store.payments) == ["WP-1"]
     assert "tbk-ajena" not in str(lines)
 
 
-def test_a_gateway_that_does_not_answer_leaves_the_transaction_open(
+def test_a_gateway_that_does_not_answer_leaves_the_payment_in_progress(
     store, gateway, json_logs, monkeypatch
 ):
-    unrecorded_charge(store, gateway, "tbk-ok")
+    halfway(store, gateway, "tbk-ok")
 
     def down(token: str) -> Any:
         raise PaymentGatewayUnavailableError("La pasarela no responde")
 
     with monkeypatch.context() as patch:
-        patch.setattr(gateway, "status", down)
+        patch.setattr(gateway, "commit", down)
         assert reconciliation.reconcile_once(lambda: InMemoryUnitOfWork(store), gateway) == 0
 
     assert reconciliation.reconcile_once(lambda: InMemoryUnitOfWork(store), gateway) == 1
 
 
-def test_stopping_does_not_wait_for_the_remaining_transactions(store, gateway, json_logs):
+def test_stopping_does_not_wait_for_the_remaining_payments(store, gateway, json_logs):
     for number in range(3):
-        order_id = new_order(store, f"orden-{number}")
-        gateway.commit(gateway.approve(f"tbk-{number}", order_id))
+        halfway(store, gateway, f"tbk-{number}", f"WP-{number}")
     answers = iter([False, True])
 
     registered = reconciliation.reconcile_once(
@@ -146,11 +159,11 @@ def test_stopping_does_not_wait_for_the_remaining_transactions(store, gateway, j
 
     assert registered == 1
     (run,) = reconciliation_logs(json_logs())
-    assert (run["open_count"], run["registered_count"]) == (3, 1)
+    assert (run["in_progress_count"], run["registered_count"]) == (3, 1)
 
 
 def test_a_database_outage_is_logged_and_the_next_pass_registers(store, gateway, json_logs):
-    unrecorded_charge(store, gateway, "tbk-ok")
+    halfway(store, gateway, "tbk-ok")
     outages = iter([OperationalError("SELECT 1", {}, ConnectionRefusedError("no responde"))])
     stop = CountingStop(waits=2)
 

@@ -5,7 +5,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, Response, status
 
-from orders_inventory.application.ports import PaymentResult
 from orders_inventory.application.use_cases import orders
 from orders_inventory.infrastructure.api.dependencies import CurrentTenant, Gateway, Uow
 from orders_inventory.infrastructure.api.errors import (
@@ -94,7 +93,10 @@ def get_order(order_id: str, uow: Uow) -> orders.OrderView:
     responses=error_responses(404, 409, 422),
 )
 def cancel_order(order_id: str, body: CancellationIn, uow: Uow) -> orders.OrderView:
-    """Cancela y libera la reserva; 409 si ya estaba cancelada o en un estado que no lo permite."""
+    """Cancela y libera la reserva.
+
+    409 si ya estaba cancelada, si su estado no lo permite o si tiene un pago en curso.
+    """
     return orders.cancel_order(uow, orders.CancelOrder(order_id=order_id, reason=body.reason))
 
 
@@ -108,8 +110,8 @@ def start_payment(order_id: str, uow: Uow, gateway: Gateway) -> orders.PaymentTr
     """Crea en la pasarela una transacción por el total de la orden, sin cobrar nada.
 
     El cliente la paga en `url` con el `token` y la tienda la confirma con
-    `POST /orders/{id}/payment`. 409 si la orden no espera pago o su plazo venció. Cada llamada
-    crea otra transacción: sirve para reintentar.
+    `POST /orders/{id}/payment`. 409 si la orden no espera pago, su plazo venció o tiene un pago
+    en curso. Cada llamada crea otra transacción: sirve para reintentar.
     """
     return orders.start_payment(uow, gateway, order_id)
 
@@ -118,41 +120,29 @@ def start_payment(order_id: str, uow: Uow, gateway: Gateway) -> orders.PaymentTr
     "/{order_id}/payment",
     response_model=PaymentOut,
     responses={
-        202: {
-            "model": PaymentOut,
-            "description": (
-                "Pago tardío, sobre una orden cancelada, duplicado o por un monto distinto al "
-                "total: se pide devolver lo cobrado (RefundRequested). Con otro monto, la orden "
-                "sigue pendiente. Si llegó tarde a una orden que esperaba el pago, la orden "
-                "se vence (CANCELLED, PAYMENT_EXPIRED) y libera su reserva"
-            ),
-        },
         **error_responses(404, 409, 422),
         409: {
             "model": ErrorResponse,
-            "description": "La transacción es de otra orden, el cliente aún no responde en la "
-            "pasarela o venció: no se cobra nada",
+            "description": "La orden no se puede pagar (cancelada, vencida, pagada u otro pago en "
+            "curso), la transacción es de otra orden, el cliente no respondió en la pasarela o la "
+            "transacción venció: no se cobra nada",
         },
         503: GATEWAY_UNAVAILABLE,
     },
 )
 def confirm_payment(
-    order_id: str, body: PaymentIn, response: Response, uow: Uow, gateway: Gateway
+    order_id: str, body: PaymentIn, uow: Uow, gateway: Gateway
 ) -> orders.PaymentView:
-    """Confirma la transacción en la pasarela, comprueba el monto y lo aplica a la orden.
+    """Cobra la transacción que el cliente respondió en la pasarela y aplica el resultado.
 
-    200 si el pago se aplicó (AWAITING_DISPATCH) o se rechazó (la orden se cancela y libera su
-    reserva); 202 si llegó tarde, la orden ya estaba cancelada o pagada con otro pago, o se cobró
-    un monto distinto al total (se pide el reembolso; si llegó tarde a una orden pendiente, la
-    orden además se vence). Repetir la misma confirmación devuelve el resultado ya registrado. 422
-    si la tienda no creó una transacción con ese token.
+    `ACCEPTED` deja la orden en AWAITING_DISPATCH; `REJECTED` la cancela y libera su reserva.
+    Antes de cobrar comprueba que la orden se pueda pagar y la deja con el pago en curso: hasta
+    el resultado no vence, no se cancela y no admite otro pago. Repetir la misma confirmación
+    devuelve el resultado ya registrado. 422 si la tienda no creó una transacción con ese token.
     """
-    view = orders.confirm_payment(
+    return orders.confirm_payment(
         uow, gateway, orders.ConfirmPayment(order_id=order_id, token=body.token)
     )
-    if view.result == PaymentResult.REFUND_REQUESTED:
-        response.status_code = status.HTTP_202_ACCEPTED
-    return view
 
 
 @router.post(

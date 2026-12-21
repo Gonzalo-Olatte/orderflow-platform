@@ -1,12 +1,14 @@
 """Conciliación de pagos contra PostgreSQL y RabbitMQ reales.
 
-La falla de origen es siempre la misma: la pasarela cobró y la tienda no alcanzó a registrarlo.
-Una pasada del proceso lo registra una sola vez, aunque haya varios procesos, aunque el cliente
-confirme a la vez y aunque la base o el broker no estén.
+La falla de origen es siempre la misma: la tienda tomó el pago, la pasarela cobró y el registro no
+se alcanzó a guardar. Una pasada del proceso lo termina una sola vez, aunque haya varios procesos,
+aunque el cliente confirme a la vez y aunque la base o el broker no estén.
 """
 
+import threading
 from collections import Counter
 from dataclasses import replace
+from datetime import timedelta
 from functools import partial
 
 import pytest
@@ -14,6 +16,7 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.exc import OperationalError
 
 from orders_inventory.application.outbox_relay import relay_outbox
+from orders_inventory.application.ports import PaymentGatewayUnavailableError
 from orders_inventory.application.use_cases.orders import (
     ConfirmPayment,
     PaymentView,
@@ -23,27 +26,26 @@ from orders_inventory.application.use_cases.orders import (
     reconcile_payment,
     start_payment,
 )
-from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.domain.order import OrderId, OrderPolicy
 from orders_inventory.infrastructure import reconciliation
 from orders_inventory.infrastructure.messaging.publisher import RabbitMqPublisher
 from orders_inventory.infrastructure.persistence.outbox import SqlOutbox
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.integration.locks import wait_until_blocked
 from tests.integration.payments import (
     answered,
     charges,
     expire_transaction,
-    open_transaction,
-    transaction_status,
+    payment_in_progress,
     webpay,
 )
 from tests.integration.test_create_order import order, shop, stock
-from tests.integration.test_late_payment_outage import CommitFails
 from tests.integration.test_order_lifecycle_api import (
+    PAY_UNTIL,
     due_order,
+    expire,
     order_events,
     payment_rows,
-    refund_reasons,
-    reserved_units,
     together,
 )
 from tests.integration.test_outbox_relay import bodies, broker, pending, publisher
@@ -52,6 +54,20 @@ from tests.unit.infrastructure.messaging.test_relay_process import CountingStop
 __all__ = ["broker", "publisher", "shop"]  # fixtures compartidas
 
 WORKERS = 4
+
+
+class CommitFails(SqlAlchemyUnitOfWork):
+    """La conexión se corta en el commit número ``at`` (el segundo de un pago es el registro)."""
+
+    def __init__(self, engine: Engine, at: int = 1) -> None:
+        super().__init__(engine)
+        self._remaining = at
+
+    def commit(self) -> None:
+        self._remaining -= 1
+        if self._remaining == 0:
+            raise OperationalError("COMMIT", {}, ConnectionError("server closed the connection"))
+        super().commit()
 
 
 def new_order(engine: Engine, quantity: int = 2) -> str:
@@ -69,9 +85,8 @@ def unrecorded(engine: Engine, order_id: str, token: str) -> str:
     """La pasarela cobra y la base se corta justo al registrar el pago."""
     command = ConfirmPayment(order_id=order_id, token=token)
     with pytest.raises(OperationalError):
-        confirm_payment(CommitFails(engine), webpay(engine), command)
-    assert charges(engine) == 1
-    assert payment_rows(engine) == 0
+        confirm_payment(CommitFails(engine, at=2), webpay(engine), command)
+    assert payment_in_progress(engine, order_id) == token
     return token
 
 
@@ -87,58 +102,89 @@ def test_a_charge_lost_on_commit_is_registered_by_the_next_pass(shop):
     order_id = new_order(shop)
     token = unrecorded(shop, order_id, answered(shop, order_id))
     assert order_status(shop, order_id) == "PENDING_PAYMENT"
+    assert (charges(shop), payment_rows(shop)) == (1, 0)
 
     assert [reconcile(shop), reconcile(shop)] == [1, 0]
 
     assert order_status(shop, order_id) == "AWAITING_DISPATCH"
     assert order_events(shop, order_id) == ["OrderCreated", "OrderPaid"]
     assert (charges(shop), payment_rows(shop)) == (1, 1)
-    assert transaction_status(shop, token) == "REGISTERED"
+    assert payment_in_progress(shop, order_id) is None
     # El cliente vuelve después: recibe el mismo resultado.
     assert confirm(shop, order_id, token).result == "ACCEPTED"
     assert (charges(shop), payment_rows(shop)) == (1, 1)
 
 
-def test_a_lost_charge_by_another_amount_is_refunded(shop):
+def test_a_payment_taken_in_time_pays_the_order_even_if_it_is_finished_late(clean_engine):
+    """La tienda se cayó cobrando y el plazo terminó: la orden no venció, así que se paga."""
+    order_id = due_order(clean_engine)
+    token = answered(clean_engine, order_id)
+    with pytest.raises(OperationalError):
+        confirm_payment(
+            CommitFails(clean_engine, at=2),
+            webpay(clean_engine),
+            ConfirmPayment(order_id=order_id, token=token),
+            lambda: PAY_UNTIL - timedelta(seconds=1),
+        )
+
+    assert expire(clean_engine) == ()
+    assert reconcile(clean_engine) == 1
+
+    assert order_status(clean_engine, order_id) == "AWAITING_DISPATCH"
+    assert order_events(clean_engine, order_id) == ["OrderCreated", "OrderPaid"]
+
+
+def test_a_payment_cut_before_charging_is_charged_by_the_next_pass(shop):
+    """La pasarela no respondió: la tienda no sabe si cobró, y repetirlo es seguro."""
     order_id = new_order(shop)
-    unrecorded(shop, order_id, answered(shop, order_id, charged_amount="1000"))
+    token = answered(shop, order_id)
+    down = webpay(create_engine(shop.url.set(port=1), connect_args={"connect_timeout": 2}))
+    with pytest.raises(PaymentGatewayUnavailableError):
+        confirm_payment(
+            SqlAlchemyUnitOfWork(shop), down, ConfirmPayment(order_id=order_id, token=token)
+        )
+    assert (charges(shop), payment_in_progress(shop, order_id)) == (0, token)
 
     assert reconcile(shop) == 1
 
-    assert refund_reasons(shop, order_id) == ["AMOUNT_MISMATCH"]
-    assert order_status(shop, order_id) == "PENDING_PAYMENT"
+    assert (charges(shop), order_status(shop, order_id)) == (1, "AWAITING_DISPATCH")
 
 
-def test_a_lost_charge_of_an_order_whose_term_ended_is_refunded(clean_engine):
-    """Regla actual: lo que se registra después del plazo se devuelve, aunque se cobró antes."""
+def test_a_payment_that_expired_in_the_gateway_releases_the_order(clean_engine):
     order_id = due_order(clean_engine)
     token = answered(clean_engine, order_id)
-    webpay(clean_engine).commit(token)
+    with SqlAlchemyUnitOfWork(clean_engine) as uow:
+        order = uow.orders.get_for_update(OrderId.parse(order_id))
+        assert order is not None
+        order.begin_payment(token, PAY_UNTIL - timedelta(seconds=1))
+        uow.commit()
+    expire_transaction(clean_engine, token)
 
-    assert reconcile(clean_engine) == 1
+    assert reconcile(clean_engine) == 0
 
-    view = get_order(SqlAlchemyUnitOfWork(clean_engine), order_id)
-    assert (view.status, view.cancel_reason) == ("CANCELLED", "PAYMENT_EXPIRED")
-    assert refund_reasons(clean_engine, order_id) == ["LATE_PAYMENT"]
-    assert reserved_units(clean_engine) == 0
+    assert (charges(clean_engine), payment_in_progress(clean_engine, order_id)) == (0, None)
+    assert expire(clean_engine) == (order_id,)  # y ahora sí vence
 
 
-def test_only_transactions_the_gateway_will_never_charge_are_closed(shop):
+def test_transactions_the_customer_did_not_confirm_are_never_charged(shop):
     order_id = new_order(shop)
-    waiting, approved = open_transaction(shop, order_id), answered(shop, order_id)
-    expired = answered(shop, order_id)
-    expire_transaction(shop, expired)
+    answered(shop, order_id)
 
     assert reconcile(shop) == 0
 
-    assert [transaction_status(shop, token) for token in (waiting, approved, expired)] == [
-        "OPEN",
-        "OPEN",
-        "ABANDONED",
-    ]
-    assert charges(shop) == 0  # conciliar nunca cobra
-    # La que seguía abierta todavía sirve para pagar.
-    assert confirm(shop, order_id, approved).result == "ACCEPTED"
+    assert charges(shop) == 0
+
+
+def test_a_payment_that_cannot_be_taken_charges_nothing(shop):
+    """La base se corta al tomar el pago: la pasarela ni se entera y se puede reintentar."""
+    order_id = new_order(shop)
+    command = ConfirmPayment(order_id=order_id, token=answered(shop, order_id))
+
+    with pytest.raises(OperationalError):
+        confirm_payment(CommitFails(shop), webpay(shop), command)
+
+    assert (charges(shop), payment_in_progress(shop, order_id)) == (0, None)
+    assert confirm(shop, order_id, command.token).result == "ACCEPTED"
 
 
 def test_several_reconcilers_at_once_register_the_charge_once(shop):
@@ -166,7 +212,6 @@ def test_a_reconciler_racing_the_customer_registers_the_charge_once(shop):
         order_id = new_order(shop, quantity=1)
         token = answered(shop, order_id)
         together([partial(confirm, shop, order_id, token), partial(reconcile, shop)])
-        reconcile(shop)  # por si la pasada miró antes del cobro
         assert order_events(shop, order_id) == ["OrderCreated", "OrderPaid"]
     assert (charges(shop), payment_rows(shop)) == (5, 5)
     assert stock(shop)["TSH-001"] == (10, 5)
@@ -192,8 +237,8 @@ def test_a_pass_cut_while_registering_is_completed_by_the_next(shop, caplog):
     """La base se corta al guardar el primero de dos cobros perdidos: ninguno queda a medias."""
     orders = [new_order(shop, quantity=1) for _ in range(2)]
     for order_id in orders:
-        webpay(shop).commit(answered(shop, order_id))
-    # Primera pasada: se listan las transacciones y falla el registro de la primera.
+        unrecorded(shop, order_id, answered(shop, order_id))
+    # Primera pasada: se listan los pagos en curso y falla el registro del primero.
     units = iter([SqlAlchemyUnitOfWork(shop), CommitFails(shop)])
 
     reconciliation.run(
@@ -248,3 +293,28 @@ def test_with_rabbitmq_down_the_payment_is_registered_and_published_later(shop, 
         "OrderCreated",
         "OrderPaid",
     ]
+
+
+def test_repeating_a_registered_payment_never_deadlocks(shop):
+    """Quien repite el pago y quien lo concilia bloquean en el mismo orden: orden y referencia."""
+    order_id = new_order(shop)
+    token = answered(shop, order_id)
+    paid = confirm(shop, order_id, token)
+    with SqlAlchemyUnitOfWork(shop) as uow:
+        transaction = uow.payment_transactions.get(token)
+    assert transaction is not None
+    results: list[object] = []
+    late = threading.Thread(
+        target=lambda: results.append(
+            reconcile_payment(SqlAlchemyUnitOfWork(shop), webpay(shop), transaction)
+        )
+    )
+
+    with SqlAlchemyUnitOfWork(shop) as uow:
+        uow.orders.get_for_update(OrderId.parse(order_id))
+        late.start()
+        wait_until_blocked(shop)
+        assert uow.payments.claim(paid.payment_ref) is not None
+    late.join(timeout=10)
+
+    assert results == [paid]

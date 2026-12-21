@@ -3,7 +3,6 @@
 import pytest
 from sqlalchemy import CheckConstraint, Index, UniqueConstraint
 
-from orders_inventory.application.ports import PaymentTransactionStatus
 from orders_inventory.domain.cart import CartStatus
 from orders_inventory.domain.order import CancelReason, OrderStatus
 from orders_inventory.infrastructure.persistence.models import metadata, sql_in
@@ -51,11 +50,6 @@ def test_sql_in_quotes_each_value():
         ("orders", "ck_orders_valid_status", [s.value for s in OrderStatus]),
         ("orders", "ck_orders_valid_cancel_reason", [r.value for r in CancelReason]),
         ("carts", "ck_carts_valid_status", [s.value for s in CartStatus]),
-        (
-            "payment_transactions",
-            "ck_payment_transactions_valid_status",
-            [s.value for s in PaymentTransactionStatus],
-        ),
     ],
 )
 def test_status_checks_follow_the_domain_enums(table, check, values):
@@ -91,7 +85,6 @@ def test_money_columns_hold_four_decimals():
         ("payments", "amount"),
         ("payment_transactions", "amount"),
         ("simulated_webpay_transactions", "amount"),
-        ("simulated_webpay_transactions", "charged_amount"),
     }
     for table, column in money:
         numeric = metadata.tables[table].columns[column].type
@@ -128,7 +121,7 @@ def test_products_repeat_the_stock_invariants():
     [
         ("orders", "ix_orders_pending_payment_pay_until", "status = 'PENDING_PAYMENT'"),
         ("carts", "ix_carts_active_expires_at", "status = 'ACTIVE'"),
-        ("payment_transactions", "ix_payment_transactions_open_created_at", "status = 'OPEN'"),
+        ("orders", "ix_orders_payment_in_progress", "payment_token IS NOT NULL"),
         ("outbox", "ix_outbox_unpublished_position", "published_at IS NULL"),
     ],
 )

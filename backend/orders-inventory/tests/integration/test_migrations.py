@@ -238,13 +238,23 @@ def test_a_payment_reference_is_recorded_only_once(migrated):
     assert violates(migrated, duplicate_payment) == "uq_payments_payment_ref"
 
 
+def test_only_an_order_waiting_for_payment_can_have_one_in_progress(migrated):
+    name = violates(
+        migrated,
+        lambda c: insert_order(
+            c, status="AWAITING_DISPATCH", payment_ref="WP-1", payment_token="tbk-1"
+        ),
+    )
+    assert name == "ck_orders_payment_in_progress_only_when_pending"
+
+
 def test_a_payment_transaction_belongs_to_an_order(migrated):
     name = violates(
         migrated,
         lambda c: c.execute(
             text(
-                "INSERT INTO payment_transactions (token, order_id, amount, currency, status, "
-                "created_at) VALUES ('tbk-1', :order_id, 9990, 'CLP', 'OPEN', now())"
+                "INSERT INTO payment_transactions (token, order_id, amount, currency, "
+                "created_at) VALUES ('tbk-1', :order_id, 9990, 'CLP', now())"
             ),
             {"order_id": uuid.uuid4()},
         ),

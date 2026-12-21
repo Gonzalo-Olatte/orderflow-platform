@@ -133,12 +133,6 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "pago.token": ("POST", "/orders/{order}/payment", '{"token": ?}', TEXTS),
     "pasarela.token": ("POST", PAYMENT_PAGE, '{"token": ?, "approve": true}', TEXTS),
     "pasarela.approve": ("POST", PAYMENT_PAGE, '{"token": "{token}", "approve": ?}', TEXTS),
-    "pasarela.charged_amount": (
-        "POST",
-        PAYMENT_PAGE,
-        '{"token": "{token}", "approve": true, "charged_amount": ?}',
-        PRICES,
-    ),
     "despacho.courier": (
         "POST",
         "/orders/{paid}/dispatch",

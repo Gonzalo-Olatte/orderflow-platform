@@ -18,7 +18,6 @@ from orders_inventory.application.ports import (
     IdempotencyRecord,
     PaymentRecord,
     PaymentTransaction,
-    PaymentTransactionStatus,
 )
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.order import Order, OrderId, OrderStatus
@@ -183,6 +182,7 @@ class SqlOrderRepository:
             select(ORDERS)
             .where(ORDERS.c.status == OrderStatus.PENDING_PAYMENT.value)
             .where(ORDERS.c.pay_until <= now)
+            .where(ORDERS.c.payment_token.is_(None))
             .order_by(ORDERS.c.pay_until, ORDERS.c.id)
             .limit(limit)
             .with_for_update(skip_locked=True)
@@ -367,7 +367,7 @@ class SqlPaymentTransactionRepository:
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
         self._added: list[PaymentTransaction] = []
-        self._closed: dict[str, PaymentTransactionStatus] = {}
+        self._registered: dict[str, str] = {}
 
     def get(self, token: str) -> PaymentTransaction | None:
         row = _one(
@@ -376,11 +376,11 @@ class SqlPaymentTransactionRepository:
         )
         return None if row is None else payment_transaction_from_row(row)
 
-    def list_open(self) -> Sequence[PaymentTransaction]:
-        """Usa el índice parcial ``ix_payment_transactions_open_created_at``."""
+    def list_in_progress(self) -> Sequence[PaymentTransaction]:
+        """Usa el índice parcial ``ix_orders_payment_in_progress``."""
         statement = (
             select(PAYMENT_TRANSACTIONS)
-            .where(PAYMENT_TRANSACTIONS.c.status == PaymentTransactionStatus.OPEN.value)
+            .join(ORDERS, ORDERS.c.payment_token == PAYMENT_TRANSACTIONS.c.token)
             .order_by(PAYMENT_TRANSACTIONS.c.created_at, PAYMENT_TRANSACTIONS.c.token)
         )
         rows = self._connection.execute(statement).mappings()
@@ -389,18 +389,17 @@ class SqlPaymentTransactionRepository:
     def add(self, transaction: PaymentTransaction) -> None:
         self._added.append(transaction)
 
-    def close(self, token: str, status: PaymentTransactionStatus) -> None:
-        self._closed[token] = status
+    def register(self, token: str, payment_ref: str) -> None:
+        self._registered[token] = payment_ref
 
     def flush(self) -> None:
         for transaction in self._added:
             self._connection.execute(
                 insert(PAYMENT_TRANSACTIONS).values(payment_transaction_values(transaction))
             )
-        for token, status in self._closed.items():
+        for token, payment_ref in self._registered.items():
             self._connection.execute(
                 update(PAYMENT_TRANSACTIONS)
                 .where(PAYMENT_TRANSACTIONS.c.token == token)
-                .where(PAYMENT_TRANSACTIONS.c.status != PaymentTransactionStatus.REGISTERED.value)
-                .values(status=status.value)
+                .values(payment_ref=payment_ref)
             )

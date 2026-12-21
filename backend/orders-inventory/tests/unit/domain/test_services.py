@@ -154,10 +154,16 @@ class TestPlaceOrder:
         assert products[TSHIRT].stock.reserved == Quantity(0)
 
 
+def rejected_by_the_gateway(order: Order, products: dict[Sku, Product]) -> None:
+    if order.status is OrderStatus.PENDING_PAYMENT:
+        order.begin_payment("tbk-1", NOW)
+    reject_payment(order, products)
+
+
 RELEASES = {
     "cliente": lambda order, products: cancel_order(order, products, CancelReason.CUSTOMER),
     "tienda": lambda order, products: cancel_order(order, products, CancelReason.STORE),
-    "pago rechazado": reject_payment,
+    "pago rechazado": rejected_by_the_gateway,
     "plazo vencido": lambda order, products: expire_order(order, products, PAY_UNTIL),
 }
 
@@ -191,7 +197,9 @@ class TestReleasingServices:
         order = placed(OrderStatus.PENDING_PAYMENT, products)
         other = place(products, (TSHIRT, 1))
         release(order, products)
-        with pytest.raises(InvalidOrderTransitionError, match=r"^La orden \S+ (está|no puede)"):
+        with pytest.raises(
+            InvalidOrderTransitionError, match=r"^La orden \S+ (está|no puede|no tiene un pago)"
+        ):
             release(order, products)
         assert other.holds_stock
         assert stock(products) == {"TSH-001": (10, 1), "MUG-002": (5, 0)}

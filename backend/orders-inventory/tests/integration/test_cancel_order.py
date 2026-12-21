@@ -18,7 +18,7 @@ from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyU
 from tests.integration.locks import wait_until_blocked
 from tests.integration.test_create_order import clock, order, shop, stock
 from tests.integration.test_sql_unit_of_work import read_outbox
-from tests.unit.domain.helpers import NOW, PAYMENT_REF
+from tests.unit.domain.helpers import pay
 
 __all__ = ["shop"]  # fixture compartida con test_create_order
 
@@ -55,7 +55,7 @@ def test_cancelling_a_paid_order_saves_the_refund_request(shop):
     with SqlAlchemyUnitOfWork(shop) as uow:
         paid = uow.orders.get_for_update(OrderId.parse(view.order_id))
         assert paid is not None
-        paid.confirm_payment(PAYMENT_REF, paid.total, NOW)
+        pay(paid)
         uow.commit()
 
     cancel(shop, view.order_id)

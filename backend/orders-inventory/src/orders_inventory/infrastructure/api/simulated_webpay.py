@@ -18,13 +18,6 @@ from orders_inventory.infrastructure.payments import PAYMENT_PAGE, SimulatedWebp
 class AnswerIn(BaseModel):
     token: str = Field(max_length=128, description="Token de la transacción")
     approve: bool = Field(description="true aprueba el pago; false lo rechaza")
-    charged_amount: str | None = Field(
-        default=None,
-        max_length=32,
-        description="Solo para pruebas: hace que la pasarela cobre otro monto, para mostrar que la "
-        "tienda lo detecta. Sin él se cobra el de la transacción",
-        examples=["1000"],
-    )
 
 
 def simulated_webpay_router(gateway: SimulatedWebpay) -> APIRouter:
@@ -47,6 +40,6 @@ def simulated_webpay_router(gateway: SimulatedWebpay) -> APIRouter:
 
         No cobra: el cobro ocurre cuando la tienda confirma con `POST /orders/{id}/payment`.
         """
-        gateway.answer(body.token, approve=body.approve, charged_amount=body.charged_amount)
+        gateway.answer(body.token, approve=body.approve)
 
     return router

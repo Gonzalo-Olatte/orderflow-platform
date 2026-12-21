@@ -15,6 +15,8 @@ from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.errors import (
     InvalidOrderError,
     InvalidOrderTransitionError,
+    PaymentConflictError,
+    PaymentInProgressError,
     RetractPeriodExpiredError,
 )
 from orders_inventory.domain.events import (
@@ -175,19 +177,6 @@ class CancelReason(StrEnum):
     STORE = "STORE"
 
 
-class PaymentOutcome(StrEnum):
-    """Qué pasó con una confirmación de pago recibida desde la pasarela.
-
-    ACCEPTED: la orden quedó pagada. ALREADY_APPLIED: la misma confirmación llegó otra vez y
-    no cambia nada. REFUND_REQUESTED: el pago no se puede aplicar (llegó tarde, la orden ya
-    estaba cancelada o pagada con otro, o se cobró un monto distinto) y se pide devolverlo.
-    """
-
-    ACCEPTED = "ACCEPTED"
-    ALREADY_APPLIED = "ALREADY_APPLIED"
-    REFUND_REQUESTED = "REFUND_REQUESTED"
-
-
 _ALLOWED_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.PENDING_PAYMENT: frozenset({OrderStatus.AWAITING_DISPATCH, OrderStatus.CANCELLED}),
     OrderStatus.AWAITING_DISPATCH: frozenset({OrderStatus.IN_DISPATCH, OrderStatus.CANCELLED}),
@@ -218,6 +207,10 @@ class Order(AggregateRoot):
     ``_ALLOWED_TRANSITIONS``. Mientras está pendiente de pago o de despacho, la orden mantiene
     reservadas sus unidades. Toda orden pagada que se cancela o se devuelve pide el reembolso.
 
+    Antes de cobrar, la orden toma el pago (``begin_payment``): comprueba que se pueda pagar y
+    queda con ``payment_token``, el pago en curso. Hasta conocer su resultado no admite otro
+    pago, no se cancela y no vence. Así todo cobro cae en una orden que lo espera.
+
     El constructor reconstruye una orden existente (por ejemplo, desde la base de datos)
     sin emitir eventos y exige los datos propios de su estado; ``Order.create`` crea una orden
     nueva y registra ``OrderCreated``.
@@ -229,6 +222,7 @@ class Order(AggregateRoot):
         "_lines",
         "_pay_until",
         "_payment_ref",
+        "_payment_token",
         "_retract_until",
         "_shipment",
         "_status",
@@ -241,6 +235,7 @@ class Order(AggregateRoot):
         *,
         pay_until: datetime,
         status: OrderStatus = OrderStatus.PENDING_PAYMENT,
+        payment_token: str | None = None,
         payment_ref: str | None = None,
         shipment: Shipment | None = None,
         retract_until: datetime | None = None,
@@ -254,6 +249,7 @@ class Order(AggregateRoot):
         self._lines = self._validate_lines(tuple(lines))
         self._pay_until = pay_until
         self._status = status
+        self._payment_token = payment_token
         self._payment_ref = payment_ref
         self._shipment = shipment
         self._retract_until = retract_until
@@ -329,6 +325,11 @@ class Order(AggregateRoot):
         return self._pay_until
 
     @property
+    def payment_token(self) -> str | None:
+        """El token de la transacción que se está cobrando, o ``None``."""
+        return self._payment_token
+
+    @property
     def payment_ref(self) -> str | None:
         return self._payment_ref
 
@@ -365,70 +366,65 @@ class Order(AggregateRoot):
         return now >= self._pay_until
 
     def require_payable(self, now: datetime) -> None:
-        """Exige que la orden espere su pago y siga dentro del plazo, antes de iniciar uno."""
+        """Exige que la orden espere su pago, dentro del plazo y sin otro pago en curso."""
         self._require_status(OrderStatus.PENDING_PAYMENT, "iniciar su pago")
+        self._require_no_payment_in_progress()
         if self.payment_expired(now):
             raise InvalidOrderTransitionError(
                 f"El plazo de pago de la orden {self._id} terminó el {self._pay_until.isoformat()}"
             )
 
-    def confirm_payment(self, payment_ref: str, charged: Money, now: datetime) -> PaymentOutcome:
-        """Aplica un pago aprobado por la pasarela, que cobró ``charged``.
+    def begin_payment(self, token: str, now: datetime) -> None:
+        """Toma el pago ``token`` antes de cobrarlo: aquí se decide si la orden se puede pagar.
 
-        Solo se acepta mientras la orden está pendiente de pago, dentro de su plazo y si lo
-        cobrado es exactamente su total. Si no, el estado no cambia y se pide devolver lo
-        cobrado, con el motivo de por qué no se aplicó:
-
-        - ``DUPLICATE_PAYMENT``: la orden ya tenía otro pago.
-        - ``ORDER_CANCELLED``: la orden ya estaba cancelada por el cliente, la tienda o un pago
-          rechazado, a cualquier hora: el pago no se iba a aplicar aunque llegara a tiempo.
-        - ``LATE_PAYMENT``: la orden se venció (``PAYMENT_EXPIRED``), o sigue pendiente y el pago
-          llegó con el plazo vencido (``now >= pay_until``).
-        - ``AMOUNT_MISMATCH``: la orden esperaba el pago, pero se cobró otro monto u otra moneda.
-          Sigue pendiente: se puede volver a pagar dentro del plazo.
-
-        Una orden pendiente con el plazo vencido debe vencerse antes (``services.expire_order``),
-        como hace la capa de aplicación, para que el reembolso quede después de la cancelación y
-        la reserva no siga tomada. Repetir la confirmación del pago ya aplicado no hace nada;
-        descartar reintentos de un pago devuelto le corresponde a la capa de aplicación.
+        Tomar otra vez el mismo pago no cambia nada, aunque el plazo ya haya pasado: se decidió
+        la primera vez.
         """
-        _require_aware(now)
+        if token != self._payment_token:
+            self.require_payable(now)
+            self._payment_token = token
+
+    def release_payment(self, token: str) -> None:
+        """El pago ``token`` terminó sin cobrarse: la orden vuelve a esperar uno.
+
+        Si ya no es el pago en curso no cambia nada (otra petición lo soltó antes).
+        """
+        if token == self._payment_token:
+            self._payment_token = None
+
+    def confirm_payment(self, payment_ref: str, charged: Money) -> None:
+        """Registra que la pasarela cobró ``charged`` por el pago en curso.
+
+        La transacción se creó por el total de la orden, que no cambia: otro monto u otra moneda
+        es una falla de la pasarela (``PaymentConflictError``) y la orden queda como estaba.
+        """
         ref = _required_text(payment_ref, "La referencia de pago no puede estar vacía")
-        if ref == self._payment_ref:
-            return PaymentOutcome.ALREADY_APPLIED
-        awaiting = self._status is OrderStatus.PENDING_PAYMENT and not self.payment_expired(now)
-        if awaiting and charged == self.total:
-            self._transition_to(OrderStatus.AWAITING_DISPATCH)
-            self._payment_ref = ref
-            self._record(
-                OrderPaid(
-                    order_id=str(self._id),
-                    payment_ref=ref,
-                    total=str(self.total.amount),
-                    currency=self.currency,
-                )
+        if charged != self.total:
+            raise PaymentConflictError(
+                f"La pasarela cobró {charged.amount} {charged.currency} por la orden {self._id}, "
+                f"que vale {self.total.amount} {self.currency}"
             )
-            return PaymentOutcome.ACCEPTED
-        if awaiting:
-            reason = "AMOUNT_MISMATCH"
-        elif self._payment_ref is not None:
-            reason = "DUPLICATE_PAYMENT"
-        elif self._status is OrderStatus.CANCELLED and (
-            self._cancel_reason is not CancelReason.PAYMENT_EXPIRED
-        ):
-            reason = "ORDER_CANCELLED"
-        else:
-            reason = "LATE_PAYMENT"
-        self._request_refund(ref, charged, reason)
-        return PaymentOutcome.REFUND_REQUESTED
+        self._finish_payment()
+        self._transition_to(OrderStatus.AWAITING_DISPATCH)
+        self._payment_ref = ref
+        self._record(
+            OrderPaid(
+                order_id=str(self._id),
+                payment_ref=ref,
+                total=str(self.total.amount),
+                currency=self.currency,
+            )
+        )
 
     def reject_payment(self) -> None:
-        self._require_status(OrderStatus.PENDING_PAYMENT, "rechazar su pago")
+        """La pasarela rechazó el pago en curso: la orden se cancela."""
+        self._finish_payment()
         self._cancel(CancelReason.PAYMENT_REJECTED)
 
     def expire(self, now: datetime) -> None:
         """Cancela por falta de pago; solo procede una vez vencido ``pay_until``."""
         self._require_status(OrderStatus.PENDING_PAYMENT, "vencer su plazo de pago")
+        self._require_no_payment_in_progress()
         if not self.payment_expired(now):
             raise InvalidOrderTransitionError(
                 f"La orden {self._id} tiene plazo de pago hasta {self._pay_until.isoformat()}"
@@ -439,6 +435,7 @@ class Order(AggregateRoot):
         """Cancelación pedida por el cliente o por la tienda."""
         if not isinstance(reason, CancelReason) or reason not in _MANUAL_CANCEL_REASONS:
             raise InvalidOrderError(f"Motivo de cancelación no permitido: {reason}")
+        self._require_no_payment_in_progress()
         self._cancel(reason)
 
     def dispatch(self, shipment: Shipment, policy: OrderPolicy) -> None:
@@ -480,7 +477,7 @@ class Order(AggregateRoot):
         self._record(
             OrderReturned(order_id=str(self._id), returned=self._snapshot(), currency=self.currency)
         )
-        self._request_refund(self._payment_ref, self.total, "RETRACT")
+        self._request_refund(self._payment_ref, "RETRACT")
 
     def _cancel(self, reason: CancelReason) -> None:
         self._transition_to(OrderStatus.CANCELLED)
@@ -494,15 +491,15 @@ class Order(AggregateRoot):
             )
         )
         if self._payment_ref is not None:
-            self._request_refund(self._payment_ref, self.total, f"CANCELLED_{reason.value}")
+            self._request_refund(self._payment_ref, f"CANCELLED_{reason.value}")
 
-    def _request_refund(self, payment_ref: str, amount: Money, reason: str) -> None:
+    def _request_refund(self, payment_ref: str, reason: str) -> None:
         self._record(
             RefundRequested(
                 order_id=str(self._id),
                 payment_ref=payment_ref,
-                amount=str(amount.amount),
-                currency=amount.currency,
+                amount=str(self.total.amount),
+                currency=self.currency,
                 reason=reason,
             )
         )
@@ -522,6 +519,17 @@ class Order(AggregateRoot):
             raise InvalidOrderTransitionError(
                 f"La orden {self._id} está {self._status}: no se puede {action}"
             )
+
+    def _require_no_payment_in_progress(self) -> None:
+        if self._payment_token is not None:
+            raise PaymentInProgressError(
+                f"La orden {self._id} tiene un pago en curso: hay que esperar su resultado"
+            )
+
+    def _finish_payment(self) -> None:
+        if self._payment_token is None:
+            raise InvalidOrderTransitionError(f"La orden {self._id} no tiene un pago en curso")
+        self._payment_token = None
 
     def _transition_to(self, target: OrderStatus) -> None:
         if target not in _ALLOWED_TRANSITIONS[self._status]:

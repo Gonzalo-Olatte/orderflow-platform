@@ -17,7 +17,6 @@ from orders_inventory.application.ports import (
     PaymentRecord,
     PaymentResult,
     PaymentTransaction,
-    PaymentTransactionStatus,
 )
 from orders_inventory.domain.cart import Cart, CartId, CartItem, CartStatus
 from orders_inventory.domain.events import DomainEvent
@@ -122,6 +121,7 @@ def order_values(order: Order) -> AggregateValues:
             "status": order.status.value,
             "currency": order.currency,
             "pay_until": order.pay_until,
+            "payment_token": order.payment_token,
             "payment_ref": order.payment_ref,
             "courier": shipment.courier if shipment else None,
             "tracking_number": shipment.tracking_number if shipment else None,
@@ -158,6 +158,7 @@ def order_from_rows(row: Row, lines: Sequence[Row]) -> Order:
         ],
         pay_until=row["pay_until"],
         status=OrderStatus(row["status"]),
+        payment_token=row["payment_token"],
         payment_ref=row["payment_ref"],
         shipment=Shipment(courier, tracking_number) if courier is not None else None,
         retract_until=row["retract_until"],
@@ -314,7 +315,7 @@ def payment_transaction_values(transaction: PaymentTransaction) -> Values:
         "order_id": uuid.UUID(transaction.order_id),
         "amount": transaction.amount,
         "currency": transaction.currency,
-        "status": transaction.status.value,
+        "payment_ref": transaction.payment_ref,
         "created_at": transaction.created_at,
     }
 
@@ -326,5 +327,5 @@ def payment_transaction_from_row(row: Row) -> PaymentTransaction:
         amount=row["amount"],
         currency=row["currency"],
         created_at=row["created_at"],
-        status=PaymentTransactionStatus(row["status"]),
+        payment_ref=row["payment_ref"],
     )

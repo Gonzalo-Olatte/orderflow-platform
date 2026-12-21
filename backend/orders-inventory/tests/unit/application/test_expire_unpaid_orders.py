@@ -14,8 +14,7 @@ from orders_inventory.application.use_cases.orders import (
     create_order,
     expire_unpaid_orders,
 )
-from orders_inventory.domain.events import RefundRequested
-from orders_inventory.domain.order import CancelReason, OrderId, OrderStatus, PaymentOutcome
+from orders_inventory.domain.order import CancelReason, OrderId, OrderStatus
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from tests.unit.application import fakes
@@ -30,7 +29,6 @@ from tests.unit.application.test_order_use_cases import (
     order_for,
     stock,
 )
-from tests.unit.domain.helpers import PAYMENT_REF
 
 # order_for crea las órdenes a las NOW con 30 minutos para pagar.
 DEADLINE = NOW + POLICY.payment_window
@@ -140,20 +138,23 @@ def test_an_expired_order_is_not_expired_again(uow, store):
     assert (stock(store), len(store.outbox)) == before
 
 
-def test_a_payment_after_expiry_is_refunded_as_late(uow, store):
+def test_an_order_with_a_payment_in_progress_does_not_expire_until_it_is_released(uow, store):
     view = order_for(uow, item("MUG-002", 1))
-    expire(store)
+    with uow:
+        order = uow.orders.get_for_update(OrderId.parse(view.order_id))
+        assert order is not None
+        order.begin_payment("tbk-1", NOW)
+        uow.commit()
+
+    assert expire(store) == ()
+    assert status(store, view.order_id) is OrderStatus.PENDING_PAYMENT
 
     with uow:
         order = uow.orders.get_for_update(OrderId.parse(view.order_id))
         assert order is not None
-        outcome = order.confirm_payment(PAYMENT_REF, order.total, AFTER)
-        (event,) = order.pull_events()
-
-    assert outcome is PaymentOutcome.REFUND_REQUESTED
-    assert order.status is OrderStatus.CANCELLED
-    assert isinstance(event, RefundRequested)
-    assert event.reason == "LATE_PAYMENT"
+        order.release_payment("tbk-1")
+        uow.commit()
+    assert expire(store) == (view.order_id,)
 
 
 def test_products_shared_by_the_batch_are_locked_once_in_sku_order(uow, store, monkeypatch):
