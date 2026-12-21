@@ -5,6 +5,10 @@ detrás de un balanceador) y lanza N peticiones simultáneas por un SKU con stoc
 entre ambos. Cada proceso tiene su propio pool de conexiones: lo único que comparten es
 PostgreSQL, así que la prueba verifica el bloqueo ``SELECT ... FOR UPDATE`` y la clave de
 idempotencia en la base, no un candado dentro de un proceso.
+
+La competencia no depende del reloj: la prueba retiene el producto hasta que ambos procesos
+tienen peticiones esperándolo y recién entonces lo suelta. A quién le toca cada unidad lo
+decide PostgreSQL y no se comprueba.
 """
 
 import json
@@ -19,6 +23,7 @@ import urllib.request
 import uuid
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +31,7 @@ import pytest
 from sqlalchemy import Engine, func, select, text
 
 from orders_inventory.infrastructure.persistence.models import metadata
+from tests.integration.locks import hold_product, wait_for_product_queue
 
 PROCESSES = 2
 REQUESTS = 40
@@ -94,6 +100,7 @@ def api_processes(clean_engine: Engine) -> Iterator[list[str]]:
     try:
         for _ in range(PROCESSES):
             port = free_port()
+            base = f"http://127.0.0.1:{port}"
             command = [
                 sys.executable,
                 "-m",
@@ -107,10 +114,13 @@ def api_processes(clean_engine: Engine) -> Iterator[list[str]]:
             ]
             processes.append(
                 subprocess.Popen(
-                    command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                    command,
+                    env={**env, "PGAPPNAME": base},
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
                 )
             )
-            bases.append(f"http://127.0.0.1:{port}")
+            bases.append(base)
         for base, process in zip(bases, processes, strict=True):
             wait_until_healthy(base, process)
         yield bases
@@ -140,9 +150,22 @@ def all_at_once(bases: list[str], keys: list[str], quantity: int = 1) -> list[Re
     return [reply for reply in replies if reply is not None]
 
 
+def compete(engine: Engine, bases: list[str], quantity: int = 1) -> list[Reply]:
+    """REQUESTS órdenes que se disputan el producto desde ambos procesos a la vez.
+
+    El producto se suelta cuando cada proceso tiene al menos STOCK peticiones esperándolo:
+    cualquiera de los dos podría agotarlo solo.
+    """
+    keys = [uuid.uuid4().hex for _ in range(REQUESTS)]
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with hold_product(engine, SKU):
+            race = executor.submit(all_at_once, bases, keys, quantity)
+            wait_for_product_queue(engine, lambda queue: all(queue[b] >= STOCK for b in bases))
+        return race.result()
+
+
 def create_stock(bases: list[str]) -> None:
-    """Crea el producto y calienta cada proceso (motor y conexión a la base ya abiertos), para
-    que ninguno llegue a la carrera con desventaja."""
+    """Crea el producto y comprueba que cada proceso lo ve."""
     product = {"sku": SKU, "name": "Polera", "price": "9990", "currency": "CLP"}
     assert call(bases[0], "POST", "/products", {**product, "initial_stock": STOCK}).status == 201
     for base in bases:
@@ -157,12 +180,10 @@ def count(engine: Engine, query: Any) -> int:
 def test_n_simultaneous_orders_reserve_exactly_the_stock(api_processes, clean_engine):
     create_stock(api_processes)
 
-    replies = all_at_once(api_processes, [uuid.uuid4().hex for _ in range(REQUESTS)])
+    replies = compete(clean_engine, api_processes)
 
     assert Counter(reply.status for reply in replies) == {201: STOCK, 409: REQUESTS - STOCK}
     assert {r.body["error"] for r in replies if r.status == 409} == {"InsufficientStockError"}
-    # Ambos procesos atendieron peticiones y ambos vendieron: la carrera fue entre procesos.
-    assert {reply.process for reply in replies if reply.status == 201} == set(api_processes)
 
     for base in api_processes:
         product = call(base, "GET", f"/products/{SKU}").body
@@ -180,7 +201,7 @@ def test_n_simultaneous_orders_reserve_exactly_the_stock(api_processes, clean_en
 def test_the_stock_never_goes_negative_with_multi_unit_orders(api_processes, clean_engine):
     create_stock(api_processes)
 
-    replies = all_at_once(api_processes, [uuid.uuid4().hex for _ in range(REQUESTS)], quantity=3)
+    replies = compete(clean_engine, api_processes, quantity=3)
 
     sold = Counter(reply.status for reply in replies)[201]
     assert sold == STOCK // 3
