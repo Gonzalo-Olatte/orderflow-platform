@@ -157,6 +157,12 @@ class OrderOut(BaseModel):
         description="PAYMENT_REJECTED, PAYMENT_EXPIRED, CUSTOMER o STORE, si se canceló",
     )
 
+    payment_in_progress: bool = Field(
+        default=False,
+        description="La pasarela está cobrando un pago de esta orden: hasta conocer el resultado "
+        "no vence, no se cancela y no admite otro pago",
+    )
+
     @computed_field(  # type: ignore[prop-decorator]
         description="Segundos que quedan para pagar, calculados al responder; null si la orden "
         "no está en PENDING_PAYMENT. El panel cuenta hacia atrás desde aquí"
@@ -172,11 +178,26 @@ class PaymentIn(BaseModel):
     token: str = Field(
         max_length=128,
         description=(
-            "Token de la transacción con que el cliente vuelve de la pasarela. En la pasarela "
-            "simulada es el id de la orden, opcionalmente seguido de -sufijo; con el prefijo "
-            "RECHAZO- es un pago rechazado"
+            "Token con que el cliente vuelve de la pasarela: el que entregó "
+            "POST /orders/{id}/payment-transactions"
         ),
-        examples=["5f0c8e9a-3b1d-4c2e-9f7a-1d2e3f4a5b6c-intento-1"],
+        examples=["9f3b6c0d52e84a17b1c4d7e0f2a5968c3d1e4b7a0c9f8e6d5b4a39281706f5e4"],
+    )
+
+
+class PaymentTransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    token: str = Field(description="Identifica la transacción en la pasarela")
+    url: str = Field(
+        description="Dónde paga el cliente; en la pasarela simulada, una ruta de esta API",
+        examples=["/simulated-webpay/payments"],
+    )
+    amount: str = Field(description="Lo que debe cobrar la pasarela: el total de la orden")
+    currency: str = Field(examples=["CLP"])
+    expires_at: datetime = Field(
+        description="Hasta cuándo se puede confirmar (UTC): lo que venza antes entre la "
+        "transacción y el plazo de la orden"
     )
 
 
@@ -185,9 +206,8 @@ class PaymentOut(BaseModel):
 
     result: str = Field(
         description=(
-            "ACCEPTED (orden pagada), REJECTED (pago rechazado: la orden se cancela si esperaba "
-            "pago) o REFUND_REQUESTED (pago tardío, sobre una orden cancelada o duplicado: se "
-            "pide devolverlo)"
+            "ACCEPTED (orden pagada) o REJECTED (pago rechazado: la orden se cancela y libera su "
+            "reserva)"
         ),
         examples=["ACCEPTED"],
     )

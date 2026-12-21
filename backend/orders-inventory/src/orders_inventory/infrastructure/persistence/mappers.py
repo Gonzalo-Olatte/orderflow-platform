@@ -12,7 +12,12 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from orders_inventory.application.ports import IdempotencyRecord, PaymentRecord, PaymentResult
+from orders_inventory.application.ports import (
+    IdempotencyRecord,
+    PaymentRecord,
+    PaymentResult,
+    PaymentTransaction,
+)
 from orders_inventory.domain.cart import Cart, CartId, CartItem, CartStatus
 from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import (
@@ -116,6 +121,7 @@ def order_values(order: Order) -> AggregateValues:
             "status": order.status.value,
             "currency": order.currency,
             "pay_until": order.pay_until,
+            "payment_token": order.payment_token,
             "payment_ref": order.payment_ref,
             "courier": shipment.courier if shipment else None,
             "tracking_number": shipment.tracking_number if shipment else None,
@@ -152,6 +158,7 @@ def order_from_rows(row: Row, lines: Sequence[Row]) -> Order:
         ],
         pay_until=row["pay_until"],
         status=OrderStatus(row["status"]),
+        payment_token=row["payment_token"],
         payment_ref=row["payment_ref"],
         shipment=Shipment(courier, tracking_number) if courier is not None else None,
         retract_until=row["retract_until"],
@@ -299,4 +306,26 @@ def payment_record_from_row(row: Row) -> PaymentRecord:
         currency=row["currency"],
         result=PaymentResult(row["outcome"]),
         received_at=row["received_at"],
+    )
+
+
+def payment_transaction_values(transaction: PaymentTransaction) -> Values:
+    return {
+        "token": transaction.token,
+        "order_id": uuid.UUID(transaction.order_id),
+        "amount": transaction.amount,
+        "currency": transaction.currency,
+        "payment_ref": transaction.payment_ref,
+        "created_at": transaction.created_at,
+    }
+
+
+def payment_transaction_from_row(row: Row) -> PaymentTransaction:
+    return PaymentTransaction(
+        token=row["token"],
+        order_id=str(row["order_id"]),
+        amount=row["amount"],
+        currency=row["currency"],
+        created_at=row["created_at"],
+        payment_ref=row["payment_ref"],
     )

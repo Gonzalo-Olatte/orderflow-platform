@@ -52,6 +52,12 @@ def new_order(*lines: OrderLine, order_id: OrderId = ORDER_ID) -> Order:
     return Order.create(order_id, lines or (order_line(),), NOW, POLICY)
 
 
+def pay(order: Order, payment_ref: str = PAYMENT_REF) -> None:
+    """Paga la orden por su total: toma el pago y registra el cobro."""
+    order.begin_payment("tbk-1", NOW)
+    order.confirm_payment(payment_ref, order.total)
+
+
 def advance(order: Order, status: OrderStatus) -> Order:
     """Lleva una orden recién creada hasta ``status`` usando las transiciones reales."""
     if status is OrderStatus.CANCELLED:
@@ -62,7 +68,7 @@ def advance(order: Order, status: OrderStatus) -> Order:
         OrderStatus.DELIVERED,
         OrderStatus.RETURNED,
     }:
-        order.confirm_payment(PAYMENT_REF, NOW)
+        pay(order)
     if status in {OrderStatus.IN_DISPATCH, OrderStatus.DELIVERED, OrderStatus.RETURNED}:
         order.dispatch(SHIPMENT, POLICY)
     if status in {OrderStatus.DELIVERED, OrderStatus.RETURNED}:

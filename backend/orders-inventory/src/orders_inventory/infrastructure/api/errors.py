@@ -19,6 +19,10 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
 from orders_inventory.application.idempotency import InvalidIdempotencyKeyError
+from orders_inventory.application.ports import (
+    PaymentGatewayUnavailableError,
+    PaymentNotCompletedError,
+)
 from orders_inventory.domain.errors import (
     CartExpiredError,
     CartNotFoundError,
@@ -30,6 +34,8 @@ from orders_inventory.domain.errors import (
     InvalidStockOperationError,
     OrderNotFoundError,
     PaymentConflictError,
+    PaymentInProgressError,
+    PaymentMismatchError,
     ProductAlreadyExistsError,
     ProductNotFoundError,
     RetractPeriodExpiredError,
@@ -50,7 +56,11 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     CartPriceChangedError: 409,
     RetractPeriodExpiredError: 409,
     PaymentConflictError: 409,
+    PaymentInProgressError: 409,
+    PaymentMismatchError: 502,
+    PaymentNotCompletedError: 409,
     CartExpiredError: 410,
+    PaymentGatewayUnavailableError: 503,
     DomainError: 422,
 }
 
@@ -63,6 +73,12 @@ class ErrorResponse(BaseModel):
         description="Mensaje para el cliente",
         examples=["Stock insuficiente para MUG-002: pedido 3, disponible 1"],
     )
+
+
+GATEWAY_UNAVAILABLE: dict[str, object] = {
+    "model": ErrorResponse,
+    "description": "La pasarela no responde; repetir la petición es seguro",
+}
 
 
 class PriceChangeOut(BaseModel):

@@ -43,11 +43,13 @@ uv run --env-file ../../.env orders-inventory-seed    # make seed: productos de 
 |--------------------|-------------------------------------------------------------------------------|
 | `tenants`          | Moneda (fija) y políticas de venta de cada tenant.                            |
 | `products`         | SKU, nombre, precio, existencias y reservas (CHECK `reserved <= on_hand`).    |
-| `orders`           | Estado, `pay_until`, referencia de pago, courier y seguimiento, `retract_until` y motivo de cancelación. |
+| `orders`           | Estado, `pay_until`, pago en curso (`payment_token`), referencia de pago, courier y seguimiento, `retract_until` y motivo de cancelación. |
 | `order_lines`      | Líneas en orden (`position`), un SKU por orden, precio unitario congelado.    |
 | `carts`            | Estado, vencimiento y la orden que generó al comprarse.                       |
 | `cart_items`       | Ítems en orden, con el precio y la moneda que vio el cliente.                 |
 | `payments`         | Cada confirmación de pago recibida; `payment_ref` única evita aplicarla dos veces. |
+| `payment_transactions` | Transacciones creadas en la pasarela y la referencia de su pago registrado. |
+| `simulated_webpay_transactions` | Estado de la pasarela simulada; la tienda no la lee.             |
 | `idempotency_keys` | `Idempotency-Key` única, SHA-256 del cuerpo y respuesta guardada.             |
 | `outbox`           | Eventos de dominio por publicar, en orden (`position`), con `correlation_id`. |
 
@@ -357,6 +359,49 @@ siguiente.
 | `ORDER_EXPIRATION_INTERVAL_SECONDS` | `30`        | Espera entre pasadas; a lo más 86400 (un día).  |
 | `ORDER_EXPIRATION_BATCH_SIZE`       | `100`       | Órdenes por pasada; a lo más 10000.             |
 
+## Conciliar los pagos (job)
+
+```bash
+make reconcile                                             # desde la raíz
+uv run --env-file ../../.env orders-inventory-reconciler   # lo mismo, desde esta carpeta
+```
+
+Antes de cobrar, la tienda deja la orden con ese pago en curso. Si falla antes de registrar el
+resultado (se cae la base, el proceso o la pasarela) y el cliente no reintenta, la orden queda así:
+no vence, no se cancela y no admite otro pago. Cada pasada termina esos pagos repitiendo la
+confirmación en la pasarela, que no cobra dos veces la misma transacción:
+
+| La pasarela responde  | Qué hace la pasada                                                       |
+|-----------------------|--------------------------------------------------------------------------|
+| Cobró                 | Registra el pago: la orden pasa a `AWAITING_DISPATCH`, aunque su plazo ya haya terminado (el pago se tomó a tiempo). |
+| Rechazado             | Cancela la orden (`PAYMENT_REJECTED`) y libera su reserva.               |
+| No se cobró ni se cobrará | Suelta el pago: la orden se puede volver a pagar, cancelar o vencer. |
+
+Se pueden correr varios procesos a la vez, y a la vez que la API: cada pago se registra una sola
+vez. Una transacción que el cliente nunca confirmó no se cobra, así que no hay nada que conciliar.
+
+| Falla                                              | Qué hace el proceso                           |
+|----------------------------------------------------|-----------------------------------------------|
+| La pasarela no responde                            | Deja `payments.reconciliation.failed` con la orden, sigue con las demás y reintenta en la pasada siguiente. |
+| La pasarela responde por otra orden u otro monto   | Deja `payments.reconciliation.mismatch` (ERROR) con el detalle y sigue con las demás. |
+| PostgreSQL no responde o corta la conexión         | Corta la pasada, deja `payments.reconciliation.database_unavailable` y reintenta en la siguiente. |
+
+El segundo caso no puede salir de la tienda, porque la transacción nace con la orden y su total: es
+una falla de la pasarela. La orden queda con el pago en curso, sin vencer ni admitir otro cobro,
+hasta que alguien lo revise. `payment_transactions` tiene lo que se pidió cobrar y el log, lo que
+informó la pasarela; al corregirse allá, la pasada siguiente termina el pago.
+
+Bajar la migración 0003 borra los pagos en curso: antes hay que detener la API y correr la
+conciliación hasta que `in_progress_count` sea 0, o un cobro sin registrar se pierde.
+
+`PAYMENT_RECONCILIATION_INTERVAL_SECONDS` (60 por defecto, a lo más 86400) es la espera entre
+pasadas.
+
+`tests/integration/test_payment_reconciliation.py` corta la conexión al registrar un cobro y
+comprueba que la pasada siguiente lo termina una vez: con cuatro conciliaciones a la vez, con el
+plazo de la orden ya terminado, compitiendo con el cliente y con PostgreSQL, la pasarela o RabbitMQ
+caídos.
+
 ## API y logs estructurados
 
 ```bash
@@ -455,13 +500,14 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
 | `RETURNED`          | Devuelta por derecho a retracto              | Reingresado          |
 | `CANCELLED`         | Pago rechazado o vencido, cliente o tienda   | Liberado             |
 
-- **Pago:** se acepta mientras la orden espera el pago y antes de `pay_until`. Si no, pide su
-  reembolso (`RefundRequested`) con el motivo de por qué no se aplicó: `DUPLICATE_PAYMENT` si la
-  orden ya tenía otro pago, `ORDER_CANCELLED` si el cliente, la tienda o un pago rechazado ya la
-  habían cancelado (a cualquier hora) y `LATE_PAYMENT` si se venció el plazo de pago. Repetir la
-  confirmación del pago ya aplicado no hace nada; descartar reintentos de un pago devuelto le
-  corresponde a la capa de aplicación (por referencia de pago).
-- **Cancelación:** desde `PENDING_PAYMENT` o `AWAITING_DISPATCH`; si la orden estaba pagada,
+- **Pago:** antes de cobrar, la orden toma el pago (`begin_payment`): solo si espera el pago, antes
+  de `pay_until` y sin otro pago en curso. Mientras está en curso no vence, no se cancela y no
+  admite otro pago, así que un cobro siempre encuentra a la orden esperándolo y no hace falta
+  devolverlo. Termina con la orden pagada, con la orden cancelada si la pasarela rechazó el pago, o
+  libre otra vez si no se cobró. El monto es el total con que se creó la transacción, que no
+  cambia: si la pasarela informa otro, es una falla suya y no se registra (`PaymentMismatchError`).
+  `payment_in_progress` lo muestra en toda respuesta con la orden.
+- **Cancelación:** desde `PENDING_PAYMENT` (sin un pago en curso) o `AWAITING_DISPATCH`; si la orden estaba pagada,
   también pide el reembolso.
 - **Retracto:** 10 días corridos por defecto (Ley 19.496, art. 3 bis), contados como los plazos
   legales chilenos (Código Civil, arts. 48 y 50): desde el día siguiente a la entrega, según la
@@ -474,61 +520,78 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
 
 | Ruta                               | Qué hace                                                       |
 |------------------------------------|----------------------------------------------------------------|
-| `POST /orders/{id}/payment`        | `{"token"}`: confirma el pago con la pasarela y lo aplica      |
+| `POST /orders/{id}/payment-transactions` | Crea la transacción por el total de la orden: `token`, `url`, `amount`, `currency` y `expires_at` (hasta cuándo se puede confirmar); 409 si no espera pago o ya tiene uno en curso |
+| `POST /simulated-webpay/payments`  | `{"token", "approve"}`: el cliente aprueba o rechaza en la pasarela simulada |
+| `POST /orders/{id}/payment`        | `{"token"}`: toma el pago, lo cobra y registra el resultado |
 | `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`; 422 si el tenant no usa ese courier |
 | `POST /orders/{id}/deliver`        | Pasa a `DELIVERED` y fija `retract_until` según `OrderPolicy`  |
 | `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURNED`); fuera de plazo, 409    |
 
-El pago pasa por el puerto `PaymentGateway` (`application/ports.py`). En desarrollo lo implementa
-`SimulatedWebpay` (`infrastructure/payments.py`), con la forma del *commit* de Webpay: el cliente
-vuelve de la pasarela con un token y la tienda pregunta si se aprobó y para qué orden era. La
-simulación no guarda estado. El token es el id de la orden, opcionalmente con `-sufijo` para
-distinguir transacciones; con el prefijo `RECHAZO-` es un pago rechazado. La referencia del pago
-se deriva del token, así el mismo token da siempre la misma referencia. Es solo para desarrollo y
-demostración: quien conozca el id de una orden puede marcarla pagada o rechazada.
+El pago pasa por el puerto `PaymentGateway` (`application/ports.py`), con los pasos *create* y
+*commit* de Webpay. En desarrollo lo implementa `SimulatedWebpay`
+(`infrastructure/payments.py`):
 
-`confirm_payment` comprueba que la orden exista antes de pedirle a la pasarela que cobre. Después
-toma la referencia (bloqueo de asesoría, como la `Idempotency-Key`), bloquea la orden y registra
-la confirmación en `payments`:
+```mermaid
+sequenceDiagram
+    actor C as Cliente
+    participant T as orders-inventory
+    participant P as Pasarela simulada
+    C->>T: POST /orders/{id}/payment-transactions
+    T->>P: create(orden, total)
+    P-->>T: token, url, vencimiento
+    T->>T: guarda la transacción
+    T-->>C: token, url, monto
+    C->>P: POST /simulated-webpay/payments (aprueba)
+    C->>T: POST /orders/{id}/payment (token)
+    alt la orden no se puede pagar
+        T-->>C: 409, sin cobrar
+    else se puede pagar
+        T->>T: deja la orden con el pago en curso
+        T->>P: commit(token): aquí se cobra
+        P-->>T: referencia, orden y monto cobrado
+        T->>T: registra el pago
+        T-->>C: ACCEPTED o REJECTED
+    end
+```
 
-- aprobado a tiempo: 200 `ACCEPTED`, la orden queda `AWAITING_DISPATCH` (`OrderPaid`);
-- aprobado tarde sobre una orden que esperaba el pago: 202 `REFUND_REQUESTED`. Igual que un
-  rechazo tardío, la orden se vence en la misma transacción (`CANCELLED`, `PAYMENT_EXPIRED`) y
-  libera su reserva sin esperar al job; después se registra `RefundRequested(LATE_PAYMENT)`, así
-  la línea de tiempo muestra la cancelación antes que el reembolso;
-- aprobado sobre una orden ya cancelada, o ya pagada con otra referencia: 202
-  `REFUND_REQUESTED`, la orden no cambia y se registra `RefundRequested` (`LATE_PAYMENT`,
-  `ORDER_CANCELLED` o `DUPLICATE_PAYMENT`, como en las reglas del dominio);
-- rechazado: 200 `REJECTED`, registrado con monto 0. Si la orden esperaba el pago, se cancela y
-  libera su reserva (`PAYMENT_REJECTED`, o `PAYMENT_EXPIRED` si el plazo ya había pasado); otro
-  intento de pago requiere una orden nueva;
-- la misma referencia otra vez devuelve lo registrado (mismo estado HTTP) sin aplicar nada ni
-  pedir otro reembolso;
-- un pago creado para otra orden, o una referencia ya registrada para otra: 409
-  `PaymentConflictError`, sin registrar nada.
+La simulación guarda su estado en `simulated_webpay_transactions` con transacciones propias, como
+si fuera la base de otra empresa: un cobro queda hecho aunque la tienda falle al registrarlo. Una
+transacción sin confirmar vence en una hora y desde entonces no se puede cobrar; confirmarla antes
+de que el cliente responda también la vence. El plazo es de la simulación, no de Webpay. Es solo
+para desarrollo y demostración: quien tenga el token puede aprobar el pago sin pagar. Con otra
+pasarela esa ruta no existe.
 
-Límite conocido: si la pasarela cobra y después falla la escritura en la base (o el pago era de
-otra orden), el pago no queda registrado en `payments`; conciliarlo con la pasarela queda fuera
-de esta tarea.
+`confirm_payment` trabaja en tres transacciones cortas: toma el pago con la orden bloqueada, cobra
+sin mantenerla bloqueada y registra el resultado en `payments`:
 
-`tests/integration/test_order_lifecycle_api.py` lanza seis pagos distintos a la vez sobre una
-orden (uno se aplica, cinco piden reembolso), seis veces la misma confirmación (un solo pago), un
-pago que espera una cancelación en curso y un pago contra el job de vencimiento, que termina en
-orden pagada o cancelada, nunca en una mezcla.
+- aprobado: 200 `ACCEPTED`, la orden queda `AWAITING_DISPATCH` (`OrderPaid`);
+- rechazado: 200 `REJECTED`, registrado con monto 0; la orden se cancela y libera su reserva
+  (`PAYMENT_REJECTED`). Otro intento de pago requiere una orden nueva;
+- la misma confirmación otra vez devuelve lo registrado sin cobrar ni cambiar nada;
+- la orden está cancelada, ya pagada o su plazo terminó: 409 `InvalidOrderTransitionError`; tiene
+  otro pago en curso: 409 `PaymentInProgressError`. No se cobra;
+- un token que la tienda no creó: 422 `InvalidPaymentTokenError`; uno de otra orden: 409
+  `PaymentConflictError`. No se cobra;
+- el cliente no respondió en la pasarela o la transacción venció: 409 `PaymentNotCompletedError`,
+  sin cobro, y la orden queda libre para pagar con otra transacción;
+- la pasarela informa otro monto u otra orden: 502 `PaymentMismatchError`; no se registra y la
+  orden sigue con el pago en curso hasta revisarlo;
+- la pasarela no responde: 503 `PaymentGatewayUnavailableError`. No se sabe si cobró, así que el
+  pago sigue en curso hasta que el cliente repita la petición, que es seguro, o lo termine el
+  [job de conciliación](#conciliar-los-pagos-job). Lo mismo pasa si falla la escritura en la base
+  después del cobro.
 
-`tests/integration/test_late_payment_outage.py` repite el pago tardío sin PostgreSQL y con la
-conexión cortada al confirmar la transacción (no queda nada a medias y el mismo pago se
-reintenta), y sin RabbitMQ (los eventos esperan en el outbox y salen en orden, la cancelación
-antes que el reembolso). En `tests/integration/test_order_lifecycle_api.py`, tres pagos tardíos
-distintos a la vez vencen la orden una sola vez y piden un reembolso cada uno, y un pago tardío
-compite con el job de vencimiento:
-gane quien gane, la orden se cancela una sola vez y el pago se devuelve una vez.
+`tests/integration/test_order_lifecycle_api.py` lanza seis pagos distintos a la vez sobre una orden
+(se cobra uno solo, los otros cinco reciben 409), seis veces la misma confirmación (un solo pago),
+un pago que espera una cancelación en curso (no se cobra), el vencimiento y la cancelación mientras
+la pasarela está cobrando (gana el pago ya tomado) y un pago contra el job de vencimiento, que
+termina en orden pagada o cancelada sin cobro, nunca en una mezcla.
 
-### Cómo verificar el pago tardío y el motivo del reembolso
+### Cómo verificar el pago, el plazo y la conciliación
 
 En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. El plazo de pago
-baja a 1 minuto en la terminal 2 y el job de vencimiento (`orders-inventory-expirer`) **no** debe estar corriendo,
-así se ve que es el pago el que vence la orden.
+baja a 1 minuto en la terminal 2. Los jobs de vencimiento y de conciliación **no** deben estar
+corriendo hasta que un paso lo pida.
 
 **Terminal 1**, la API en el puerto 8000:
 
@@ -556,53 +619,97 @@ function New-Order {
     $body = @{ items = @(@{ sku = "MUG-003"; quantity = 2 }) } | ConvertTo-Json -Depth 3
     (Invoke-RestMethod "$api/orders" -Method Post -ContentType "application/json" -Headers @{ "Idempotency-Key" = [guid]::NewGuid() } -Body $body).order_id
 }
-function Send-Payment($id) {
-    Invoke-RestMethod "$api/orders/$id/payment" -Method Post -ContentType "application/json" -Body (@{ token = "$id-tbk" } | ConvertTo-Json)
+function Send-Json($path, $body) {
+    Invoke-RestMethod "$api$path" -Method Post -ContentType "application/json" -Body ($body | ConvertTo-Json)
+}
+function New-Transaction($id) {
+    $transaction = Invoke-RestMethod "$api/orders/$id/payment-transactions" -Method Post
+    Send-Json $transaction.url @{ token = $transaction.token; approve = $true } | Out-Null
+    $transaction.token
+}
+function Confirm-Payment($id, $token) { Send-Json "/orders/$id/payment" @{ token = $token } }
+function Show-Error($call) {
+    try { & $call | Out-Null; "sin error" } catch { ($_.ErrorDetails.Message | ConvertFrom-Json).error }
+}
+function Show-Charge($token) {
+    docker compose exec postgres psql -U orderflow -d orders_inventory -c "SELECT approved, committed_at IS NOT NULL AS cobrada FROM simulated_webpay_transactions WHERE token = '$token'"
 }
 function Show-Events($id) {
-    docker compose exec postgres psql -U orderflow -d orders_inventory -c "SELECT position, event_type, payload->>'reason' AS reason FROM outbox WHERE aggregate_id = '$id' ORDER BY position"
+    docker compose exec postgres psql -U orderflow -d orders_inventory -c "SELECT position, event_type, payload->>'reason' AS reason, payload->>'amount' AS amount FROM outbox WHERE aggregate_id = '$id' ORDER BY position"
 }
-function Show-Mugs { Invoke-RestMethod "$api/products/MUG-003" | Select-Object sku, on_hand, reserved }
 ```
 
-1. **Pago aprobado después del plazo.** Responde `REFUND_REQUESTED` con la orden ya `CANCELLED`
-   por `PAYMENT_EXPIRED`, las 2 tazas vuelven a estar disponibles y el outbox muestra
-   `OrderCreated`, `OrderCancelled` (`PAYMENT_EXPIRED`) y `RefundRequested` (`LATE_PAYMENT`), en ese
-   orden.
+1. **El cliente confirma después del plazo.** Responde `InvalidOrderTransitionError` y la pasarela
+   no cobró (`cobrada` es `f`): no hay nada que devolver.
 
    ```powershell
    $late = New-Order
-   Show-Mugs
+   $token = New-Transaction $late
    Start-Sleep 65
-   $payment = Send-Payment $late
-   $payment.result; $payment.order.status; $payment.order.cancel_reason
-   Show-Mugs
-   Show-Events $late
+   Show-Error { Confirm-Payment $late $token }
+   Show-Charge $token
    ```
 
-2. **Pago a tiempo sobre una orden cancelada por el cliente.** Responde `REFUND_REQUESTED`, la
-   orden sigue cancelada por `CUSTOMER` y el reembolso dice `ORDER_CANCELLED`, no `LATE_PAYMENT`.
-
-   ```powershell
-   $cancelled = New-Order
-   $cancel = Invoke-RestMethod "$api/orders/$cancelled/cancellation" -Method Post -ContentType "application/json" -Body '{"reason": "CUSTOMER"}'
-   $cancel.status; $cancel.cancel_reason
-   (Send-Payment $cancelled).result
-   Show-Events $cancelled
-   ```
-
-3. **El mismo pago otra vez** devuelve lo registrado sin pedir otro reembolso: `Show-Events` sigue
-   con un solo `RefundRequested`.
-
-   ```powershell
-   (Send-Payment $late).result
-   Show-Events $late
-   ```
-
-4. **Al terminar**, devolver el plazo de pago a 20 minutos: queda guardado en el tenant.
+2. **El cliente confirma el pago de una orden cancelada.** Tampoco se cobra; el outbox muestra solo
+   `OrderCreated` y `OrderCancelled`. El plazo vuelve antes a 20 minutos (queda guardado en el
+   tenant).
 
    ```powershell
    Set-PaymentWindow 20
+   $cancelled = New-Order
+   $token = New-Transaction $cancelled
+   (Send-Json "/orders/$cancelled/cancellation" @{ reason = "CUSTOMER" }).status
+   Show-Error { Confirm-Payment $cancelled $token }
+   Show-Charge $token
+   Show-Events $cancelled
+   ```
+
+3. **Dos transacciones aprobadas para la misma orden.** Se cobra la primera (`ACCEPTED`); la segunda
+   responde `InvalidOrderTransitionError` y no se cobra. Repetir la primera devuelve lo mismo.
+
+   ```powershell
+   $paid = New-Order
+   $first = New-Transaction $paid
+   $second = New-Transaction $paid
+   (Confirm-Payment $paid $first).result
+   Show-Error { Confirm-Payment $paid $second }
+   Show-Charge $second
+   (Confirm-Payment $paid $first).result
+   Show-Events $paid
+   ```
+
+4. **La tienda se cae justo después de cobrar.** Los `UPDATE` dejan la base como queda en ese caso:
+   el pago en curso y la transacción cobrada en la pasarela, con el plazo de la orden ya terminado.
+   La orden no se puede cancelar: responde `PaymentInProgressError`.
+
+   ```powershell
+   $lost = New-Order
+   $token = New-Transaction $lost
+   docker compose exec postgres psql -U orderflow -d orders_inventory -c "UPDATE orders SET payment_token = '$token', pay_until = now() WHERE id = '$lost'" -c "UPDATE simulated_webpay_transactions SET committed_at = now() WHERE token = '$token'"
+   Show-Error { Send-Json "/orders/$lost/cancellation" @{ reason = "CUSTOMER" } }
+   (Invoke-RestMethod "$api/orders/$lost").status
+   ```
+
+   En una **terminal 3**, el job de vencimiento: el log `orders.expiration.run` incluye la orden del
+   paso 1, pero no esta. Se detiene con Ctrl+C.
+
+   ```powershell
+   cd backend/orders-inventory
+   uv run --env-file ../../.env orders-inventory-expirer
+   ```
+
+   En la misma terminal, la conciliación: el log `payments.reconciliation.run` muestra la orden en
+   `registered` con `ACCEPTED`. Se detiene con Ctrl+C.
+
+   ```powershell
+   uv run --env-file ../../.env orders-inventory-reconciler
+   ```
+
+   De vuelta en la terminal 2, la orden quedó `AWAITING_DISPATCH` con un solo `OrderPaid`:
+
+   ```powershell
+   (Invoke-RestMethod "$api/orders/$lost").status
+   Show-Events $lost
    ```
 
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,

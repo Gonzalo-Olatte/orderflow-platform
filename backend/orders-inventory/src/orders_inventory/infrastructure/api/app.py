@@ -12,8 +12,10 @@ from orders_inventory.infrastructure.api import carts, orders, products, tenants
 from orders_inventory.infrastructure.api.dependencies import (
     UnitOfWorkFactory,
     postgres_unit_of_work,
+    shared_engine,
 )
 from orders_inventory.infrastructure.api.errors import register_error_handlers
+from orders_inventory.infrastructure.api.simulated_webpay import simulated_webpay_router
 from orders_inventory.infrastructure.observability.json_logging import configure_logging
 from orders_inventory.infrastructure.observability.request_logging import (
     RequestLoggingMiddleware,
@@ -25,13 +27,16 @@ Núcleo transaccional de OrderFlow: catálogo, stock, carrito y órdenes sin sob
 
 Toda petición que no se puede cumplir responde `{"error": tipo, "detail": mensaje}` con 400,
 404, 409, 410 o 422; si el cuerpo no tiene la forma del esquema, 422 con `InvalidRequestError`.
-Las rutas que venden responden 503 si el tenant de la tienda aún no se creó.
+Las rutas que venden responden 503 si el tenant de la tienda aún no se creó, y las de pago, 502 o
+503 si falla la pasarela.
 Comprar un carrito con precios desactualizados responde 409 con la lista de cambios en `changes`.
 
-El pago usa una pasarela simulada con la forma del *commit* de Webpay, solo para desarrollo
-y demostración. Un pago que no se puede aplicar (tardío, sobre una orden
-cancelada o duplicado) responde 202 y se pide devolverlo (`RefundRequested`); si llegó tarde a una
-orden que esperaba el pago, además la vence y libera su reserva.
+El pago usa una pasarela simulada con la forma de Webpay, solo para desarrollo y demostración:
+`POST /orders/{id}/payment-transactions` crea la transacción por el total de la orden, el cliente
+la aprueba o rechaza en `POST /simulated-webpay/payments` y `POST /orders/{id}/payment` la confirma
+y cobra. Una orden cancelada, vencida, ya pagada o con otro pago en curso responde 409 sin cobrar.
+Mientras se cobra, la orden no vence ni se cancela (`payment_in_progress`). Si la pasarela no
+responde, 503: repetir la petición es seguro. Si informa otro monto u otra orden, 502.
 """
 
 
@@ -49,14 +54,18 @@ def create_app(
     app = FastAPI(
         title="OrderFlow · orders-inventory", version=__version__, description=DESCRIPTION
     )
-    app.state.unit_of_work = unit_of_work or postgres_unit_of_work()
-    app.state.payment_gateway = gateway or SimulatedWebpay()
+    engine = shared_engine()
+    app.state.unit_of_work = unit_of_work or postgres_unit_of_work(engine)
+    gateway = gateway or SimulatedWebpay(engine)
+    app.state.payment_gateway = gateway
     app.add_middleware(RequestLoggingMiddleware)
     register_error_handlers(app)
     app.include_router(products.router)
     app.include_router(orders.router)
     app.include_router(carts.router)
     app.include_router(tenants.router)
+    if isinstance(gateway, SimulatedWebpay):
+        app.include_router(simulated_webpay_router(gateway))
 
     @app.get("/health", tags=["operación"])
     def health() -> dict[str, str]:

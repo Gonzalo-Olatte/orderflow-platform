@@ -46,7 +46,7 @@ from tests.unit.application.fakes import (
     InMemoryStore,
     InMemoryUnitOfWork,
 )
-from tests.unit.domain.helpers import PAYMENT_REF, SHIPMENT
+from tests.unit.domain.helpers import SHIPMENT, pay
 
 NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
 POLICY = OrderPolicy(payment_window=timedelta(minutes=30))
@@ -349,7 +349,7 @@ def advance(uow: InMemoryUnitOfWork, order_id: str, *steps: str) -> None:
         assert order is not None
         for step in steps:
             if step == "pay":
-                order.confirm_payment(PAYMENT_REF, NOW)
+                pay(order)
             else:
                 products = uow.products.get_many_for_update(line.sku for line in order.lines)
                 dispatch_order(order, products, SHIPMENT, POLICY)

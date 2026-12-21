@@ -91,9 +91,8 @@ class OrderReturned(DomainEvent):
 class RefundRequested(DomainEvent):
     """Hay que devolver un pago de la orden.
 
-    ``reason`` dice por qué: ``CANCELLED_<motivo>`` (se canceló una orden pagada), ``RETRACT``
-    (retracto) o un pago que no se aplicó: ``DUPLICATE_PAYMENT``, ``ORDER_CANCELLED`` o
-    ``LATE_PAYMENT``.
+    ``reason`` dice por qué: ``CANCELLED_<motivo>`` (se canceló una orden pagada) o ``RETRACT``
+    (retracto). ``amount`` es el total pagado.
     """
 
     order_id: str

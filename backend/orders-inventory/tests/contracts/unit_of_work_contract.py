@@ -12,6 +12,7 @@ identidad, así que ``cargado == guardado`` no probaría nada.
 
 import copy
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -24,6 +25,7 @@ from orders_inventory.application.ports import (
     IdempotencyRecord,
     PaymentRecord,
     PaymentResult,
+    PaymentTransaction,
     UnitOfWork,
 )
 from orders_inventory.domain.cart import Cart, CartId, CartPolicy
@@ -46,6 +48,7 @@ from tests.unit.domain.helpers import (
     POLICY,
     SHIPMENT,
     TSHIRT,
+    pay,
 )
 
 NewUow = Callable[[], UnitOfWork]
@@ -90,7 +93,13 @@ def order_created_at(moment: datetime) -> Order:
 
 def paid() -> Order:
     order = new_order()
-    order.confirm_payment(PAYMENT_REF, NOW)
+    pay(order)
+    return order
+
+
+def paying(token: str = "tbk-1") -> Order:
+    order = new_order()
+    order.begin_payment(token, NOW)
     return order
 
 
@@ -129,6 +138,11 @@ def payment_record(
     order: Order, ref: str = "WP-1", result: PaymentResult = PaymentResult.ACCEPTED
 ) -> PaymentRecord:
     return PaymentRecord(ref, str(order.id.value), Decimal("19970"), "CLP", result, NOW)
+
+
+def transaction(order: Order, token: str = "tbk-1", minutes: int = 0) -> PaymentTransaction:
+    created_at = NOW + timedelta(minutes=minutes)
+    return PaymentTransaction(token, str(order.id.value), Decimal("19970"), "CLP", created_at)
 
 
 class UnitOfWorkContract:
@@ -401,16 +415,16 @@ class UnitOfWorkContract:
     def test_a_payment_is_saved_with_its_order(self, new_uow: NewUow):
         order = new_order()
         accepted = payment_record(order)
-        refunded = payment_record(order, "WP-2", PaymentResult.REFUND_REQUESTED)
+        rejected = payment_record(order, "WP-2", PaymentResult.REJECTED)
         with new_uow() as uow:
             assert uow.payments.claim("WP-1") is None
             uow.orders.add(order)
             uow.payments.add(accepted)
-            uow.payments.add(refunded)
+            uow.payments.add(rejected)
             uow.commit()
         with new_uow() as uow:
             assert uow.payments.claim("WP-1") == accepted
-            assert uow.payments.claim("WP-2") == refunded
+            assert uow.payments.claim("WP-2") == rejected
             assert uow.payments.claim("WP-3") is None
 
     @pytest.mark.usefixtures("seeded")
@@ -448,10 +462,79 @@ class UnitOfWorkContract:
         with new_uow() as uow:
             assert uow.products.get(CAP) is None
 
+    # Transacciones de pago
+
+    @pytest.mark.usefixtures("seeded")
+    def test_payment_transactions_are_saved_with_the_reference_of_their_payment(
+        self, new_uow: NewUow
+    ):
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.payment_transactions.add(transaction(order, "tbk-1"))
+            uow.payment_transactions.add(transaction(order, "tbk-2"))
+            assert uow.payment_transactions.get("tbk-1") is None  # se guardan al confirmar
+            uow.commit()
+        with new_uow() as uow:
+            assert uow.payment_transactions.get("tbk-1") == transaction(order, "tbk-1")
+            assert uow.payment_transactions.get("tbk-x") is None
+            uow.payment_transactions.register("tbk-1", "WP-1")
+        with new_uow() as uow:  # sin commit no cambia nada
+            assert uow.payment_transactions.get("tbk-1") == transaction(order, "tbk-1")
+            uow.payment_transactions.register("tbk-1", "WP-1")
+            uow.commit()
+        with new_uow() as uow:
+            registered = replace(transaction(order, "tbk-1"), payment_ref="WP-1")
+            assert uow.payment_transactions.get("tbk-1") == registered
+            assert uow.payment_transactions.get("tbk-2") == transaction(order, "tbk-2")
+
+    @pytest.mark.usefixtures("seeded")
+    def test_only_the_payments_in_progress_are_listed_oldest_first(self, new_uow: NewUow):
+        newer, older, same_time = paying("tbk-a"), paying("tbk-z"), paying("tbk-b")
+        waiting = new_order()
+        with new_uow() as uow:
+            for order in (newer, older, same_time, waiting):
+                uow.orders.add(order)
+            uow.payment_transactions.add(transaction(newer, "tbk-a", minutes=1))
+            uow.payment_transactions.add(transaction(older, "tbk-z"))
+            uow.payment_transactions.add(transaction(same_time, "tbk-b", minutes=1))
+            uow.payment_transactions.add(transaction(same_time, "tbk-otra"))
+            uow.payment_transactions.add(transaction(waiting, "tbk-sin-cobrar"))
+            uow.commit()
+        with new_uow() as uow:
+            assert list(uow.payment_transactions.list_in_progress()) == [
+                transaction(older, "tbk-z"),
+                transaction(newer, "tbk-a", minutes=1),
+                transaction(same_time, "tbk-b", minutes=1),
+            ]
+            locked = uow.orders.get_for_update(older.id)
+            assert locked is not None
+            locked.release_payment("tbk-z")
+            uow.commit()
+        with new_uow() as uow:
+            in_progress = uow.payment_transactions.list_in_progress()
+            assert [saved.token for saved in in_progress] == ["tbk-a", "tbk-b"]
+
+    @pytest.mark.usefixtures("seeded")
+    def test_a_token_is_saved_only_once(self, new_uow: NewUow):
+        order = new_order()
+        with new_uow() as uow:
+            uow.orders.add(order)
+            uow.payment_transactions.add(transaction(order))
+            uow.commit()
+        with new_uow() as uow:
+            uow.payment_transactions.add(transaction(order, minutes=5))
+            with pytest.raises(DuplicateAggregateError, match="La transacción de pago ya existe"):
+                uow.commit()
+        with new_uow() as uow:
+            assert uow.payment_transactions.get("tbk-1") == transaction(order)
+
     # Órdenes
 
     @pytest.mark.usefixtures("seeded")
-    @pytest.mark.parametrize("build", [new_order, paid, dispatched, delivered, returned, cancelled])
+    @pytest.mark.parametrize(
+        "build", [new_order, paying, paid, dispatched, delivered, returned, cancelled]
+    )
     def test_an_order_keeps_its_lines_and_lifecycle_data(self, new_uow: NewUow, build):
         order = build()
         with new_uow() as uow:
@@ -474,7 +557,7 @@ class UnitOfWorkContract:
             locked = uow.orders.get_for_update(order.id)
             assert locked is not None
             assert uow.orders.get(order.id) is locked
-            locked.confirm_payment(PAYMENT_REF, NOW)
+            pay(locked)
             uow.commit()
         with new_uow() as uow:
             loaded = uow.orders.get(order.id)
@@ -488,7 +571,8 @@ class UnitOfWorkContract:
         # new_order vence en NOW + payment_window; los otros estados no están pendientes.
         overdue = [order_created_at(NOW - timedelta(minutes=m)) for m in (1, 3, 2)]
         in_time = order_created_at(NOW + timedelta(minutes=1))
-        others = [paid(), cancelled()]
+        # Con un pago en curso no vence, aunque su plazo haya terminado.
+        others = [paying(), paid(), cancelled()]
         with new_uow() as uow:
             for order in [*overdue, in_time, *others]:
                 uow.orders.add(order)
@@ -632,7 +716,7 @@ class UnitOfWorkContract:
                 order = new_order()
                 for line in order.lines:
                     products[line.sku].reserve(line.quantity)
-                order.confirm_payment(PAYMENT_REF, NOW)
+                pay(order)
                 products[TSHIRT].increase_stock(Quantity(4))
                 uow.orders.add(order)
                 uow.commit()

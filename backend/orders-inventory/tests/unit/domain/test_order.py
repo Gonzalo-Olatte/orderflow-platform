@@ -8,6 +8,8 @@ import pytest
 from orders_inventory.domain.errors import (
     InvalidOrderError,
     InvalidOrderTransitionError,
+    PaymentInProgressError,
+    PaymentMismatchError,
     RetractPeriodExpiredError,
 )
 from orders_inventory.domain.events import (
@@ -24,9 +26,9 @@ from orders_inventory.domain.order import (
     CancelReason,
     Order,
     OrderId,
+    OrderLine,
     OrderPolicy,
     OrderStatus,
-    PaymentOutcome,
     Shipment,
 )
 from orders_inventory.domain.value_objects import Money
@@ -59,8 +61,16 @@ PAID_STATUSES = [
 ]
 
 
-def refund(order: Order, payment_ref: str, reason: str) -> tuple[str, str, str, str, str]:
-    return (str(order.id), payment_ref, str(order.total.amount), order.currency, reason)
+IN_PROGRESS = f"La orden {ORDER_ID} tiene un pago en curso: hay que esperar su resultado"
+TOKEN = "tbk-1"
+
+
+def paying(*lines: OrderLine) -> Order:
+    """Orden pendiente con un pago en curso."""
+    order = new_order(*lines)
+    order.begin_payment(TOKEN, NOW)
+    order.pull_events()
+    return order
 
 
 def refund_fields(event: RefundRequested) -> tuple[str, str, str, str, str]:
@@ -309,6 +319,13 @@ class TestOrderRehydration:
         )
         assert order.pull_events() == []
 
+    def test_rebuilds_an_order_with_its_payment_in_progress(self):
+        """Si se perdiera al leerla, la orden se podría cancelar mientras se cobra."""
+        order = Order(ORDER_ID, [order_line()], pay_until=PAY_UNTIL, payment_token=TOKEN)
+        assert order.payment_token == TOKEN
+        with raises_exactly(PaymentInProgressError, IN_PROGRESS):
+            order.cancel(CancelReason.CUSTOMER)
+
     def test_rebuilds_a_cancelled_order(self):
         order = Order(
             ORDER_ID,
@@ -389,16 +406,102 @@ class TestPaymentDeadline:
             new_order().payment_expired(NAIVE)
 
 
-class TestConfirmPayment:
-    def test_pays_a_pending_order(self):
-        order = new_order(order_line(quantity=2, price="19.99"))
-        outcome = order.confirm_payment(f"  {PAYMENT_REF} ", NOW)
+class TestRequirePayable:
+    def test_a_pending_order_within_its_term_can_start_a_payment(self):
+        order = new_order()
+        events = len(order.pull_events())
 
-        assert outcome is PaymentOutcome.ACCEPTED
-        assert order.status is OrderStatus.AWAITING_DISPATCH
-        assert order.payment_ref == PAYMENT_REF
+        order.require_payable(PAY_UNTIL - timedelta(seconds=1))
+
+        assert events == 1
+        assert order.status is OrderStatus.PENDING_PAYMENT
+        assert order.pull_events() == []
+
+    def test_the_term_ends_exactly_at_the_deadline(self):
+        message = f"El plazo de pago de la orden {ORDER_ID} terminó el {PAY_UNTIL.isoformat()}"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            new_order().require_payable(PAY_UNTIL)
+
+    @pytest.mark.parametrize("status", [*PAID_STATUSES, OrderStatus.CANCELLED])
+    def test_an_order_that_does_not_wait_for_its_payment_cannot_start_one(self, status):
+        message = f"La orden {ORDER_ID} está {status}: no se puede iniciar su pago"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            order_in(status).require_payable(NOW)
+
+    def test_rejects_a_naive_instant(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            new_order().require_payable(NAIVE)
+
+
+class TestBeginPayment:
+    def test_leaves_the_payment_in_progress_without_changing_the_status(self):
+        order = new_order()
+        order.pull_events()
+
+        order.begin_payment(TOKEN, PAY_UNTIL - timedelta(seconds=1))
+
+        assert order.payment_token == TOKEN
+        assert order.status is OrderStatus.PENDING_PAYMENT
         assert order.holds_stock
-        (event,) = order.pull_events()[1:]
+        assert order.pull_events() == []
+
+    def test_is_refused_from_the_deadline_on(self):
+        order = new_order()
+        message = f"El plazo de pago de la orden {ORDER_ID} terminó el {PAY_UNTIL.isoformat()}"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            order.begin_payment(TOKEN, PAY_UNTIL)
+        assert order.payment_token is None
+
+    @pytest.mark.parametrize("status", [*PAID_STATUSES, OrderStatus.CANCELLED])
+    def test_is_refused_if_the_order_does_not_wait_for_its_payment(self, status):
+        order = order_in(status)
+        message = f"La orden {ORDER_ID} está {status}: no se puede iniciar su pago"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            order.begin_payment(TOKEN, NOW)
+        assert order.payment_token is None
+
+    def test_only_one_payment_at_a_time(self):
+        order = paying()
+        with raises_exactly(PaymentInProgressError, IN_PROGRESS):
+            order.begin_payment("tbk-2", NOW)
+        with raises_exactly(PaymentInProgressError, IN_PROGRESS):
+            order.require_payable(NOW)
+        assert order.payment_token == TOKEN
+
+    def test_the_same_payment_again_changes_nothing_even_after_the_deadline(self):
+        order = paying()
+
+        order.begin_payment(TOKEN, PAY_UNTIL + timedelta(hours=1))
+
+        assert order.payment_token == TOKEN
+
+
+class TestReleasePayment:
+    def test_the_order_waits_for_another_payment(self):
+        order = paying()
+
+        order.release_payment(TOKEN)
+
+        assert order.payment_token is None
+        assert order.status is OrderStatus.PENDING_PAYMENT
+        order.begin_payment("tbk-2", NOW)
+        assert order.payment_token == "tbk-2"
+
+    def test_another_token_does_not_release_the_payment_in_progress(self):
+        order = paying()
+        order.release_payment("tbk-2")
+        assert order.payment_token == TOKEN
+
+
+class TestConfirmPayment:
+    def test_pays_the_order(self):
+        order = paying(order_line(quantity=2, price="19.99"))
+        order.confirm_payment(f"  {PAYMENT_REF} ", order.total)
+
+        assert order.status is OrderStatus.AWAITING_DISPATCH
+        assert (order.payment_ref, order.payment_token) == (PAYMENT_REF, None)
+        assert order.holds_stock
+        (event,) = order.pull_events()
         assert isinstance(event, OrderPaid)
         assert (event.order_id, event.payment_ref, event.total, event.currency) == (
             str(ORDER_ID),
@@ -407,127 +510,88 @@ class TestConfirmPayment:
             "USD",
         )
 
-    def test_accepted_one_second_before_the_deadline(self):
-        order = new_order()
-        outcome = order.confirm_payment(PAYMENT_REF, PAY_UNTIL - timedelta(seconds=1))
-        assert outcome is PaymentOutcome.ACCEPTED
-
-    def test_late_payment_is_refunded_and_the_order_keeps_waiting(self):
-        order = order_in(OrderStatus.PENDING_PAYMENT)
-        outcome = order.confirm_payment(PAYMENT_REF, PAY_UNTIL)
-
-        assert outcome is PaymentOutcome.REFUND_REQUESTED
-        assert order.status is OrderStatus.PENDING_PAYMENT
-        assert order.payment_ref is None
-        (event,) = order.pull_events()
-        assert isinstance(event, RefundRequested)
-        assert refund_fields(event) == refund(order, PAYMENT_REF, "LATE_PAYMENT")
-
-    def test_payment_in_time_for_a_cancelled_unpaid_order_is_refunded_as_cancelled(self):
-        order = order_in(OrderStatus.CANCELLED)
-        outcome = order.confirm_payment(PAYMENT_REF, PAY_UNTIL - timedelta(seconds=1))
-
-        assert outcome is PaymentOutcome.REFUND_REQUESTED
-        assert order.status is OrderStatus.CANCELLED
-        (event,) = order.pull_events()
-        assert isinstance(event, RefundRequested)
-        assert refund_fields(event) == refund(order, PAYMENT_REF, "ORDER_CANCELLED")
-
-    def test_payment_for_an_expired_order_is_late_even_with_an_earlier_clock(self):
-        """Quien venció la orden pudo tener el reloj adelantado: sigue siendo un pago tardío."""
-        order = new_order()
-        order.expire(PAY_UNTIL)
-        order.pull_events()
-
-        order.confirm_payment(PAYMENT_REF, PAY_UNTIL - timedelta(seconds=1))
-
-        (event,) = order.pull_events()
-        assert isinstance(event, RefundRequested)
-        assert refund_fields(event) == refund(order, PAYMENT_REF, "LATE_PAYMENT")
-
-    @pytest.mark.parametrize(
-        "reason", [CancelReason.CUSTOMER, CancelReason.STORE, CancelReason.PAYMENT_REJECTED]
-    )
-    def test_payment_after_the_deadline_keeps_the_reason_of_the_cancellation(self, reason):
-        """Quien canceló decide el motivo: no se culpa al cliente de un atraso que no importó."""
-        order = new_order()
-        if reason is CancelReason.PAYMENT_REJECTED:
-            order.reject_payment()
-        else:
-            order.cancel(reason)
-        order.pull_events()
-
-        order.confirm_payment(PAYMENT_REF, PAY_UNTIL + timedelta(days=1))
-
-        (event,) = order.pull_events()
-        assert isinstance(event, RefundRequested)
-        assert refund_fields(event) == refund(order, PAYMENT_REF, "ORDER_CANCELLED")
-
-    @pytest.mark.parametrize("status", PAID_STATUSES)
-    def test_a_second_payment_on_a_paid_order_is_refunded(self, status):
+    @pytest.mark.parametrize("status", ALL_STATUSES)
+    def test_requires_a_payment_in_progress(self, status):
         order = order_in(status)
-        outcome = order.confirm_payment("WP-0002", PAY_UNTIL + timedelta(days=1))
-
-        assert outcome is PaymentOutcome.REFUND_REQUESTED
-        assert order.status is status
-        assert order.payment_ref == PAYMENT_REF
-        (event,) = order.pull_events()
-        assert isinstance(event, RefundRequested)
-        assert refund_fields(event) == refund(order, "WP-0002", "DUPLICATE_PAYMENT")
-
-    def test_a_second_payment_on_a_paid_and_cancelled_order_is_refunded(self):
-        order = order_in(OrderStatus.AWAITING_DISPATCH)
-        order.cancel(CancelReason.CUSTOMER)
-        order.pull_events()
-
-        assert order.confirm_payment("WP-0002", NOW) is PaymentOutcome.REFUND_REQUESTED
-        (event,) = order.pull_events()
-        assert isinstance(event, RefundRequested)
-        assert refund_fields(event) == refund(order, "WP-0002", "DUPLICATE_PAYMENT")
-
-    @pytest.mark.parametrize("status", PAID_STATUSES)
-    def test_a_repeated_confirmation_changes_nothing(self, status):
-        order = order_in(status)
-        outcome = order.confirm_payment(f" {PAYMENT_REF} ", PAY_UNTIL + timedelta(days=1))
-
-        assert outcome is PaymentOutcome.ALREADY_APPLIED
+        message = f"La orden {ORDER_ID} no tiene un pago en curso"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            order.confirm_payment("WP-0002", order.total)
         assert order.status is status
         assert order.pull_events() == []
 
-    def test_a_repeated_confirmation_after_cancelling_is_not_refunded_twice(self):
-        order = order_in(OrderStatus.AWAITING_DISPATCH)
-        order.cancel(CancelReason.STORE)
-        order.pull_events()
+    @pytest.mark.parametrize(
+        ("amount", "currency"), [("39.97", "USD"), ("39.99", "USD"), ("39.98", "EUR")]
+    )
+    def test_another_amount_or_currency_is_a_failure_of_the_gateway(self, amount, currency):
+        order = paying(order_line(quantity=2, price="19.99"))
+        message = (
+            f"El pago {PAYMENT_REF} cobró {amount} {currency} por la orden {ORDER_ID}, "
+            "que vale 39.98 USD"
+        )
+        with raises_exactly(PaymentMismatchError, message):
+            order.confirm_payment(PAYMENT_REF, Money.of(amount, currency))
 
-        assert order.confirm_payment(PAYMENT_REF, NOW) is PaymentOutcome.ALREADY_APPLIED
+        assert order.status is OrderStatus.PENDING_PAYMENT
+        assert (order.payment_ref, order.payment_token) == (None, TOKEN)
         assert order.pull_events() == []
 
     @pytest.mark.parametrize("payment_ref", ["", "   ", None, 7])
     def test_requires_a_payment_reference(self, payment_ref):
-        order = order_in(OrderStatus.PENDING_PAYMENT)
+        order = paying()
         with raises_exactly(InvalidOrderError, "La referencia de pago no puede estar vacía"):
-            order.confirm_payment(payment_ref, NOW)
-        assert order.status is OrderStatus.PENDING_PAYMENT
-        assert order.pull_events() == []
-
-    @pytest.mark.parametrize("status", ALL_STATUSES)
-    def test_rejects_a_naive_instant_in_any_status(self, status):
-        order = order_in(status)
-        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
-            order.confirm_payment("WP-0002", NAIVE)
+            order.confirm_payment(payment_ref, order.total)
+        assert order.payment_token == TOKEN
         assert order.pull_events() == []
 
 
 class TestRejectPayment:
     def test_cancels_without_refund(self):
-        order = order_in(OrderStatus.PENDING_PAYMENT)
+        order = paying()
         order.reject_payment()
 
         assert order.status is OrderStatus.CANCELLED
         assert order.cancel_reason is CancelReason.PAYMENT_REJECTED
+        assert order.payment_token is None
         (event,) = order.pull_events()
         assert isinstance(event, OrderCancelled)
         assert event.reason == "PAYMENT_REJECTED"
+
+    @pytest.mark.parametrize("status", ALL_STATUSES)
+    def test_requires_a_payment_in_progress(self, status):
+        order = order_in(status)
+        message = f"La orden {ORDER_ID} no tiene un pago en curso"
+        with raises_exactly(InvalidOrderTransitionError, message):
+            order.reject_payment()
+        assert order.status is status
+
+
+class TestPaymentInProgress:
+    """Mientras se cobra, nada puede dejar a la orden sin esperar ese pago."""
+
+    def test_the_order_does_not_expire(self):
+        order = paying()
+        with raises_exactly(PaymentInProgressError, IN_PROGRESS):
+            order.expire(PAY_UNTIL)
+        assert order.status is OrderStatus.PENDING_PAYMENT
+
+    @pytest.mark.parametrize("reason", [CancelReason.CUSTOMER, CancelReason.STORE])
+    def test_the_order_is_not_cancelled(self, reason):
+        order = paying()
+        with raises_exactly(PaymentInProgressError, IN_PROGRESS):
+            order.cancel(reason)
+        assert order.status is OrderStatus.PENDING_PAYMENT
+
+    def test_once_released_the_order_expires_as_usual(self):
+        order = paying()
+        order.release_payment(TOKEN)
+        order.expire(PAY_UNTIL)
+        assert order.cancel_reason is CancelReason.PAYMENT_EXPIRED
+
+    def test_once_released_the_order_is_cancelled_as_usual(self):
+        order = paying()
+        order.release_payment(TOKEN)
+        order.cancel(CancelReason.STORE)
+        assert order.cancel_reason is CancelReason.STORE
 
 
 class TestExpire:
@@ -702,11 +766,6 @@ def _transition(target: str) -> str:
 
 
 ACTIONS: dict[str, tuple[Callable[[Order], object], OrderStatus, str]] = {
-    "rechazar el pago": (
-        lambda order: order.reject_payment(),
-        OrderStatus.PENDING_PAYMENT,
-        "está {status}: no se puede rechazar su pago",
-    ),
     "vencer": (
         lambda order: order.expire(PAY_UNTIL),
         OrderStatus.PENDING_PAYMENT,
@@ -767,7 +826,8 @@ class TestTransitionMatrix:
 
     def test_full_happy_path(self):
         order = new_order()
-        assert order.confirm_payment(PAYMENT_REF, NOW) is PaymentOutcome.ACCEPTED
+        order.begin_payment(TOKEN, NOW)
+        order.confirm_payment(PAYMENT_REF, order.total)
         order.dispatch(SHIPMENT, POLICY)
         order.deliver(DELIVERED_AT, POLICY)
         order.retract(DELIVERED_AT)

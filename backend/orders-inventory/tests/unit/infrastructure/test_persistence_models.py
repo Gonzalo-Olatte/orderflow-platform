@@ -24,7 +24,7 @@ def unique_column_sets(table: str) -> set[tuple[str, ...]]:
     }
 
 
-def test_declares_the_nine_tables_of_the_service():
+def test_declares_the_tables_of_the_service():
     assert set(metadata.tables) == {
         "tenants",
         "products",
@@ -33,6 +33,8 @@ def test_declares_the_nine_tables_of_the_service():
         "carts",
         "cart_items",
         "payments",
+        "payment_transactions",
+        "simulated_webpay_transactions",
         "idempotency_keys",
         "outbox",
     }
@@ -81,6 +83,8 @@ def test_money_columns_hold_four_decimals():
         ("order_lines", "unit_price_amount"),
         ("cart_items", "unit_price_amount"),
         ("payments", "amount"),
+        ("payment_transactions", "amount"),
+        ("simulated_webpay_transactions", "amount"),
     }
     for table, column in money:
         numeric = metadata.tables[table].columns[column].type
@@ -117,6 +121,7 @@ def test_products_repeat_the_stock_invariants():
     [
         ("orders", "ix_orders_pending_payment_pay_until", "status = 'PENDING_PAYMENT'"),
         ("carts", "ix_carts_active_expires_at", "status = 'ACTIVE'"),
+        ("orders", "ix_orders_payment_in_progress", "payment_token IS NOT NULL"),
         ("outbox", "ix_outbox_unpublished_position", "published_at IS NULL"),
     ],
 )

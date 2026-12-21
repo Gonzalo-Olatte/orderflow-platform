@@ -9,7 +9,7 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api audit-api consume relay expire verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e mutation
+.PHONY: help up down migrate seed api audit-api consume relay expire reconcile verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -40,6 +40,9 @@ relay: ## Publica en RabbitMQ los eventos del outbox de orders-inventory (Ctrl+C
 
 expire: ## Vence las órdenes impagas de orders-inventory y libera su stock (Ctrl+C para detener)
 	cd backend/orders-inventory && uv run orders-inventory-expirer
+
+reconcile: ## Registra los cobros de la pasarela que orders-inventory no alcanzó a guardar (Ctrl+C para detener)
+	cd backend/orders-inventory && uv run orders-inventory-reconciler
 
 verify-catalog: ## Recorre el catálogo de audit-catalog: CRUD, tipos y MongoDB/RabbitMQ caídos
 	docker compose up -d --wait

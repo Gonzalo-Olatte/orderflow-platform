@@ -14,7 +14,11 @@ from typing import Any
 
 from sqlalchemy import Connection, Select, Table, delete, func, insert, select, update
 
-from orders_inventory.application.ports import IdempotencyRecord, PaymentRecord
+from orders_inventory.application.ports import (
+    IdempotencyRecord,
+    PaymentRecord,
+    PaymentTransaction,
+)
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
@@ -29,6 +33,8 @@ from orders_inventory.infrastructure.persistence.mappers import (
     order_from_rows,
     order_values,
     payment_record_from_row,
+    payment_transaction_from_row,
+    payment_transaction_values,
     payment_values,
     product_from_row,
     product_values,
@@ -50,6 +56,7 @@ CARTS: Table = metadata.tables["carts"]
 CART_ITEMS: Table = metadata.tables["cart_items"]
 IDEMPOTENCY_KEYS: Table = metadata.tables["idempotency_keys"]
 PAYMENTS: Table = metadata.tables["payments"]
+PAYMENT_TRANSACTIONS: Table = metadata.tables["payment_transactions"]
 
 
 def _one(connection: Connection, statement: Select[Any]) -> Row | None:
@@ -175,6 +182,7 @@ class SqlOrderRepository:
             select(ORDERS)
             .where(ORDERS.c.status == OrderStatus.PENDING_PAYMENT.value)
             .where(ORDERS.c.pay_until <= now)
+            .where(ORDERS.c.payment_token.is_(None))
             .order_by(ORDERS.c.pay_until, ORDERS.c.id)
             .limit(limit)
             .with_for_update(skip_locked=True)
@@ -350,4 +358,48 @@ class SqlPaymentRepository:
         if self._added:
             self._connection.execute(
                 insert(PAYMENTS), [payment_values(record) for record in self._added.values()]
+            )
+
+
+class SqlPaymentTransactionRepository:
+    """Transacciones creadas en la pasarela; las escrituras esperan al commit."""
+
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+        self._added: list[PaymentTransaction] = []
+        self._registered: dict[str, str] = {}
+
+    def get(self, token: str) -> PaymentTransaction | None:
+        row = _one(
+            self._connection,
+            select(PAYMENT_TRANSACTIONS).where(PAYMENT_TRANSACTIONS.c.token == token),
+        )
+        return None if row is None else payment_transaction_from_row(row)
+
+    def list_in_progress(self) -> Sequence[PaymentTransaction]:
+        """Usa el índice parcial ``ix_orders_payment_in_progress``."""
+        statement = (
+            select(PAYMENT_TRANSACTIONS)
+            .join(ORDERS, ORDERS.c.payment_token == PAYMENT_TRANSACTIONS.c.token)
+            .order_by(PAYMENT_TRANSACTIONS.c.created_at, PAYMENT_TRANSACTIONS.c.token)
+        )
+        rows = self._connection.execute(statement).mappings()
+        return [payment_transaction_from_row(dict(row)) for row in rows]
+
+    def add(self, transaction: PaymentTransaction) -> None:
+        self._added.append(transaction)
+
+    def register(self, token: str, payment_ref: str) -> None:
+        self._registered[token] = payment_ref
+
+    def flush(self) -> None:
+        for transaction in self._added:
+            self._connection.execute(
+                insert(PAYMENT_TRANSACTIONS).values(payment_transaction_values(transaction))
+            )
+        for token, payment_ref in self._registered.items():
+            self._connection.execute(
+                update(PAYMENT_TRANSACTIONS)
+                .where(PAYMENT_TRANSACTIONS.c.token == token)
+                .values(payment_ref=payment_ref)
             )

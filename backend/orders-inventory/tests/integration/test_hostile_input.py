@@ -16,9 +16,10 @@ from sqlalchemy import Engine, delete, func, select
 from orders_inventory.application.use_cases.tenants import create_tenant
 from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure.api.app import create_app
+from orders_inventory.infrastructure.payments import PAYMENT_PAGE, SimulatedWebpay
 from orders_inventory.infrastructure.persistence.models import metadata
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
-from tests.unit.application.fakes import FakePaymentGateway
+from tests.integration.payments import charges, webpay
 
 ORDERS = metadata.tables["orders"]
 JSON = {"Content-Type": "application/json"}
@@ -130,6 +131,8 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "orden.items": ("POST", "/orders", '{"items": ?}', ("[]", "null", "NaN", '"x"')),
     "cancelación.reason": ("POST", "/orders/{order}/cancellation", '{"reason": ?}', TEXTS),
     "pago.token": ("POST", "/orders/{order}/payment", '{"token": ?}', TEXTS),
+    "pasarela.token": ("POST", PAYMENT_PAGE, '{"token": ?, "approve": true}', TEXTS),
+    "pasarela.approve": ("POST", PAYMENT_PAGE, '{"token": "{token}", "approve": ?}', TEXTS),
     "despacho.courier": (
         "POST",
         "/orders/{paid}/dispatch",
@@ -173,6 +176,7 @@ PATHS = (
     ("GET", "/orders/{bad}"),
     ("POST", "/orders/{bad}/deliver"),
     ("POST", "/orders/{bad}/retract"),
+    ("POST", "/orders/{bad}/payment-transactions"),
     ("GET", "/tenants/{bad}"),
     ("GET", "/carts/{bad}"),
     ("DELETE", "/carts/{cart}/items/{bad}"),
@@ -184,12 +188,13 @@ BAD_SEGMENTS = ("%00", "a%00b", "%FF", "%ED%A0%80", "x" * 3000)
 @dataclass(frozen=True)
 class Shop:
     client: TestClient
-    gateway: FakePaymentGateway
+    gateway: SimulatedWebpay
     ids: dict[str, str]
 
     def send(self, method: str, path: str, body: str = "{}", key: str = "k") -> Any:
         for name, value in self.ids.items():
             path = path.replace(f"{{{name}}}", value)
+            body = body.replace(f"{{{name}}}", value)
         headers = {**JSON, "Idempotency-Key": key}
         return self.client.request(method, path, content=body.encode(), headers=headers)
 
@@ -199,10 +204,15 @@ class Shop:
         data: dict[str, Any] = response.json()
         return data
 
+    def pay(self, order_id: str) -> dict[str, Any]:
+        token = self.ok("POST", f"/orders/{order_id}/payment-transactions")["token"]
+        self.gateway.answer(token, approve=True)
+        return self.ok("POST", f"/orders/{order_id}/payment", f'{{"token": "{token}"}}')
+
 
 @pytest.fixture
 def shop(clean_engine: Engine) -> Shop:
-    gateway = FakePaymentGateway()
+    gateway = webpay(clean_engine)
     with clean_engine.begin() as connection:
         connection.execute(delete(metadata.tables["tenants"]))
     # 4 decimales: los precios hostiles llegan hasta la base.
@@ -222,8 +232,8 @@ def shop(clean_engine: Engine) -> Shop:
     one = '{"items": [{"sku": "TSH-001", "quantity": 1}]}'
     ids["order"] = shop.ok("POST", "/orders", one, "preparar-1")["order_id"]
     ids["paid"] = shop.ok("POST", "/orders", one, "preparar-2")["order_id"]
-    gateway.approve("pago", ids["paid"])
-    shop.ok("POST", "/orders/{paid}/payment", '{"token": "pago"}')
+    shop.pay(ids["paid"])
+    ids["token"] = shop.ok("POST", "/orders/{order}/payment-transactions")["token"]
     ids["cart"] = shop.ok("POST", "/carts")["cart_id"]
     shop.ok("POST", "/carts/{cart}/items", '{"sku": "TSH-001", "quantity": 1}')
     return shop
@@ -267,15 +277,14 @@ def test_an_order_whose_total_does_not_fit_is_rejected_before_any_charge(shop, c
     assert response.json()["error"] == "InvalidMoneyError"
     with clean_engine.connect() as connection:
         assert connection.scalar(select(func.count()).select_from(ORDERS)) == 2  # las del fixture
-    assert shop.gateway.committed == ["pago"]
+    assert charges(clean_engine) == 1  # la del fixture
     product = shop.ok("GET", "/products/TSH-001")
     assert product["reserved"] == 2
 
     # Con una unidad el total es el máximo admitido: se crea, se paga y queda registrado.
     one = '{"items": [{"sku": "TSH-001", "quantity": 1}]}'
     order_id = shop.ok("POST", "/orders", one, "total-maximo")["order_id"]
-    shop.gateway.approve("pago-maximo", order_id)
-    paid = shop.ok("POST", f"/orders/{order_id}/payment", '{"token": "pago-maximo"}')
+    paid = shop.pay(order_id)
     assert (paid["result"], paid["order"]["total"]) == ("ACCEPTED", f"{MAX_PRICE}.0000")
 
 

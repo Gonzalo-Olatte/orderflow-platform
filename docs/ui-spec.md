@@ -386,18 +386,19 @@ se mantiene.
 | Estado | Insignia | Acciones visibles |
 |---|---|---|
 | `PENDING_PAYMENT` | "Pendiente de pago", `warning` | Pagar (solo mientras `seconds_left > 0`), Cancelar |
+| `PENDING_PAYMENT` con `payment_in_progress` | "Confirmando pago", `info` | — (no vence: se oculta la cuenta regresiva y se relee la orden cada 5 segundos) |
 | `AWAITING_DISPATCH` | "Pagada, por despachar", `info` | Despachar, Cancelar |
 | `IN_DISPATCH` | "En despacho", `info` | Marcar entregada |
 | `DELIVERED` | "Entregada", `success` | Retracto (solo mientras `now < retract_until`) |
 | `RETURNED` | "Devuelta", neutra | — |
 | `CANCELLED` | "Cancelada", `danger` | — |
 
-- **Pagar:** abre la pasarela simulada (diálogo "Pasarela de pago de prueba" con "Aprobar pago" y
-  "Rechazar pago"). Resultado `ACCEPTED` (200): toast "Pago aprobado". `REJECTED` (200): la orden
-  pasa a Cancelada con "Pago rechazado". `REFUND_REQUESTED` (202): aviso "No pudimos aplicar este
-  pago a la orden (llegó tarde, la orden ya estaba cancelada o ya tenía otro pago); se solicitó su
-  devolución". La respuesta no trae el motivo exacto; está en el evento `RefundRequested` de la
-  línea de tiempo.
+- **Pagar:** crea la transacción (`POST /orders/{id}/payment-transactions`) y abre la pasarela
+  simulada: diálogo "Pasarela de pago de prueba" con el monto que entregó esa respuesta, "Aprobar
+  pago" y "Rechazar pago". La elección se envía a la `url` de la transacción (`{token, approve}`) y
+  después se confirma con `POST /orders/{id}/payment` (`{token}`). Cerrar el diálogo sin elegir no
+  cobra nada y "Pagar" crea otra transacción. Resultado `ACCEPTED` (200): toast "Pago aprobado".
+  `REJECTED` (200): la orden pasa a Cancelada con "Pago rechazado".
 - **Cancelar:** diálogo de confirmación con motivo (Cliente / Tienda). Si estaba pagada: "Se
   solicitará el reembolso del pago".
 - **Despachar:** diálogo con courier y número de seguimiento (máximo 80 caracteres cada uno).
@@ -408,8 +409,18 @@ se mantiene.
   de pago) actualiza la cabecera y las acciones sin recargar y muestra un toast.
 - **409 `InvalidOrderTransitionError`** (otra pestaña ya la canceló): toast "La orden cambió
   mientras la veías" y recarga del detalle.
-- **409 `PaymentConflictError`** (la referencia de pago ya se registró o es de otra orden): "Este
+  Si pasó al pagar, no se cobró nada: "Se acabó el tiempo para pagar. No se te cobró nada" cuando el
+  plazo terminó y "La orden ya no se puede pagar. No se te cobró nada" en los demás casos.
+- **409 `PaymentInProgressError`** (al pagar o cancelar mientras otro pago de la orden espera la
+  respuesta de la pasarela): toast "Estamos confirmando un pago de esta orden. Espera unos segundos"
+  y recarga del detalle. Mientras tanto la orden no vence.
+- **409 `PaymentConflictError`** (la transacción es de otra orden o ya se aprobó o rechazó): "Este
   pago no corresponde a la orden o ya fue registrado" y recarga del detalle.
+- **409 `PaymentNotCompletedError`** (la transacción venció antes de confirmarse, o el cliente no
+  eligió en la pasarela): "No se completó el pago y no se cobró nada. Vuelve a pagar" y cierre del
+  diálogo.
+- **503 `PaymentGatewayUnavailableError`**: "La pasarela no responde. Intenta de nuevo en unos
+  segundos"; el diálogo queda abierto y "Reintentar" repite el mismo paso, que es seguro.
 
 ### 5.6 Línea de tiempo de auditoría (`/auditoria` y `/ordenes/:id/auditoria`)
 
@@ -508,7 +519,11 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | 422 | `InvalidCartError` | Comprar | "Tu carrito está vacío" |
 | 409 | `CartPriceChangedError` | Comprar | Ver §5.2; usa `changes` |
 | 409 | `InvalidOrderTransitionError` | Acciones de orden | "La orden cambió mientras la veías" y recarga |
+| 409 | `PaymentInProgressError` | Pagar, cancelar | "Estamos confirmando un pago de esta orden. Espera unos segundos" |
 | 409 | `PaymentConflictError` | Pagar | "Este pago no corresponde a la orden o ya fue registrado" |
+| 502 | `PaymentMismatchError` | Pagar | "No pudimos confirmar tu pago. Lo estamos revisando; no vuelvas a pagar" |
+| 409 | `PaymentNotCompletedError` | Pagar | "No se completó el pago y no se cobró nada. Vuelve a pagar" |
+| 503 | `PaymentGatewayUnavailableError` | Pagar | "La pasarela no responde. Intenta de nuevo en unos segundos" |
 | 409 | `RetractPeriodExpiredError` | Retracto | "El plazo de retracto venció el {último día}" (fecha desde `retract_until`, §5.5) |
 | 409 | `ProductAlreadyExistsError` | (alta de producto, fuera del panel) | — |
 | 410 | `CartExpiredError` | Carrito | Ver §5.2 |

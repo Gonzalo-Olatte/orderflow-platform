@@ -326,8 +326,11 @@ function New-PaidOrder($sku) {
     $order = Invoke-RestMethod http://localhost:8000/orders -Method Post -ContentType "application/json" `
         -Headers @{ "Idempotency-Key" = [guid]::NewGuid().ToString() } -Body $body
     $id = $order.order_id
+    $token = (Invoke-RestMethod "http://localhost:8000/orders/$id/payment-transactions" -Method Post).token
+    Invoke-RestMethod "http://localhost:8000/simulated-webpay/payments" -Method Post -ContentType "application/json" `
+        -Body (@{ token = $token; approve = $true } | ConvertTo-Json) | Out-Null
     Invoke-RestMethod "http://localhost:8000/orders/$id/payment" -Method Post -ContentType "application/json" `
-        -Body (@{ token = $id } | ConvertTo-Json) | Out-Null
+        -Body (@{ token = $token } | ConvertTo-Json) | Out-Null
     $id
 }
 function Show-Timeline($id) {
