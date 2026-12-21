@@ -27,7 +27,8 @@ Núcleo transaccional de OrderFlow: catálogo, stock, carrito y órdenes sin sob
 
 Toda petición que no se puede cumplir responde `{"error": tipo, "detail": mensaje}` con 400,
 404, 409, 410 o 422; si el cuerpo no tiene la forma del esquema, 422 con `InvalidRequestError`.
-Las rutas que venden responden 503 si el tenant de la tienda aún no se creó.
+Las rutas que venden responden 503 si el tenant de la tienda aún no se creó, y las de pago, 502 o
+503 si falla la pasarela.
 Comprar un carrito con precios desactualizados responde 409 con la lista de cambios en `changes`.
 
 El pago usa una pasarela simulada con la forma de Webpay, solo para desarrollo y demostración:

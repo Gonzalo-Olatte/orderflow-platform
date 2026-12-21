@@ -238,7 +238,9 @@ def test_a_reference_of_another_order_is_409(client, gateway, order_id):
 
 
 def test_openapi_documents_the_lifecycle(client):
-    paths = client.get("/openapi.json").json()["paths"]
+    document = client.get("/openapi.json").json()
+    assert "RefundRequested" not in document["info"]["description"]  # ya no se cobra para devolver
+    paths = document["paths"]
 
     payment = paths["/orders/{order_id}/payment"]["post"]["responses"]
     assert set(payment) == {"200", "404", "409", "422", "502", "503"}
