@@ -409,7 +409,8 @@ se mantiene.
   de pago) actualiza la cabecera y las acciones sin recargar y muestra un toast.
 - **409 `InvalidOrderTransitionError`** (otra pestaña ya la canceló): toast "La orden cambió
   mientras la veías" y recarga del detalle.
-  Si pasó al pagar, no se cobró nada y se dice en el toast.
+  Si pasó al pagar, no se cobró nada: "Se acabó el tiempo para pagar. No se te cobró nada" cuando el
+  plazo terminó y "La orden ya no se puede pagar. No se te cobró nada" en los demás casos.
 - **409 `PaymentInProgressError`** (al pagar o cancelar mientras otro pago de la orden espera la
   respuesta de la pasarela): toast "Estamos confirmando un pago de esta orden. Espera unos segundos"
   y recarga del detalle. Mientras tanto la orden no vence.
