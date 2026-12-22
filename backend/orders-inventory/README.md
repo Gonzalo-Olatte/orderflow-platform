@@ -524,7 +524,7 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
   todavía quiere el producto, crea otra orden.
 - **Devolución:** aceptar el retracto pide el reembolso y deja la orden en `RETURN_PENDING`. El stock
   no cambia con el retracto ni con la entrega fallida, porque el producto está fuera de la bodega.
-  Las unidades vuelven una sola vez, cuando
+  Un paquete dado por perdido también se puede recibir si aparece. Las unidades vuelven una sola vez, cuando
   la bodega registra que lo recibió. Si alguna no se puede volver a vender, se descuenta con un
   ajuste de stock.
 

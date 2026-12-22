@@ -398,6 +398,31 @@ class TestOrderRehydration:
             DeliveryFailureReason.LOST,
         )
 
+    @pytest.mark.parametrize(
+        ("status", "retract_until"),
+        [
+            (OrderStatus.IN_DISPATCH, None),
+            (OrderStatus.DELIVERED, RETRACT_UNTIL),
+            (OrderStatus.RETURNED, RETRACT_UNTIL),
+        ],
+    )
+    def test_a_delivered_or_travelling_order_has_no_failure_reason(self, status, retract_until):
+        message = (
+            f"La orden {ORDER_ID} en estado {status} no puede tener el motivo de la "
+            "entrega fallida: se entregó o sigue en camino"
+        )
+        with raises_exactly(InvalidOrderError, message):
+            Order(
+                ORDER_ID,
+                [order_line()],
+                pay_until=PAY_UNTIL,
+                status=status,
+                payment_ref=PAYMENT_REF,
+                shipment=SHIPMENT,
+                retract_until=retract_until,
+                delivery_failure_reason=DeliveryFailureReason.LOST,
+            )
+
     def test_rejects_a_naive_payment_deadline(self):
         with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
             Order(OrderId.new(), [order_line()], pay_until=NAIVE)

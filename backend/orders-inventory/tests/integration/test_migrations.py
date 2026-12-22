@@ -322,8 +322,8 @@ def test_outbox_numbers_events_in_insertion_order(migrated):
         assert list(rows) == ["OrderCreated", "OrderPaid"]
 
 
-def test_downgrading_after_a_failed_delivery_changes_nothing(migrated):
-    """La versión anterior no puede representar una devolución sin plazo de retracto."""
+def test_a_return_saved_before_failed_deliveries_existed_stays_valid(migrated):
+    command.downgrade(alembic_config(), "0004")
     with migrated.begin() as connection:
         insert_order(
             connection,
@@ -331,10 +331,36 @@ def test_downgrading_after_a_failed_delivery_changes_nothing(migrated):
             payment_ref="WP-1",
             courier="Starken",
             tracking_number="ST-1",
+            retract_until="2026-12-31T00:00:00+00:00",
+        )
+
+    command.upgrade(alembic_config(), "head")
+
+    with migrated.connect() as connection:
+        saved = connection.execute(text("SELECT status, delivery_failure_reason FROM orders"))
+        assert saved.one() == ("RETURNED", None)
+
+
+@pytest.mark.parametrize(
+    ("status", "constraint"),
+    [
+        ("DELIVERY_FAILED", "ck_orders_valid_status"),
+        ("RETURNED", "ck_orders_delivered_has_retract_until"),
+    ],
+)
+def test_downgrading_after_a_failed_delivery_changes_nothing(migrated, status, constraint):
+    """La versión anterior no conoce ese estado ni una devolución sin plazo de retracto."""
+    with migrated.begin() as connection:
+        insert_order(
+            connection,
+            status=status,
+            payment_ref="WP-1",
+            courier="Starken",
+            tracking_number="ST-1",
             delivery_failure_reason="REFUSED",
         )
 
-    with pytest.raises(IntegrityError, match="ck_orders_delivered_has_retract_until"):
+    with pytest.raises(IntegrityError, match=constraint):
         command.downgrade(alembic_config(), "0004")
 
     with migrated.connect() as connection:

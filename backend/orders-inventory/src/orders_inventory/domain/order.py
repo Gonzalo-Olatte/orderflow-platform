@@ -334,6 +334,14 @@ class Order(AggregateRoot):
             raise InvalidOrderError(
                 f"La orden {self._id} en estado {self._status} requiere {', '.join(missing)}"
             )
+        if self._delivery_failure_reason is not None and (
+            self._status not in {OrderStatus.DELIVERY_FAILED, OrderStatus.RETURNED}
+            or self._retract_until is not None
+        ):
+            raise InvalidOrderError(
+                f"La orden {self._id} en estado {self._status} no puede tener el motivo de la "
+                "entrega fallida: se entregó o sigue en camino"
+            )
 
     @property
     def id(self) -> OrderId:
@@ -496,8 +504,8 @@ class Order(AggregateRoot):
     def fail_delivery(self, reason: DeliveryFailureReason) -> None:
         """El courier dio la entrega por fallida, sin más intentos: se pide el reembolso.
 
-        El stock no cambia. Si el paquete vuelve, ``receive_return`` lo reingresa; uno perdido
-        no se recibe nunca.
+        El stock no cambia. Si el paquete vuelve, ``receive_return`` lo reingresa, también uno
+        dado por perdido que aparece después.
         """
         if not isinstance(reason, DeliveryFailureReason):
             raise InvalidOrderError(f"Motivo de entrega fallida no permitido: {reason}")
