@@ -126,12 +126,18 @@ def test_without_mongodb_orders_cannot_be_followed_but_stock_can(publisher):
                 assert receive(ws)["event"]["event_id"] == adjusted["event_id"]
 
 
-def test_without_rabbitmq_the_connection_works_and_events_resume_when_it_returns(store, publisher):
+def test_without_rabbitmq_the_connection_works_and_events_resume_when_it_returns(
+    store, publisher, caplog
+):
+    caplog.set_level(logging.ERROR, "audit_catalog.live")
     instance = uuid.uuid4().hex[:8]
     broker = publisher.settings
     with TcpProxy(broker.host, broker.port, up=False) as broker_proxy:
         through_proxy = replace(broker, host="127.0.0.1", port=broker_proxy.port)
         with api(store, through_proxy, instance) as server, server.client() as ws:
+            # RabbitMQ está caído de verdad: la API ya intentó conectarse y no pudo.
+            eventually(lambda: "live.feed.unavailable" in caplog.messages)
+            assert not publisher.has_queue(live_queue(instance))
             assert (
                 ask(ws, {"type": "subscribe", "channel": "order", "order_id": ORDER})["type"]
                 == "subscribed"

@@ -504,8 +504,8 @@ restablece: así simula cada caída sin detener los contenedores, que pueden est
 en su propia base, `audit_catalog_verificacion_` más un sufijo único, que borra al terminar, también
 si falla un paso: se pueden correr varios recorridos a la vez. Solo queda, para borrarla a mano, si
 el proceso se corta a la fuerza o MongoDB no responde al final. Cada paso muestra la respuesta y si
-era la esperada (al volver MongoDB compara también el cuerpo con el de antes de la caída); termina
-con `Todo como se esperaba.` o con código 1:
+era la esperada (también compara el cuerpo de `/health` en cada caída y, al volver MongoDB, el del
+producto con el de antes); termina con `Todo como se esperaba.` o con código 1:
 
 ```text
 [OK ] Crear el producto con sus atributos: 201 (esperado 201)
@@ -523,10 +523,10 @@ con `Todo como se esperaba.` o con código 1:
 [OK ] Entero fuera de rango: 422 (esperado 422)
 [OK ] Leer con MongoDB caído: 503 (esperado 503) en 2.0 s
 [OK ] Cambiar con MongoDB caído: 503 (esperado 503)
-[OK ] Health con MongoDB caído: 200 (esperado 200)
+[OK ] Health informa MongoDB caído: 200 (esperado 200)
 [OK ] Leer al volver MongoDB (nada cambió): 200 (esperado 200)
+[OK ] Health informa RabbitMQ caído: 200 (esperado 200)
 [OK ] Cambiar con RabbitMQ caído: 200 (esperado 200)
-[OK ] Health con RabbitMQ caído: 200 (esperado 200)
 [OK ] Borrar el producto: 204 (esperado 204)
 [OK ] Leer el producto borrado: 404 (esperado 404)
 ```
@@ -611,6 +611,7 @@ Funciona como el recorrido del catálogo (base propia, caídas simuladas con pro
 [OK ] Leer con MongoDB caído: 503 (esperado 503) en 2.0 s
 [OK ] Guardar con MongoDB caído: 503 (esperado 503)
 [OK ] Leer al volver MongoDB (nada cambió): 200 (esperado 200)
+[OK ] Health informa RabbitMQ caído: 200 (esperado 200)
 [OK ] Guardar con RabbitMQ caído: 200 (esperado 200)
 [OK ] Guardar una marca vacía: 200 (esperado 200)
 ```
@@ -737,8 +738,8 @@ heartbeat de 3 s para no esperar los 45 s reales. Termina con
 [OK ] La conexión sigue abierta
 [OK ] resume sin MongoDB: restaura el carrito y lista la orden como fallida
 == RabbitMQ caído y de vuelta ==
-[OK ] Con RabbitMQ caído la conexión responde
 [OK ] resume durante el corte: complete=false (no sabe qué se pierde)
+[OK ] Con RabbitMQ caído la conexión responde
 [OK ] Al volver RabbitMQ los eventos llegan de nuevo
 [OK ] resume desde antes del corte: complete=false (el panel vuelve a leer por REST)
 == Heartbeat ==

@@ -6,7 +6,7 @@ Usa la misma API, base propia y proxys que ``verify_catalog``. Se ejecuta desde
 
 import sys
 
-from scripts.verify_catalog import Api, Run, main, timed, until
+from scripts.verify_catalog import Api, Run, health_without, main, timed, until
 from tests.integration.proxy import TcpProxy
 
 ANDES, DEFAULT = "/tenants/tienda-andes/brand", "/tenants/default/brand"
@@ -50,6 +50,12 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
 
     print("\n== RabbitMQ caído ==")
     broker.down()
+    run.step(
+        "Health informa RabbitMQ caído",
+        200,
+        api.call("GET", "/health"),
+        body_expected=health_without("rabbitmq"),
+    )
     run.step("Guardar con RabbitMQ caído", 200, api.call("PUT", ANDES, BRAND))
     broker.up()
 
