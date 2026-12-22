@@ -67,16 +67,15 @@ class Publisher:
 
         return asyncio.run(go())
 
-    def publish(self, **changes: Any) -> dict[str, Any]:
+    def announce(self, **changes: Any) -> dict[str, Any]:
+        """Anuncia un evento como lo hace el consumidor después de guardarlo."""
         sent = envelope(event_id=str(uuid.uuid4()), **changes)
 
         async def action(channel: aio_pika.abc.AbstractChannel) -> None:
-            exchange = await channel.declare_exchange(
-                self.settings.exchange, aio_pika.ExchangeType.TOPIC, durable=True
-            )
+            exchange = await consumer.declare_recorded_exchange(channel, self.settings)
             await exchange.publish(
                 aio_pika.Message(json.dumps(sent).encode(), correlation_id="req-3-8"),
-                routing_key=f"orders-inventory.{sent['event_type']}",
+                routing_key="",
             )
 
         self._run(action)
@@ -120,12 +119,6 @@ class Publisher:
 
         return bool(self._run(action))
 
-    def declare_audit_queue(self) -> None:
-        async def action(channel: aio_pika.abc.AbstractChannel) -> None:
-            await consumer.declare_topology(channel, self.settings)
-
-        self._run(action)
-
     def count(self, queue: str) -> int:
         async def action(channel: aio_pika.abc.AbstractChannel) -> int:
             declared = await channel.declare_queue(queue, passive=True)
@@ -144,6 +137,7 @@ class Publisher:
             for delay in delays:
                 await channel.queue_delete(retry_queue(self.settings, delay))
             await channel.exchange_delete(self.settings.exchange)
+            await channel.exchange_delete(self.settings.recorded_exchange)
 
         self._run(action)
 

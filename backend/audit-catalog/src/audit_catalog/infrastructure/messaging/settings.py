@@ -43,6 +43,11 @@ class RabbitMqSettings:
     def dead_letter_queue(self) -> str:
         return f"{self.queue}.dead"
 
+    @property
+    def recorded_exchange(self) -> str:
+        """Exchange por el que el consumidor anuncia cada evento ya guardado (fanout)."""
+        return f"{self.queue}.recorded"
+
 
 def _integer(name: str, raw: str, low: int, high: int) -> int:
     try:

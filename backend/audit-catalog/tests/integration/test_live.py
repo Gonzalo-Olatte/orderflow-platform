@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
+from aio_pika.exceptions import DeliveryError
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import ClientConnection, connect
 
@@ -32,30 +33,50 @@ from tests.contracts.event_reader_contract import ORDER, event
 from tests.integration.conftest import TEST_DATABASE, mongo_test_settings
 from tests.integration.live_support import Api, api, ask, eventually, live_queue, receive
 from tests.integration.proxy import TcpProxy
+from tests.integration.test_consumer import Consumer
 from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore
 
 
-def test_an_event_the_relay_publishes_while_only_the_api_runs_reaches_the_audit_queue(
-    store, publisher
-):
+def test_with_only_the_api_running_the_relay_cannot_publish_and_keeps_the_event(store, publisher):
     """3.8.1: en una instalación nueva, con la API arriba y el consumidor todavía sin arrancar.
 
-    El relay da un evento por publicado si el broker lo enruta a alguna cola. La cola en vivo de
-    la API cuenta como una; si la cola durable de auditoría no existiera aún, el evento quedaría
-    publicado sin que la auditoría lo reciba nunca.
+    El relay da un evento por publicado si el broker lo enruta a alguna cola. La API no engancha
+    nada al exchange de dominio: sin la cola de auditoría, el broker devuelve el evento y el relay
+    lo deja pendiente para el próximo intento, en vez de darlo por publicado.
     """
     instance = uuid.uuid4().hex[:8]
-    assert not publisher.has_queue(publisher.settings.queue)
     with api(store, publisher.settings, instance):
         eventually(lambda: publisher.has_queue(live_queue(instance)))
-        publisher.publish_like_the_relay(event_type="OrderPaid", aggregate_id=ORDER)
-    # La API se detuvo y el consumidor nunca arrancó: el evento espera en la cola durable.
-    assert publisher.has_queue(publisher.settings.queue), "la API no declaró la cola durable"
-    assert publisher.count(publisher.settings.queue) == 1
+        with pytest.raises(DeliveryError):
+            publisher.publish_like_the_relay(event_type="OrderPaid", aggregate_id=ORDER)
+    assert not publisher.has_queue(publisher.settings.queue)
+
+
+def test_an_event_reaches_the_live_client_after_it_is_recorded(store, publisher):
+    """Del relay al panel: el consumidor lo guarda y recién entonces la API lo reparte."""
+    instance = uuid.uuid4().hex[:8]
+    events = MongoEventStore(store, TEST_DATABASE)
+    consumer = Consumer(publisher.settings, mongo_test_settings().port)
+    consumer.start()
+    try:
+        with api(store, publisher.settings, instance) as server, server.client() as ws:
+            eventually(lambda: publisher.has_queue(publisher.settings.queue))
+            eventually(lambda: publisher.has_queue(live_queue(instance)))
+            assert (
+                ask(ws, {"type": "subscribe", "channel": "order", "order_id": ORDER})["type"]
+                == "subscribed"
+            )
+            paid = publisher.publish_like_the_relay(event_type="OrderPaid", aggregate_id=ORDER)
+            received = receive(ws)
+            assert received["event"]["event_id"] == paid["event_id"]
+            # Lo que llega en vivo ya está en la línea de tiempo REST.
+            recorded = [str(each.event.event_id) for each in events.events_of_order(ORDER)]
+            assert paid["event_id"] in recorded
+    finally:
+        consumer.stop()
 
 
 def test_each_client_receives_only_the_events_of_its_channels(store, publisher):
-    publisher.declare_audit_queue()
     instance = uuid.uuid4().hex[:8]
     with api(store, publisher.settings, instance) as server:
         eventually(lambda: publisher.has_queue(live_queue(instance)))
@@ -69,9 +90,9 @@ def test_each_client_receives_only_the_events_of_its_channels(store, publisher):
             }
             assert ask(stock_ws, {"type": "subscribe", "channel": "stock"})["type"] == "subscribed"
 
-            publisher.publish(event_type="OrderPaid", aggregate_id=str(uuid.uuid4()))
-            paid = publisher.publish(event_type="OrderPaid", aggregate_id=ORDER)
-            adjusted = publisher.publish(
+            publisher.announce(event_type="OrderPaid", aggregate_id=str(uuid.uuid4()))
+            paid = publisher.announce(event_type="OrderPaid", aggregate_id=ORDER)
+            adjusted = publisher.announce(
                 event_type="StockAdjusted", aggregate_id="TSH-001", payload={"sku": "TSH-001"}
             )
 
@@ -87,9 +108,7 @@ def test_each_client_receives_only_the_events_of_its_channels(store, publisher):
             # Nada más para cada uno: el ping se contesta sin eventos de por medio.
             assert ask(order_ws, {"type": "ping"})["type"] == "pong"
             assert ask(stock_ws, {"type": "ping"})["type"] == "pong"
-    # La cola de auditoría recibió los tres: la conexión en vivo no le quita mensajes.
-    assert publisher.count(publisher.settings.queue) == 3
-    # Y la cola en vivo desaparece con la instancia.
+    # La cola en vivo desaparece con la instancia.
     eventually(lambda: not publisher.has_queue(live_queue(instance)))
 
 
@@ -141,7 +160,7 @@ def test_without_mongodb_orders_cannot_be_followed_but_stock_can(publisher):
                 assert reply["code"] == "store_unavailable"
                 assert ask(ws, {"type": "subscribe", "channel": "stock"})["type"] == "subscribed"
                 eventually(lambda: publisher.has_queue(live_queue(instance)))
-                adjusted = publisher.publish(event_type="StockAdjusted", aggregate_id="TSH-001")
+                adjusted = publisher.announce(event_type="StockAdjusted", aggregate_id="TSH-001")
                 assert receive(ws)["event"]["event_id"] == adjusted["event_id"]
 
 
@@ -165,7 +184,7 @@ def test_without_rabbitmq_the_connection_works_and_events_resume_when_it_returns
 
             broker_proxy.up()
             eventually(lambda: publisher.has_queue(live_queue(instance)))
-            first = publisher.publish(event_type="OrderPaid", aggregate_id=ORDER)
+            first = publisher.announce(event_type="OrderPaid", aggregate_id=ORDER)
             assert receive(ws)["event"]["event_id"] == first["event_id"]
 
             broker_proxy.down()  # la conexión se corta: RabbitMQ borra la cola en vivo
@@ -174,7 +193,7 @@ def test_without_rabbitmq_the_connection_works_and_events_resume_when_it_returns
 
             broker_proxy.up()
             eventually(lambda: publisher.has_queue(live_queue(instance)))
-            second = publisher.publish(event_type="OrderDispatched", aggregate_id=ORDER)
+            second = publisher.announce(event_type="OrderDispatched", aggregate_id=ORDER)
             assert receive(ws)["event"]["event_id"] == second["event_id"]
 
 

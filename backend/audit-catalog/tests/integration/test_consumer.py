@@ -97,6 +97,7 @@ class Broker:
                 await channel.queue_delete(retry_queue(self.settings, delay))
             await channel.queue_delete(self.settings.dead_letter_queue)
             await channel.exchange_delete(self.settings.exchange)
+            await channel.exchange_delete(self.settings.recorded_exchange)
 
         self._run(action)
 

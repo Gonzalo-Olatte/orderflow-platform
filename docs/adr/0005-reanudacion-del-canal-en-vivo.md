@@ -1,6 +1,7 @@
 # ADR 0005 · Reanudación del canal en vivo desde el historial de cada instancia
 
-- **Estado:** Aceptado
+- **Estado:** Aceptado; revisado el 22 de diciembre de 2026 por la 3.8.1 (ver
+  [Revisión 3.8.1](#revisión-381-los-avisos-salen-después-de-guardar))
 - **Fecha:** 17 de diciembre de 2026
 - **Tarea:** 3.9 (reanudación, escalado a N instancias y avisos del carrito), sobre el
   [ADR 0004](0004-websocket-para-actualizaciones-en-vivo.md).
@@ -14,16 +15,18 @@ lo que se perdió, sin duplicados, con varias instancias de audit-catalog detrá
 Hechos que condicionan la decisión:
 
 1. **Cada instancia lee todos los eventos** de su propia cola en vivo, y RabbitMQ entrega a cada
-   cola en el orden en que el relay publicó. El relay publica de a una pasada (candado consultivo)
-   y confirma cada lote antes del siguiente, así que **todas las instancias ven la misma
-   secuencia**.
+   cola en el orden en que se publicaron en el exchange del que sale. Desde la 3.8.1 ese exchange
+   es el de eventos registrados, y quien publica ahí es el consumidor de auditoría, de a un
+   mensaje y después de guardarlo. Con un solo proceso consumidor (el despliegue actual), **todas
+   las instancias ven la misma secuencia**: la del orden en que la auditoría guardó.
 2. **`position` no es un cursor seguro.** Es el orden de inserción en el outbox, no el de
    confirmación: una transacción con una posición menor puede confirmarse, y publicarse, después
    que otra con una mayor. "Los eventos con `position` mayor que la del último recibido" puede
    saltarse uno.
-3. **MongoDB va atrasado respecto del canal en vivo.** El evento se reenvía al llegar a RabbitMQ,
-   antes de que el consumidor lo guarde; el último `event_id` de un cliente puede no estar todavía
-   en la auditoría.
+3. **MongoDB iba atrasado respecto del canal en vivo** (hasta la 3.8.1): el evento se reenviaba
+   al llegar a RabbitMQ, antes de que el consumidor lo guardara, y el último `event_id` de un
+   cliente podía no estar todavía en la auditoría. Desde la 3.8.1 es al revés: todo lo que llega en
+   vivo ya está guardado.
 4. **La fuente de verdad es REST.** Si la reanudación no es posible, basta con decirlo: el panel
    vuelve a leer, como en la 3.8.
 
@@ -94,3 +97,45 @@ las instancias, el mismo `event_id` sirve en cualquiera de ellas.
 - **Avisos del carrito:** `stock_changed` refleja solo `StockAdjusted`. Las reservas y
   liberaciones de otras órdenes no publican un evento en orders-inventory, así que no se avisan en
   vivo; el checkout las revalida.
+
+## Revisión 3.8.1: los avisos salen después de guardar
+
+**Problema.** Hasta aquí, cada cola en vivo se enlazaba a `orders-inventory.#` en el exchange de
+dominio `orderflow.events`, junto a la cola durable de auditoría. El relay de orders-inventory
+publica con `mandatory` y da un evento por publicado si el broker lo enrutó a **alguna** cola. En
+una instalación nueva, con la API arriba y el consumidor todavía sin arrancar (la cola durable no
+existe), la cola en vivo bastaba para que el relay marcara el evento como publicado: la auditoría
+no lo recibía nunca. El análisis del flujo completo del Sprint 3 lo reprodujo.
+
+**Decisión.** El consumidor, después de guardar cada evento en MongoDB (nuevo o repetido), lo
+anuncia en el exchange `fanout` durable `audit-catalog.events.recorded` y recién entonces confirma
+(ack) el mensaje. Las colas en vivo se enlazan solo a ese exchange; la API no declara ni enlaza nada
+en `orderflow.events`. Así, la respuesta del broker al relay ("¿llegó a alguna cola?") depende solo
+de la cola de auditoría: sin ella, el evento vuelve al relay y queda pendiente en el outbox.
+
+- Si anunciar falla, no hay ack: RabbitMQ reentrega, el evento se guarda como repetido y se anuncia
+  otra vez. `LiveHub` ya descarta los `event_id` que repartió, así que el cliente no lo ve dos veces.
+- Un repetido se anuncia siempre: el anuncio anterior pudo perderse si el proceso cayó entre
+  guardar y anunciar.
+- El nombre del exchange sale de la cola (`AUDIT_EVENTS_QUEUE` + `.recorded`): no hay variable
+  nueva, y las pruebas y los recorridos de verificación, que usan colas propias, quedan aislados.
+
+**Alternativas.** Que la API declarara antes la cola durable (la primera corrección) tapaba el
+caso de la instalación nueva, pero dejaba al relay sin distinguir "llegó a la auditoría" de "llegó a
+cualquier cola de audit-catalog": cualquier cola de más en el exchange de dominio repetiría el
+problema. Que el relay comprobara la cola por nombre acoplaba orders-inventory a la topología de
+audit-catalog.
+
+**Consecuencias.**
+
+- Sin el consumidor arriba no hay avisos en vivo, y con MongoDB caído tampoco: los avisos dependen
+  de que la auditoría guarde. Las conexiones siguen abiertas y la fuente de verdad sigue siendo
+  REST.
+- Lo que llega en vivo ya está en la línea de tiempo REST (hecho 3 invertido): un panel que recibe
+  un evento y relee por REST lo encuentra.
+- El orden en vivo es el orden en que se guardó. Un evento que esperó un reintento por MongoDB
+  caído llega después de los que siguieron; la línea de tiempo REST lo ordena por `position`.
+- Un paso más por evento (guardar y luego publicar), del orden de milisegundos.
+- Con más de un proceso consumidor, las instancias de la API podrían ver los anuncios en órdenes
+  distintos y la reanudación entre instancias dejaría de ser exacta. Hoy hay uno; escalar el
+  consumidor exige revisar este ADR.

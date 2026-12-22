@@ -75,10 +75,22 @@ class FakeChannel:
 
 
 async def handling(
-    message: FakeMessage, store: InMemoryEventStore, publish_failure: Exception | None = None
+    message: FakeMessage,
+    store: InMemoryEventStore,
+    publish_failure: Exception | None = None,
+    announce_failure: Exception | None = None,
 ) -> None:
     channel = cast(AbstractChannel, FakeChannel(message, publish_failure))
-    await handle(cast(AbstractIncomingMessage, message), store, Redelivery(channel, SETTINGS))
+
+    async def announce(announced: AbstractIncomingMessage) -> None:
+        assert announced is cast(AbstractIncomingMessage, message)
+        if announce_failure is not None:
+            raise announce_failure
+        message.outcome.append(f"anunciado con {len(store.events)} guardado")
+
+    await handle(
+        cast(AbstractIncomingMessage, message), store, Redelivery(channel, SETTINGS), announce
+    )
 
 
 def deliver(store: InMemoryEventStore, content: bytes, **options: Any) -> FakeMessage:
@@ -92,7 +104,10 @@ def consumer_lines(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def test_the_ack_comes_after_recording(json_logs):
-    assert deliver(InMemoryEventStore(), body()).outcome == ["ack con 1 guardado"]
+    assert deliver(InMemoryEventStore(), body()).outcome == [
+        "anunciado con 1 guardado",
+        "ack con 1 guardado",
+    ]
 
     lines = json_logs()
     [line] = consumer_lines(lines)
@@ -105,10 +120,20 @@ def test_the_ack_comes_after_recording(json_logs):
     assert len(ours) == 3
 
 
+def test_an_event_that_cannot_be_announced_is_not_acknowledged():
+    """Sin ack el mensaje vuelve; al reentregarlo se guarda como repetido y se anuncia."""
+    store = InMemoryEventStore()
+    message = FakeMessage(body(), store)
+    with pytest.raises(ConnectionResetError):
+        asyncio.run(handling(message, store, announce_failure=ConnectionResetError("caído")))
+    assert message.outcome == []
+    assert len(store.events) == 1
+
+
 def test_a_duplicate_is_acknowledged_and_not_recorded_again(json_logs):
     store = InMemoryEventStore()
     deliver(store, body())
-    assert deliver(store, body()).outcome == ["ack con 1 guardado"]
+    assert deliver(store, body()).outcome == ["anunciado con 1 guardado", "ack con 1 guardado"]
     assert [line["message"] for line in consumer_lines(json_logs())] == [
         "events.event.recorded",
         "events.event.duplicate",
@@ -117,7 +142,8 @@ def test_a_duplicate_is_acknowledged_and_not_recorded_again(json_logs):
 
 def test_a_message_without_correlation_id_is_recorded(json_logs):
     assert deliver(InMemoryEventStore(), body(), correlation_id=None).outcome == [
-        "ack con 1 guardado"
+        "anunciado con 1 guardado",
+        "ack con 1 guardado",
     ]
     assert consumer_lines(json_logs())[0]["request_id"] is None
 
