@@ -45,7 +45,11 @@ def get_cart(cart_id: str, uow: Uow) -> carts.CartView:
 
 @router.post("/{cart_id}/items", response_model=CartOut, responses=CHANGES)
 def add_item(cart_id: str, body: CartItemIn, uow: Uow, tenant: CurrentTenant) -> carts.CartView:
-    """Agrega el producto al precio actual; si ya estaba, suma la cantidad."""
+    """Agrega el producto al precio actual; si ya estaba, suma la cantidad.
+
+    Un producto que ya estaba conserva el precio que vio el cliente: si cambió, `price_change`
+    sigue hasta aceptarlo con `POST /carts/{id}/items/{sku}/price-acceptance`.
+    """
     command = carts.CartItemChange(cart_id=cart_id, sku=body.sku, quantity=body.quantity)
     return carts.add_item(uow, command, tenant.policies.cart_policy)
 

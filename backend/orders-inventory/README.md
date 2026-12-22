@@ -462,7 +462,10 @@ crear la orden. Está `ACTIVE` hasta que se compra (`CHECKED_OUT`, guarda la ord
 vence (`EXPIRED`). Dura 2 horas desde el último cambio del cliente, salvo que el tenant
 defina otra vigencia (`cart_ttl_minutes`).
 
-Cada ítem guarda el precio que vio el cliente. `checkout_cart` es todo o nada y sigue este orden:
+Cada ítem guarda el precio que vio el cliente. Agregar más unidades de un producto que ya estaba no
+lo cambia: si el precio cambió, el aviso sigue hasta que el cliente lo acepte.
+
+`checkout_cart` es todo o nada y sigue este orden:
 
 1. Exige un carrito activo, vigente y con ítems.
 2. Si algún precio cambió, lanza `CartPriceChangedError` con los cambios y no toca nada; el
