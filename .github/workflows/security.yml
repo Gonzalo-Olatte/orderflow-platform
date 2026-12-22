@@ -65,20 +65,8 @@ jobs:
           done
           docker compose up -d --wait
 
-      # El repositorio es público: aquí solo se ve la semilla y qué prueba falló. El caso exacto se
-      # obtiene en local con esa semilla, y no se publica antes de tener la corrección.
       - name: Atacar los servicios
         env:
-          SEED: ${{ inputs.seed || 'random' }}
+          SECURITY_FUZZ_SEED: ${{ inputs.seed || 'random' }}
           SECURITY_FUZZ_EXAMPLES: ${{ inputs.examples || '300' }}
-        run: |
-          # La semilla se elige y se muestra antes de empezar: sirve aunque la corrida se corte.
-          [ "$SEED" = random ] && SEED=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')
-          export SECURITY_FUZZ_SEED=$SEED
-          echo "Semilla $SEED, $SECURITY_FUZZ_EXAMPLES ejemplos por operación"
-          status=0
-          bash scripts/security.sh attacks > "$RUNNER_TEMP/attacks.log" 2>&1 || status=$?
-          grep "pasan, " "$RUNNER_TEMP/attacks.log" \
-            || echo "Los ataques no llegaron a correr: reproducir en local con esta semilla."
-          grep -oE "^(SUB)?FAILED[^ ]* [^ ]+" "$RUNNER_TEMP/attacks.log" || true
-          exit $status
+        run: bash scripts/security.sh attacks

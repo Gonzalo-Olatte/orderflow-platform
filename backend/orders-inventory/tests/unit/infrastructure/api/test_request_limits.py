@@ -135,3 +135,12 @@ def test_a_field_name_with_invalid_unicode_answers_422(client):
         "/products", content=rb'{"\ud800": 1}', headers={"Content-Type": "application/json"}
     )
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("quantity", "status"), [(2, 201), (2.0, 201), (2.5, 422), (True, 422), ("2", 422)]
+)
+def test_a_quantity_is_a_whole_number(client, quantity: object, status: int):
+    product = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
+    response = client.post("/products", json={**product, "initial_stock": quantity})
+    assert response.status_code == status
