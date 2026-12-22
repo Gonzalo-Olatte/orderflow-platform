@@ -5,6 +5,7 @@ import contextlib
 import socket
 import socketserver
 import struct
+import sys
 import threading
 from collections.abc import Iterator
 
@@ -12,6 +13,9 @@ import pytest
 
 from tests.integration.live_support import eventually
 from tests.integration.proxy import TcpProxy
+
+# SO_LINGER con espera 0: al cerrar envía RST. Sus campos miden distinto en Windows.
+RESET_ON_CLOSE = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
 
 
 class Echo(socketserver.BaseRequestHandler):
@@ -87,7 +91,7 @@ def test_clients_that_reset_the_connection_do_not_stop_it(echo: int) -> None:
         proxy._loop.call_soon_threadsafe(attend.wait, 10)  # el proxy no atiende mientras tanto
         for _ in range(5):
             client = connect(proxy)
-            client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh", 1, 0))
+            client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, RESET_ON_CLOSE)
             client.close()
         attend.set()
         assert reaches_the_service(proxy)
