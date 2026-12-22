@@ -35,6 +35,24 @@ from tests.integration.proxy import TcpProxy
 from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore
 
 
+def test_an_event_the_relay_publishes_while_only_the_api_runs_reaches_the_audit_queue(
+    store, publisher
+):
+    """3.8.1: en una instalación nueva, con la API arriba y el consumidor todavía sin arrancar.
+
+    El relay da un evento por publicado si el broker lo enruta a alguna cola. La cola en vivo de
+    la API cuenta como una; si la cola durable de auditoría no existiera aún, el evento quedaría
+    publicado sin que la auditoría lo reciba nunca.
+    """
+    instance = uuid.uuid4().hex[:8]
+    assert not publisher.has_queue(publisher.settings.queue)
+    with api(store, publisher.settings, instance):
+        eventually(lambda: publisher.has_queue(live_queue(instance)))
+        publisher.publish_like_the_relay(event_type="OrderPaid", aggregate_id=ORDER)
+    # La API se detuvo y el consumidor nunca arrancó: el evento espera en la cola durable.
+    assert publisher.count(publisher.settings.queue) == 1
+
+
 def test_each_client_receives_only_the_events_of_its_channels(store, publisher):
     publisher.declare_audit_queue()
     instance = uuid.uuid4().hex[:8]

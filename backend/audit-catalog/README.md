@@ -636,7 +636,11 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
 - **De dónde salen los eventos.** Cada instancia de la API declara al arrancar su propia cola
   `audit-catalog.live.<id>`, exclusiva y no durable, enlazada a `orders-inventory.#` en el mismo
   exchange que la cola de auditoría: cada evento llega a las dos, así que la conexión en vivo no
-  le quita nada a la auditoría. RabbitMQ borra la cola cuando la instancia se desconecta. Cada
+  le quita nada a la auditoría. RabbitMQ borra la cola cuando la instancia se desconecta. Antes de
+  crearla, la instancia declara la cola durable de auditoría (igual que el consumidor): el relay da
+  un evento por publicado si llega a alguna cola, y sin esto, en una instalación nueva con la API
+  arriba y el consumidor sin arrancar, la auditoría perdería esos eventos. Así el orden de
+  arranque de los procesos no importa. Cada
   mensaje se confirma al repartirlo y el broker entrega como máximo 100 sin confirmar: si la
   instancia se atrasa, lo pendiente espera en la cola (hasta 10 000 mensajes; se descartan los más
   antiguos) y no en la memoria del proceso.

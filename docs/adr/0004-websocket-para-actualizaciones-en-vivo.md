@@ -35,7 +35,9 @@ idempotencia, las transacciones y los errores HTTP con su significado. El WebSoc
 
 Cada instancia de la API lee los eventos de una cola propia, exclusiva y no durable, enlazada al
 mismo exchange que la cola durable de auditoría: la conexión en vivo no le quita mensajes a la
-auditoría y la cola desaparece con la instancia.
+auditoría y la cola desaparece con la instancia. Antes de enlazarla, la instancia declara la cola
+durable de auditoría (corrección 3.8.1): el relay de orders-inventory da un evento por publicado si
+llega a alguna cola, así que la cola en vivo nunca debe existir sin la durable.
 
 ## Alternativas consideradas
 

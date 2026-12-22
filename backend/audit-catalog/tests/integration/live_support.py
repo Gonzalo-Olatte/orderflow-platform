@@ -81,6 +81,29 @@ class Publisher:
         self._run(action)
         return sent
 
+    def publish_like_the_relay(self, **changes: Any) -> dict[str, Any]:
+        """Publica como el relay de orders-inventory: con confirmación y ``mandatory``.
+
+        El relay solo marca el evento como publicado si el broker lo enrutó a alguna cola; si no,
+        el broker lo devuelve y aquí se lanza ``DeliveryError``.
+        """
+        sent = envelope(event_id=str(uuid.uuid4()), **changes)
+
+        async def go() -> None:
+            async with await consumer.connect(self.settings) as connection:
+                channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
+                exchange = await channel.declare_exchange(
+                    self.settings.exchange, aio_pika.ExchangeType.TOPIC, durable=True
+                )
+                await exchange.publish(
+                    aio_pika.Message(json.dumps(sent).encode()),
+                    routing_key=f"orders-inventory.{sent['event_type']}",
+                    mandatory=True,
+                )
+
+        asyncio.run(go())
+        return sent
+
     def has_queue(self, name: str) -> bool:
         """Si la cola existe. La cola en vivo es exclusiva: si existe, otra conexión que la
         declara recibe RESOURCE_LOCKED."""
