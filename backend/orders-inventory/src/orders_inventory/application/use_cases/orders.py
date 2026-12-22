@@ -600,9 +600,10 @@ def _delivery_failure_reason(raw: str) -> DeliveryFailureReason:
 
 @logged_use_case("fail_delivery")
 def fail_delivery(uow: UnitOfWork, command: FailDelivery) -> OrderView:
-    """Registra que el courier no logró entregar la orden y pide el reembolso.
+    """Registra que el courier no logró entregar la orden. El stock no cambia.
 
-    El stock no cambia: si el paquete vuelve, lo reingresa ``receive_return``.
+    Un paquete perdido (``LOST``) se reembolsa ahora, también si se pierde en el viaje de vuelta de
+    una entrega ya fallida. Los demás se reembolsan y reingresan con ``receive_return``.
     """
     order_id = OrderId.parse(command.order_id)
     reason = _delivery_failure_reason(command.reason)
@@ -615,9 +616,9 @@ def fail_delivery(uow: UnitOfWork, command: FailDelivery) -> OrderView:
 
 @logged_use_case("retract_order")
 def retract_order(uow: UnitOfWork, order_id: str, clock: Clock = utc_now) -> OrderView:
-    """Acepta el retracto dentro del plazo: pide el reembolso y espera la devolución.
+    """Acepta el retracto dentro del plazo y espera la devolución.
 
-    El stock no cambia hasta recibir el producto (``receive_return``). Fuera de plazo,
+    El reembolso y el stock esperan a recibir el producto (``receive_return``). Fuera de plazo,
     ``RetractPeriodExpiredError`` sin cambios.
     """
     parsed = OrderId.parse(order_id)
@@ -632,7 +633,8 @@ def retract_order(uow: UnitOfWork, order_id: str, clock: Clock = utc_now) -> Ord
 def receive_return(uow: UnitOfWork, order_id: str) -> OrderView:
     """Registra que el producto volvió a la bodega: sus unidades vuelven al stock.
 
-    Sirve para un retracto y para una entrega fallida.
+    También pide el reembolso, salvo el de un paquete perdido, que ya se pidió. Sirve para un
+    retracto y para una entrega fallida.
     """
     parsed = OrderId.parse(order_id)
     with uow:

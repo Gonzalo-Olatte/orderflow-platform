@@ -29,10 +29,10 @@ def test_rejects_an_invalid_id(tenant_id):
 
 def test_changing_its_policies_keeps_its_id_and_currency():
     tenant = Tenant("USD", "tienda-b")
-    changed = tenant.with_policies(TenantPolicies(retract_days=30))
+    changed = tenant.with_policies(TenantPolicies(retract_days=15))
 
     assert (changed.id, changed.currency) == ("tienda-b", "USD")
-    assert (changed.policies.retract_days, tenant.policies.retract_days) == (30, 10)
+    assert (changed.policies.retract_days, tenant.policies.retract_days) == (15, 30)
 
 
 def test_the_default_values():
@@ -41,7 +41,7 @@ def test_the_default_values():
         timezone="UTC",
         locale="es-CL",
         payment_window_minutes=20,
-        retract_days=10,
+        retract_days=30,
         cart_ttl_minutes=120,
         max_order_lines=None,
         couriers=(),

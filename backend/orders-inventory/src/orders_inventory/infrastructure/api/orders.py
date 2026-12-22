@@ -181,11 +181,12 @@ def deliver_order(order_id: str, uow: Uow, tenant: CurrentTenant) -> orders.Orde
     responses=error_responses(404, 409, 422),
 )
 def fail_delivery(order_id: str, body: DeliveryFailureIn, uow: Uow) -> orders.OrderView:
-    """El courier dio la entrega por fallida (DELIVERY_FAILED): pide el reembolso.
+    """El courier dio la entrega por fallida (DELIVERY_FAILED). El stock no cambia.
 
-    Los nuevos intentos del courier no se registran: la orden sigue en IN_DISPATCH. El stock no
-    cambia; si el paquete vuelve, se recibe con `POST /orders/{id}/receive-return`. 409 si la
-    orden no está en despacho.
+    Los nuevos intentos del courier no se registran: la orden sigue en IN_DISPATCH. Un paquete
+    perdido (LOST) se reembolsa ahora; los demás, cuando vuelven y se registran con
+    `POST /orders/{id}/receive-return`. Si se pierde en el viaje de vuelta, se registra aquí con
+    LOST. 409 si la orden no está en despacho ni esperando ese paquete.
     """
     return orders.fail_delivery(uow, orders.FailDelivery(order_id=order_id, reason=body.reason))
 
@@ -194,10 +195,11 @@ def fail_delivery(order_id: str, body: DeliveryFailureIn, uow: Uow) -> orders.Or
     "/{order_id}/retract", response_model=OrderOut, responses=error_responses(404, 409, 422)
 )
 def retract_order(order_id: str, uow: Uow) -> orders.OrderView:
-    """Acepta el retracto (RETURN_PENDING) y pide el reembolso; el stock no cambia.
+    """Acepta el retracto (RETURN_PENDING): el cliente debe devolver el producto.
 
-    Las unidades vuelven al recibir el producto, con `POST /orders/{id}/receive-return`. 409 si
-    el plazo de retracto terminó o la orden no está entregada.
+    El reembolso se pide y las unidades vuelven al stock al recibir el producto, con
+    `POST /orders/{id}/receive-return`. 409 si el plazo de retracto terminó o la orden no está
+    entregada.
     """
     return orders.retract_order(uow, order_id)
 
@@ -208,9 +210,10 @@ def retract_order(order_id: str, uow: Uow) -> orders.OrderView:
     responses=error_responses(404, 409, 422),
 )
 def receive_return(order_id: str, uow: Uow) -> orders.OrderView:
-    """El producto volvió a la bodega (RETURNED): sus unidades vuelven al stock.
+    """La bodega recibió y revisó el producto (RETURNED): vuelve al stock y se reembolsa.
 
-    Sirve para un retracto aceptado y para una entrega fallida.
+    Sirve para un retracto aceptado y para una entrega fallida. Un paquete que se dio por perdido
+    ya se reembolsó: solo vuelve al stock.
 
     409 si la orden no espera una devolución o si ya se recibió.
     """

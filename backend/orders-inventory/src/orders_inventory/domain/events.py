@@ -88,7 +88,7 @@ class OrderDeliveryFailed(DomainEvent):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OrderRetracted(DomainEvent):
-    """Se aceptó el retracto: el cliente debe devolver el producto y el stock no cambia."""
+    """Se aceptó el retracto: el cliente debe devolver el producto. Dinero y stock no cambian."""
 
     order_id: str
 
@@ -107,7 +107,8 @@ class OrderReturned(DomainEvent):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RefundRequested(DomainEvent):
-    """Hay que devolver un pago de la orden.
+    """Hay que devolver un pago de la orden. Se pide una sola vez, con el producto en la bodega
+    o cuando el courier confirma que lo perdió.
 
     ``reason`` dice por qué: ``CANCELLED_<motivo>`` (se canceló una orden pagada),
     ``RETRACT`` (retracto) o ``DELIVERY_FAILED`` (no se logró entregar).

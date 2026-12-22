@@ -368,7 +368,7 @@ function Show-Timeline($id) {
          50 RefundRequested 2026-12-16T12:31:08.979000Z
    ```
 
-2. **Despachar, entregar, retractar y recibir la devolución.** Las posiciones que faltan (53 y 58 en el ejemplo) son
+2. **Despachar, entregar, retractar y recibir la devolución.** Las posiciones que faltan (53 y 57 en el ejemplo) son
    `StockAdjusted` del producto, que no forman parte de la línea de tiempo.
 
    ```powershell
@@ -390,8 +390,8 @@ function Show-Timeline($id) {
          54 OrderDispatched 2026-12-16T12:31:24.707000Z
          55 OrderDelivered  2026-12-16T12:31:24.724000Z
          56 OrderRetracted  2026-12-16T12:31:24.738000Z
-         57 RefundRequested 2026-12-16T12:31:24.738000Z
-         59 OrderReturned   2026-12-16T12:31:24.752000Z
+         58 OrderReturned   2026-12-16T12:31:24.752000Z
+         59 RefundRequested 2026-12-16T12:31:24.752000Z
    ```
 
 3. **Orden sin eventos:** 404.

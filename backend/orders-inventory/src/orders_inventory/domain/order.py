@@ -95,8 +95,9 @@ PLATFORM_MAX_ORDER_LINES = 150
 class OrderPolicy:
     """Reglas del ciclo de vida que elige cada tenant (``TenantPolicies``).
 
-    Por defecto: 20 minutos para pagar y 10 días de derecho a retracto (Ley 19.496, art. 3 bis,
-    para compras a distancia en Chile). El retracto se cuenta como los plazos legales chilenos
+    Por defecto: 20 minutos para pagar y 30 días para devolver el producto, como en los grandes
+    marketplaces. El derecho a retracto chileno exige al menos 10 en las compras a distancia
+    (Ley 19.496, art. 3 bis). El plazo se cuenta como los plazos legales chilenos
     (Código Civil, arts. 48 y 50): días corridos desde el día siguiente a la entrega, según la
     fecha en ``legal_timezone``, que vencen a la medianoche del último día. Para una empresa
     chilena, ``legal_timezone`` es ``ZoneInfo("America/Santiago")``.
@@ -106,7 +107,7 @@ class OrderPolicy:
     """
 
     payment_window: timedelta = timedelta(minutes=20)
-    retract_days: int = 10
+    retract_days: int = 30
     legal_timezone: tzinfo = UTC
     max_lines: int = PLATFORM_MAX_ORDER_LINES
     couriers: tuple[str, ...] = ()
@@ -218,8 +219,11 @@ class Order(AggregateRoot):
 
     Reglas: al menos una línea, un SKU por línea y una sola moneda; solo las transiciones de
     ``_ALLOWED_TRANSITIONS``. Mientras está pendiente de pago o de despacho, la orden mantiene
-    reservadas sus unidades. Toda orden pagada que se cancela, no se logra entregar o cuyo
-    retracto se acepta pide el reembolso una sola vez.
+    reservadas sus unidades.
+
+    El reembolso se pide una sola vez y nunca con el producto en camino: al cancelar una orden
+    pagada (el producto no salió), al recibir el producto de vuelta o cuando el courier confirma
+    que lo perdió.
 
     Antes de cobrar, la orden toma el pago (``begin_payment``): comprueba que se pueda pagar y
     queda con ``payment_token``, el pago en curso. Hasta conocer su resultado no admite otro
@@ -502,28 +506,36 @@ class Order(AggregateRoot):
         )
 
     def fail_delivery(self, reason: DeliveryFailureReason) -> None:
-        """El courier dio la entrega por fallida, sin más intentos: se pide el reembolso.
+        """El courier dio la entrega por fallida, sin más intentos. El stock no cambia.
 
-        El stock no cambia. Si el paquete vuelve, ``receive_return`` lo reingresa, también uno
-        dado por perdido que aparece después.
+        Un paquete que vuelve se reembolsa y se reingresa al recibirlo (``receive_return``). Uno
+        perdido se reembolsa ahora, también si se perdió en el viaje de vuelta de una entrega ya
+        fallida; si aparece después, solo se reingresa.
         """
         if not isinstance(reason, DeliveryFailureReason):
             raise InvalidOrderError(f"Motivo de entrega fallida no permitido: {reason}")
-        self._transition_to(OrderStatus.DELIVERY_FAILED)
-        assert self._payment_ref is not None  # exigido al reconstruir una orden pagada
+        lost = reason is DeliveryFailureReason.LOST
+        lost_on_the_way_back = (
+            lost
+            and self._status is OrderStatus.DELIVERY_FAILED
+            and self._delivery_failure_reason is not DeliveryFailureReason.LOST
+        )
+        if not lost_on_the_way_back:
+            self._transition_to(OrderStatus.DELIVERY_FAILED)
         self._delivery_failure_reason = reason
         self._record(OrderDeliveryFailed(order_id=str(self._id), reason=reason.value))
-        self._request_refund(self._payment_ref, "DELIVERY_FAILED")
+        if lost:
+            self._request_refund("DELIVERY_FAILED")
 
     def retract(self, now: datetime) -> None:
-        """Acepta el retracto mientras ``now < retract_until`` y pide el reembolso.
+        """Acepta el retracto mientras ``now < retract_until``.
 
-        El cliente todavía tiene el producto: la orden espera su devolución (``receive_return``).
+        El cliente todavía tiene el producto: el reembolso y el stock esperan a que la bodega lo
+        reciba (``receive_return``).
         """
         _require_aware(now)
         self._require_status(OrderStatus.DELIVERED, "aceptar un retracto")
         assert self._retract_until is not None  # exigido al reconstruir una orden entregada
-        assert self._payment_ref is not None  # exigido al reconstruir una orden pagada
         if now >= self._retract_until:
             raise RetractPeriodExpiredError(
                 f"El plazo de retracto de la orden {self._id} terminó el "
@@ -531,17 +543,20 @@ class Order(AggregateRoot):
             )
         self._transition_to(OrderStatus.RETURN_PENDING)
         self._record(OrderRetracted(order_id=str(self._id)))
-        self._request_refund(self._payment_ref, "RETRACT")
 
     def receive_return(self) -> None:
-        """El producto volvió a la bodega, por un retracto o por una entrega fallida.
+        """La bodega recibió y revisó el producto, por un retracto o por una entrega fallida.
 
-        El reembolso ya se pidió.
+        Pide el reembolso, salvo que el paquete se hubiera dado por perdido: ese ya se reembolsó.
         """
         self._transition_to(OrderStatus.RETURNED)
         self._record(
             OrderReturned(order_id=str(self._id), returned=self._snapshot(), currency=self.currency)
         )
+        if self._delivery_failure_reason is None:
+            self._request_refund("RETRACT")
+        elif self._delivery_failure_reason is not DeliveryFailureReason.LOST:
+            self._request_refund("DELIVERY_FAILED")
 
     def _cancel(self, reason: CancelReason) -> None:
         self._transition_to(OrderStatus.CANCELLED)
@@ -555,13 +570,14 @@ class Order(AggregateRoot):
             )
         )
         if self._payment_ref is not None:
-            self._request_refund(self._payment_ref, f"CANCELLED_{reason.value}")
+            self._request_refund(f"CANCELLED_{reason.value}")
 
-    def _request_refund(self, payment_ref: str, reason: str) -> None:
+    def _request_refund(self, reason: str) -> None:
+        assert self._payment_ref is not None  # exigido al reconstruir una orden pagada
         self._record(
             RefundRequested(
                 order_id=str(self._id),
-                payment_ref=payment_ref,
+                payment_ref=self._payment_ref,
                 amount=str(self.total.amount),
                 currency=self.currency,
                 reason=reason,
