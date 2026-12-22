@@ -237,7 +237,7 @@ def make_stack(
 
 
 def _delete_rabbitmq_resources(stack: Stack) -> None:
-    """Borra la cola de la prueba, su ``.dead``, sus ``.retry.<ms>`` y el exchange."""
+    """Borra la cola de la prueba, su ``.dead``, sus ``.retry.<ms>`` y los dos exchanges."""
     prefix = stack.resources.queue
     vhost = stack.env.get("RABBITMQ_VHOST") or "/"
     reply = stack.rabbitmq("GET", "/queues")
@@ -247,3 +247,4 @@ def _delete_rabbitmq_resources(stack: Stack) -> None:
         ):
             stack.rabbitmq("DELETE", stack.queue_path(queue["name"]))
     stack.rabbitmq("DELETE", stack.resource_path("exchanges", stack.resources.exchange))
+    stack.rabbitmq("DELETE", stack.resource_path("exchanges", f"{prefix}.recorded"))

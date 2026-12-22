@@ -2,6 +2,7 @@
 publicador que habla directo con RabbitMQ y la lectura de mensajes del cliente."""
 
 import asyncio
+import itertools
 import json
 import threading
 import time
@@ -18,12 +19,15 @@ from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.live.feed import LIVE_QUEUE_PREFIX, rabbitmq_feed
 from audit_catalog.infrastructure.live.websocket import LiveSettings
 from audit_catalog.infrastructure.messaging import consumer
+from audit_catalog.infrastructure.messaging.redelivery import retry_queue
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
 from audit_catalog.infrastructure.persistence.brand_store import MongoBrandRepository
 from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore
-from tests.integration.conftest import TEST_DATABASE
+from tests.integration.conftest import TEST_DATABASE, rabbitmq_test_settings
 from tests.unit.fakes import envelope
+
+POSITIONS = itertools.count(1)
 
 
 class Api:
@@ -66,19 +70,42 @@ class Publisher:
 
         return asyncio.run(go())
 
-    def publish(self, **changes: Any) -> dict[str, Any]:
-        sent = envelope(event_id=str(uuid.uuid4()), **changes)
+    def announce(self, **changes: Any) -> dict[str, Any]:
+        """Anuncia un evento como lo hace el consumidor después de guardarlo, con una ``position``
+        única y creciente como la del outbox (la API descarta avisos de producto que no avanzan)."""
+        sent = envelope(event_id=str(uuid.uuid4()), position=next(POSITIONS), **changes)
 
         async def action(channel: aio_pika.abc.AbstractChannel) -> None:
-            exchange = await channel.declare_exchange(
-                self.settings.exchange, aio_pika.ExchangeType.TOPIC, durable=True
-            )
+            exchange = await consumer.declare_recorded_exchange(channel, self.settings)
             await exchange.publish(
                 aio_pika.Message(json.dumps(sent).encode(), correlation_id="req-3-8"),
-                routing_key=f"orders-inventory.{sent['event_type']}",
+                routing_key="",
             )
 
         self._run(action)
+        return sent
+
+    def publish_like_the_relay(self, **changes: Any) -> dict[str, Any]:
+        """Publica como el relay de orders-inventory: con confirmación y ``mandatory``.
+
+        El relay solo marca el evento como publicado si el broker lo enrutó a alguna cola; si no,
+        el broker lo devuelve y aquí se lanza ``DeliveryError``.
+        """
+        sent = envelope(event_id=str(uuid.uuid4()), **changes)
+
+        async def go() -> None:
+            async with await consumer.connect(self.settings) as connection:
+                channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
+                exchange = await channel.declare_exchange(
+                    self.settings.exchange, aio_pika.ExchangeType.TOPIC, durable=True
+                )
+                await exchange.publish(
+                    aio_pika.Message(json.dumps(sent).encode()),
+                    routing_key=f"orders-inventory.{sent['event_type']}",
+                    mandatory=True,
+                )
+
+        asyncio.run(go())
         return sent
 
     def has_queue(self, name: str) -> bool:
@@ -96,12 +123,6 @@ class Publisher:
 
         return bool(self._run(action))
 
-    def declare_audit_queue(self) -> None:
-        async def action(channel: aio_pika.abc.AbstractChannel) -> None:
-            await consumer.declare_topology(channel, self.settings)
-
-        self._run(action)
-
     def count(self, queue: str) -> int:
         async def action(channel: aio_pika.abc.AbstractChannel) -> int:
             declared = await channel.declare_queue(queue, passive=True)
@@ -110,12 +131,17 @@ class Publisher:
         return int(self._run(action))
 
     def delete(self) -> None:
+        """Borra el exchange y las colas de la prueba, también las de reintento que declaró una
+        API en otro proceso con la política del entorno (``AUDIT_RETRY_*``)."""
+        delays = set(self.settings.retry.delays) | set(rabbitmq_test_settings().retry.delays)
+
         async def action(channel: aio_pika.abc.AbstractChannel) -> None:
             await channel.queue_delete(self.settings.queue)
             await channel.queue_delete(self.settings.dead_letter_queue)
-            for delay in set(self.settings.retry.delays):
-                await channel.queue_delete(f"{self.settings.queue}.retry.{int(delay * 1000)}")
+            for delay in delays:
+                await channel.queue_delete(retry_queue(self.settings, delay))
             await channel.exchange_delete(self.settings.exchange)
+            await channel.exchange_delete(self.settings.recorded_exchange)
 
         self._run(action)
 

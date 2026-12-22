@@ -1,9 +1,12 @@
-"""La ``position`` del outbox sigue el orden en que ocurrieron los eventos de cada orden.
+"""La ``position`` del outbox sigue el orden en que ocurrieron los eventos de cada orden y de
+cada producto.
 
 audit-catalog ordena con ella la línea de tiempo de auditoría, porque ``occurred_at`` puede
 empatar. Estas pruebas fijan la invariante de la que depende: los eventos de una orden se
 guardan con la orden bloqueada, así que una transacción que espera ese bloqueo recibe
-posiciones mayores que la que lo tenía.
+posiciones mayores que la que lo tenía. Lo mismo con los de un producto: la conexión en vivo de
+audit-catalog descarta un aviso de precio o stock con una ``position`` menor que la del último que
+repartió de ese SKU (3.8.1).
 """
 
 import threading
@@ -18,7 +21,9 @@ from orders_inventory.application.use_cases.orders import (
     cancel_order,
     confirm_payment,
 )
+from orders_inventory.application.use_cases.products import AdjustStock, ProductView, adjust_stock
 from orders_inventory.domain.order import OrderId
+from orders_inventory.domain.value_objects import Quantity, Sku
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from tests.integration.locks import wait_until_blocked
 from tests.integration.payments import answered, webpay
@@ -88,3 +93,32 @@ def test_a_transaction_that_waited_for_the_order_gets_later_positions(shop):
         "RefundRequested",
     ]
     assert events[1][0] < events[2][0]
+
+
+def test_a_stock_adjustment_that_waited_for_the_product_gets_a_later_position(shop):
+    """Dos ajustes del mismo SKU a la vez: el que esperó el bloqueo queda después, con el
+    disponible que dejó el primero ya sumado."""
+    results: list[ProductView] = []
+    command = AdjustStock(sku="MUG-002", change=5)
+    adjuster = threading.Thread(
+        target=lambda: results.append(adjust_stock(SqlAlchemyUnitOfWork(shop), command))
+    )
+
+    with SqlAlchemyUnitOfWork(shop) as uow:
+        product = uow.products.get_for_update(Sku("MUG-002"))
+        assert product is not None
+        product.increase_stock(Quantity(1))
+        adjuster.start()
+        wait_until_blocked(shop)
+        uow.commit()
+    adjuster.join(timeout=10)
+
+    assert results
+    adjustments = [
+        (row["position"], row["payload"]["on_hand"])
+        for row in read_outbox(shop)
+        if row["event_type"] == "StockAdjusted" and row["aggregate_id"] == "MUG-002"
+    ]
+    first, second = adjustments[-2:]
+    assert first[0] < second[0]
+    assert second[1] == first[1] + 5

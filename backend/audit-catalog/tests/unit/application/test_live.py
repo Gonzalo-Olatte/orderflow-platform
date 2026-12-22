@@ -1,4 +1,6 @@
+import itertools
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -26,6 +28,9 @@ ORDER = "9b2f7c1e-0000-4000-8000-000000000042"
 AT = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
 
+POSITIONS = itertools.count(1)
+
+
 def event(
     event_type: str = "OrderPaid", aggregate_id: str = ORDER, event_id: uuid.UUID | None = None
 ) -> AuditEvent:
@@ -35,7 +40,7 @@ def event(
         event_version=1,
         aggregate_id=aggregate_id,
         occurred_at=AT,
-        position=7,
+        position=next(POSITIONS),  # única y creciente, como la del outbox
         payload={},
         correlation_id=None,
     )
@@ -377,3 +382,59 @@ def test_replay_keeps_every_order_event_and_only_the_last_of_each_type_per_produ
     )
     assert replay_key(product, adjusted) == (product, "StockAdjusted", "TSH-001")
     assert replay_key(product, price) == (product, "ProductPriceChanged", "TSH-001")
+
+
+def positioned(event_type: str, aggregate_id: str, position: int | None) -> AuditEvent:
+    return replace(event(event_type, aggregate_id), position=position)
+
+
+def test_an_older_product_notice_is_not_delivered_nor_resumed():
+    """3.8.1: tras una caída de MongoDB el consumidor puede anunciar un ajuste viejo después del
+    nuevo; el carrito y el canal de stock se quedan con el último estado."""
+    hub, cart, stock = LiveHub(), Inbox(), Inbox()
+    hub.start_reading()
+    hub.subscribe(cart, Channel.of_product("TSH-001"))
+    hub.subscribe(stock, STOCK)
+    seen = positioned("ProductPriceChanged", "MUG-002", 1)
+    hub.publish(seen)
+    newer = positioned("StockAdjusted", "TSH-001", 20)
+    older = positioned("StockAdjusted", "TSH-001", 10)
+    price = positioned("ProductPriceChanged", "TSH-001", 15)  # otro tipo: no compite
+
+    assert hub.publish(newer) == 2
+    assert hub.publish(older) == 0
+    assert hub.publish(price) == 1
+    assert [e for _, e in cart.received] == [newer, price]
+    assert [e for _, e in stock.received] == [newer]
+    # Tampoco entra al historial: reanudar no lo reenvía.
+    resumed = hub.missed(seen.event_id, frozenset({Channel.of_product("TSH-001")}))
+    assert [e for _, e in resumed] == [newer, price]
+
+
+def test_the_latest_position_survives_a_broker_outage():
+    hub, stock = LiveHub(), Inbox()
+    hub.subscribe(stock, STOCK)
+    hub.start_reading()
+    hub.publish(positioned("StockAdjusted", "TSH-001", 20))
+    hub.stop_reading()
+    hub.start_reading()
+    assert hub.publish(positioned("StockAdjusted", "TSH-001", 10)) == 0
+    # El mismo evento anunciado otra vez tras el corte (el historial se vació) tampoco se repite.
+    assert hub.publish(positioned("StockAdjusted", "TSH-001", 20)) == 0
+
+
+def test_a_notice_of_an_invalid_sku_is_still_kept_in_order_on_the_stock_channel():
+    hub, stock = LiveHub(), Inbox()
+    hub.subscribe(stock, STOCK)
+    assert hub.publish(positioned("StockAdjusted", "no es un sku", 20)) == 1
+    assert hub.publish(positioned("StockAdjusted", "no es un sku", 10)) == 0
+
+
+def test_order_events_and_notices_without_position_are_always_delivered():
+    hub, follower, stock = LiveHub(), Inbox(), Inbox()
+    hub.subscribe(follower, Channel.of_order(ORDER))
+    hub.subscribe(stock, STOCK)
+    assert hub.publish(positioned("OrderDispatched", ORDER, 30)) == 1
+    assert hub.publish(positioned("OrderPaid", ORDER, 20)) == 1
+    hub.publish(positioned("StockAdjusted", "TSH-001", 20))
+    assert hub.publish(positioned("StockAdjusted", "TSH-001", None)) == 1

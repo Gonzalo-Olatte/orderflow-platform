@@ -5,12 +5,19 @@ Topología (la declara el consumidor en cada conexión; declararla de nuevo no c
 - Exchange ``orderflow.events`` (``topic``, durable), el mismo que declara el publicador.
 - Cola durable ``audit-catalog.events`` enlazada a ``orders-inventory.#``: recibe todos los tipos.
   Enlazar solo algunos detendría el relay, que publica con ``mandatory`` y no avanza si un evento
-  no llega a ninguna cola.
+  no llega a ninguna cola. Es la única cola de audit-catalog en ese exchange: la conexión en vivo
+  no se engancha ahí (si lo hiciera, el relay daría por publicado un evento que la auditoría
+  nunca recibió cuando esta cola todavía no existe).
 - Colas ``audit-catalog.events.retry.<ms>`` y ``audit-catalog.events.dead``: ver ``redelivery``.
+- Exchange ``audit-catalog.events.recorded`` (``fanout``, durable): por aquí sale cada evento ya
+  guardado hacia la conexión en vivo de las APIs (``RabbitMqSettings.recorded_exchange``).
 
 Qué pasa con cada mensaje:
 
-- Registrado o repetido: ack, siempre después de que MongoDB confirmó.
+- Registrado o repetido: se anuncia en ``recorded_exchange`` y luego ack, siempre después de que
+  MongoDB confirmó. Un repetido se anuncia otra vez porque el anuncio anterior pudo perderse si el
+  proceso cayó entre guardar y anunciar; la API descarta los ``event_id`` que ya repartió. Si
+  anunciar falla, no hay ack: el mensaje vuelve y se anuncia al reintentar.
 - Malformado, de tipo desconocido o imposible de guardar: pasa directo a la cola ``.dead`` con la
   causa. Reintentarlo daría lo mismo.
 - MongoDB no responde: pasa a una cola de reintento y vuelve tras una espera que se duplica. Al
@@ -28,13 +35,14 @@ Qué pasa con cada mensaje:
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 import aio_pika
 from aio_pika.abc import (
     AbstractChannel,
     AbstractConnection,
+    AbstractExchange,
     AbstractIncomingMessage,
     AbstractQueue,
     AbstractQueueIterator,
@@ -115,8 +123,43 @@ async def declare_topology(channel: AbstractChannel, settings: RabbitMqSettings)
     return queue
 
 
+async def declare_recorded_exchange(
+    channel: AbstractChannel, settings: RabbitMqSettings
+) -> AbstractExchange:
+    """El exchange de los eventos ya guardados; lo declaran el consumidor y la API."""
+    return await channel.declare_exchange(
+        settings.recorded_exchange, aio_pika.ExchangeType.FANOUT, durable=True
+    )
+
+
+type Announce = Callable[[AbstractIncomingMessage], Awaitable[None]]
+
+
+def recorded_announcer(exchange: AbstractExchange) -> Announce:
+    """Anuncia un evento ya guardado, con el mismo cuerpo que publicó orders-inventory."""
+
+    async def announce(message: AbstractIncomingMessage) -> None:
+        await exchange.publish(
+            aio_pika.Message(
+                message.body,
+                content_type="application/json",
+                message_id=message.message_id,
+                correlation_id=message.correlation_id,
+                type=message.type,
+            ),
+            routing_key="",
+            # Sin APIs conectadas nadie lo recibe, y está bien: el aviso en vivo es una ayuda.
+            mandatory=False,
+        )
+
+    return announce
+
+
 async def handle(
-    message: AbstractIncomingMessage, store: EventStore, redelivery: Redelivery
+    message: AbstractIncomingMessage,
+    store: EventStore,
+    redelivery: Redelivery,
+    announce: Announce,
 ) -> None:
     """Registra un mensaje o lo aparta, con su ``correlation_id`` en todos los logs."""
     token = bind_request_id(message.correlation_id) if message.correlation_id else None
@@ -155,6 +198,8 @@ async def handle(
                 exc_info=not expected,
             )
             return
+        # Fuera del try: si RabbitMQ falla al anunciar, el mensaje no se aparta; sin ack, vuelve.
+        await announce(message)
         await message.ack()
         logger.info("events.event.recorded" if is_new else "events.event.duplicate", extra=fields)
     finally:
@@ -188,6 +233,7 @@ async def consume(
         channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
         await channel.set_qos(prefetch_count=PREFETCH)
         queue = await declare_topology(channel, settings)
+        announce = recorded_announcer(await declare_recorded_exchange(channel, settings))
         redelivery = Redelivery(channel, settings)
         # Si borran la cola, el broker cancela al consumidor sin cerrar la conexión, y el iterador
         # esperaría para siempre mensajes que no van a llegar.
@@ -200,7 +246,7 @@ async def consume(
             closer = asyncio.create_task(close_when_any(deliveries, stop, cancelled))
             try:
                 async for message in deliveries:
-                    await handle(message, store, redelivery)
+                    await handle(message, store, redelivery, announce)
             finally:
                 closer.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

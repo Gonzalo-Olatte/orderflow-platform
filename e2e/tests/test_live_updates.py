@@ -38,8 +38,10 @@ def ask(ws: ClientConnection, message: dict[str, Any]) -> dict[str, Any]:
 
 
 def live_queues(stack: Stack) -> int:
-    """Colas en vivo enlazadas al exchange de la prueba: la API está lista para repartir."""
-    path = stack.resource_path("exchanges", stack.resources.exchange) + "/bindings/source"
+    """Colas en vivo enlazadas al exchange de eventos registrados de la prueba (el consumidor
+    anuncia ahí lo que guardó): la API está lista para repartir."""
+    recorded = f"{stack.resources.queue}.recorded"
+    path = stack.resource_path("exchanges", recorded) + "/bindings/source"
     reply = stack.rabbitmq("GET", path)
     if reply.status != 200:
         return 0

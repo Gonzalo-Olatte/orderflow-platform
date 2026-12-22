@@ -1,6 +1,7 @@
 """``/ws`` en proceso: TestClient para el protocolo y un WebSocket simulado para los bordes."""
 
 import asyncio
+import itertools
 import json
 import queue
 import time
@@ -30,6 +31,9 @@ ORDER = "9b2f7c1e-0000-4000-8000-000000000042"
 AT = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
 
+POSITIONS = itertools.count(1)
+
+
 def event(
     event_type: str = "OrderPaid", aggregate_id: str = ORDER, payload: dict[str, Any] | None = None
 ) -> AuditEvent:
@@ -39,7 +43,7 @@ def event(
         event_version=1,
         aggregate_id=aggregate_id,
         occurred_at=AT,
-        position=1,
+        position=next(POSITIONS),  # única y creciente, como la del outbox
         payload={"n": 1} if payload is None else payload,
         correlation_id=None,
     )
@@ -754,8 +758,9 @@ def test_the_replay_limit_applies_after_compacting():
     current = live(LiveSettings(max_replay=1))
     with current.client, current.connect() as ws:
         seen = stock("TSH-001", 9)
+        middle = [stock("TSH-001", 8), stock("TSH-001", 7)]
         latest = stock("TSH-001", 6)
-        for each in (seen, stock("TSH-001", 8), stock("TSH-001", 7), latest):
+        for each in (seen, *middle, latest):
             current.feed.events.put(each)
         current.feed.events.join()
         reply = ask(ws, resume(seen.event_id, STOCK_SUB))

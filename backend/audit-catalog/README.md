@@ -60,13 +60,15 @@ uv run --env-file ../../.env audit-catalog-consumer
 
 Es un proceso aparte de la API. Lee la cola durable `audit-catalog.events`, enlazada a
 `orders-inventory.#` en el exchange `orderflow.events`, y guarda cada evento en la colección
-`events` de MongoDB. Recibe todos los tipos que publica orders-inventory y no solo algunos: el relay
+`events` de MongoDB. Después de guardarlo lo anuncia en `audit-catalog.events.recorded`, de donde
+lo toma la conexión en vivo. Recibe todos los tipos que publica orders-inventory y no solo algunos: el relay
 publica con `mandatory` y se detiene en el primer evento que no llega a ninguna cola.
 
 | Situación | Qué hace |
 |-----------|----------|
-| Evento nuevo | Lo inserta, confirmado en el journal de MongoDB, y recién entonces hace el ack. |
-| `event_id` repetido | El índice único rechaza la inserción; se registra como duplicado y se hace el ack. |
+| Evento nuevo | Lo inserta, confirmado en el journal de MongoDB, lo anuncia a la conexión en vivo y recién entonces hace el ack. |
+| `event_id` repetido | El índice único rechaza la inserción; se registra como duplicado, se anuncia de nuevo (la API descarta lo que ya repartió) y se hace el ack. |
+| RabbitMQ falla al anunciar | No hay ack: el mensaje vuelve, se guarda como repetido y se anuncia al reintentar. |
 | Cuerpo malformado, tipo desconocido o documento que MongoDB no admite | Pasa directo a `audit-catalog.events.dead`, sin reintentos, con un log `ERROR`. No bloquea a los siguientes ni se pierde. |
 | Mensaje que el cliente AMQP no puede leer, o que tumba el proceso | RabbitMQ cuenta cada entrega sin ack y a la undécima lo mueve a `.dead`. Mientras tanto los siguientes esperan unos segundos. |
 | MongoDB cae en marcha | Reintenta cada mensaje con espera creciente; si agota los reintentos, pasa a `.dead` con la causa. |
@@ -96,6 +98,7 @@ flowchart LR
     P[orders-inventory] --> Q[audit-catalog.events]
     Q --> C{Consumidor}
     C -- registrado o repetido --> M[(MongoDB)]
+    M -- después de guardar --> L["audit-catalog.events.recorded (en vivo)"]
     C -- MongoDB no responde --> R["audit-catalog.events.retry.&lt;ms&gt;"]
     R -- vence la espera --> Q
     C -- reintentos agotados --> D[audit-catalog.events.dead]
@@ -633,15 +636,22 @@ la decisión de usar WebSocket frente a Server-Sent Events, en el
 [ADR 0004](../../docs/adr/0004-websocket-para-actualizaciones-en-vivo.md), y la de reanudar desde
 el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion-del-canal-en-vivo.md).
 
-- **De dónde salen los eventos.** Cada instancia de la API declara al arrancar su propia cola
-  `audit-catalog.live.<id>`, exclusiva y no durable, enlazada a `orders-inventory.#` en el mismo
-  exchange que la cola de auditoría: cada evento llega a las dos, así que la conexión en vivo no
-  le quita nada a la auditoría. RabbitMQ borra la cola cuando la instancia se desconecta. Cada
-  mensaje se confirma al repartirlo y el broker entrega como máximo 100 sin confirmar: si la
-  instancia se atrasa, lo pendiente espera en la cola (hasta 10 000 mensajes; se descartan los más
-  antiguos) y no en la memoria del proceso.
-- **Escalado.** Con N instancias, cada una tiene su cola en vivo y recibe todos los eventos; la
-  cola de auditoría recibe uno solo de cada uno. Se prueba con tres instancias en procesos
+- **De dónde salen los eventos.** Del consumidor, después de guardarlos: por cada evento que
+  registra en MongoDB (o que reconoce como repetido) publica una copia en el exchange `fanout`
+  `audit-catalog.events.recorded` y recién entonces hace el ack. Cada instancia de la API declara
+  al arrancar su propia cola `audit-catalog.live.<id>`, exclusiva y no durable, enlazada solo a
+  ese exchange; RabbitMQ la borra cuando la instancia se desconecta. La API nunca se engancha al
+  exchange de dominio `orderflow.events`: el relay da un evento por publicado si llega a alguna
+  cola, y así esa respuesta depende solo de la cola de auditoría. Sin ella (instalación nueva, con
+  la API arriba y el consumidor sin arrancar), el broker devuelve el evento y el relay lo deja
+  pendiente. Consecuencias: lo que llega en vivo ya está en la línea de tiempo REST, y sin el
+  consumidor (o con MongoDB caído) no hay avisos en vivo. Cada mensaje se confirma al repartirlo y
+  el broker entrega como máximo 100 sin confirmar: si la instancia se atrasa, lo pendiente espera
+  en la cola (hasta 10 000 mensajes; se descartan los más antiguos) y no en la memoria del proceso.
+  El nombre del exchange se forma con `AUDIT_EVENTS_QUEUE` más `.recorded`: la API y el consumidor
+  deben tener el mismo valor, o los avisos no llegan (sin error).
+- **Escalado.** Con N instancias, cada una tiene su cola en vivo y recibe todos los eventos. Se
+  prueba con tres instancias en procesos
   separados (`tests/integration/test_live_scaling.py`).
 - **Reanudación.** Cada instancia guarda los últimos 10 000 eventos que leyó, en el orden de su
   cola (el mismo en todas). `resume` restaura las suscripciones que puede (las órdenes que no se
@@ -658,8 +668,9 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   la lectura de RabbitMQ (`feed.py`).
 - **Con MongoDB caído:** suscribirse a una orden responde `store_unavailable` sin cerrar la
   conexión (la orden no se puede validar), y un `resume` restaura todo lo demás y lista esas
-  órdenes en `failed`; el canal `stock`, el carrito, el `ping` y la entrega de eventos siguen
-  funcionando, porque no pasan por MongoDB.
+  órdenes en `failed`; el canal `stock`, el carrito y el `ping` siguen funcionando. Los avisos
+  llegan mientras el consumidor pueda guardar: si MongoDB está caído también para él, no sale
+  ninguno hasta que vuelva, y entonces salen en el orden en que se guardan.
 - **Cuentas regresivas:** el tiempo restante no viaja por la conexión en vivo; sale de
   `seconds_left` en las respuestas REST de orders-inventory. `OrderPaid` y `OrderCancelled`
   (`PAYMENT_EXPIRED`) por el canal de la orden detienen la cuenta (detalle en
@@ -687,6 +698,10 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
 En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. Un solo comando
 levanta MongoDB y RabbitMQ, arranca dos instancias de la API en puertos libres y recorre el
 protocolo con un cliente WebSocket real:
+
+El recorrido hace de consumidor: anuncia eventos como si ya estuvieran guardados, para recorrer
+el protocolo y las caídas de la API. El camino completo relay → consumidor → API lo prueban
+`tests/integration/test_live.py` y el e2e.
 
 ```powershell
 make verify-live

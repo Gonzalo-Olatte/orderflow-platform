@@ -33,9 +33,12 @@ Los comandos que cambian datos (crear, pagar, despachar o cancelar órdenes) **n
 WebSocket: siguen por la API REST de orders-inventory con `Idempotency-Key`, que es donde viven la
 idempotencia, las transacciones y los errores HTTP con su significado. El WebSocket solo avisa.
 
-Cada instancia de la API lee los eventos de una cola propia, exclusiva y no durable, enlazada al
-mismo exchange que la cola durable de auditoría: la conexión en vivo no le quita mensajes a la
-auditoría y la cola desaparece con la instancia.
+Cada instancia de la API lee los eventos de una cola propia, exclusiva y no durable, que desaparece
+con la instancia. Desde la 3.8.1 esa cola no se enlaza al exchange de dominio sino al de eventos
+registrados, donde el consumidor anuncia cada evento después de guardarlo: el relay de
+orders-inventory da un evento por publicado si llega a alguna cola, y una cola en vivo en el exchange
+de dominio lo hacía dar por publicado sin que la auditoría lo recibiera. Ver la revisión en el
+[ADR 0005](0005-reanudacion-del-canal-en-vivo.md#revisión-381-los-avisos-salen-después-de-guardar).
 
 ## Alternativas consideradas
 

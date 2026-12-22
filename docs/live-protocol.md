@@ -83,9 +83,9 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
              "code": "store_unavailable", "detail": "La auditoría no está disponible; reintentar"}]}
 ```
 
-- `event` trae los mismos campos que la línea de tiempo REST salvo `recorded_at`: el evento se
-  reenvía al llegar a RabbitMQ, sin esperar a que la auditoría lo guarde. `aggregate_id` es la
-  orden o, en `StockAdjusted`, el SKU.
+- `event` trae los mismos campos que la línea de tiempo REST salvo `recorded_at`. Se envía
+  después de que la auditoría lo guardó: lo que llega en vivo ya está en la línea de tiempo REST.
+  `aggregate_id` es la orden o, en `StockAdjusted`, el SKU.
 - `price_changed` sale de `ProductPriceChanged` y `stock_changed` de `StockAdjusted`. `available`
   es lo disponible para nuevas órdenes; el panel compara con la cantidad del carrito (la conoce él,
   no el servidor) y avisa si ya no alcanza (spec de UI §5.2). Un cliente suscrito al stock y a un
@@ -108,7 +108,7 @@ valor recibido.
 | `invalid_message` | No es JSON, no es un objeto, `type` desconocido, falta un campo, sobra uno o tiene otro tipo, un SKU no es válido, `resume` repite una suscripción, o el frame es binario. |
 | `message_too_large` | El mensaje supera 12 288 bytes. |
 | `order_not_found` | La auditoría no tiene eventos de esa orden: no existe o todavía no llegan. En `resume` no es un `error`: la orden va en `failed` de `resumed` y lo demás se restaura. |
-| `store_unavailable` | MongoDB no respondió (tope de 2 s) al validar una orden. Reintentar; el stock, el carrito y el `ping` siguen funcionando. En `resume`, igual que `order_not_found`: va en `failed`. |
+| `store_unavailable` | MongoDB no respondió (tope de 2 s) al validar una orden. Reintentar; las suscripciones al stock y al carrito y el `ping` siguen funcionando (los avisos llegan mientras el consumidor pueda guardar). En `resume`, igual que `order_not_found`: va en `failed`. |
 | `too_many_subscriptions` | La conexión ya tiene 50 suscripciones, o un `resume` pide más. |
 | `resume_not_allowed` | `resume` llegó cuando la conexión ya tenía suscripciones: va primero, en una conexión nueva. |
 
@@ -225,18 +225,28 @@ envía el tiempo: su única fuente es la API REST de orders-inventory.
 
 ## Escalado
 
-Cada instancia de la API lee los eventos de su propia cola `audit-catalog.live.<id>`: exclusiva,
-no durable y enlazada a `orders-inventory.#` en el mismo exchange que la cola durable de auditoría
-`audit-catalog.events`. Con N instancias, cada evento llega a las N colas en vivo y una sola vez a
-la de auditoría, que no pierde nada. Un balanceador puede mandar a cada cliente a cualquier
+El consumidor de auditoría, después de guardar cada evento en MongoDB, lo anuncia en el exchange
+`fanout` `audit-catalog.events.recorded`. Cada instancia de la API lee de su propia cola
+`audit-catalog.live.<id>` (exclusiva, no durable) enlazada a ese exchange. Con N instancias, cada
+evento llega a las N colas en vivo. La API nunca se engancha al exchange de dominio
+`orderflow.events`: ahí la única cola de audit-catalog es la durable `audit-catalog.events`, así que
+el relay de orders-inventory solo da un evento por publicado si llegó a la auditoría (ADR 0005).
+Sin el consumidor arriba no hay avisos en vivo. Un balanceador puede mandar a cada cliente a cualquier
 instancia, sin afinidad: la reanudación funciona en otra instancia distinta de la anterior.
 
 ## Garantías y límites
 
-- Un cliente conectado recibe los eventos de sus suscripciones en el orden en que se publicaron,
-  sin duplicados dentro de cada canal. Al reanudar recibe el estado de lo que cambió (el último
+- Un cliente conectado recibe los eventos de sus suscripciones en el orden en que la auditoría los
+  guardó (casi siempre el de publicación; un evento que esperó un reintento por MongoDB caído
+  llega después de los siguientes), sin duplicados dentro de cada canal. Un aviso de producto
+  (`price_changed`, `stock_changed` y los `event` del canal `stock`) nunca retrocede respecto del
+  último que envió la instancia: uno con una `position` menor o igual que la del último enviado de
+  ese tipo y SKU se descarta. Si el viejo llega primero, o a una instancia recién arrancada, se
+  envía y el siguiente aviso (o releer por REST) lo corrige. Los eventos de una orden llegan todos
+  y el panel los ordena por `position`. Al reanudar recibe el estado de lo que cambió (el último
   aviso de cada tipo por SKU y todos los eventos de cada orden), no cada aviso intermedio.
-- Una reentrega de RabbitMQ de un evento que la instancia ya repartió no se entrega de nuevo.
+- Una reentrega o un nuevo anuncio de un evento que la instancia ya repartió no se entrega de
+  nuevo, mientras siga en su historial (los últimos 10 000; se vacía con cada corte de RabbitMQ).
 - Si la instancia se atrasa, los eventos esperan en su cola de RabbitMQ (como máximo 10 000; se
   descartan los más antiguos), no en la memoria del proceso. Si se llegara a descartar alguno, la
   instancia no lo sabe: ni las conexiones abiertas ni un `resume` (que respondería `complete: true`

@@ -2,10 +2,11 @@
 
 Levanta la API de audit-catalog en un puerto libre, dentro de este mismo proceso, conectada a
 MongoDB y RabbitMQ a través de dos proxys TCP que se pueden cortar: así simula la caída de cada
-servicio sin detener sus contenedores. Cada recorrido usa su propia base,
-``<MONGO_DB>_verificacion_<sufijo único>``, y su propio exchange,
-``<RABBITMQ_EXCHANGE>.verificacion.<sufijo único>``: los eventos de prueba no llegan a la auditoría
-real ni a otro recorrido. Borra ambos al terminar, también si falla un paso.
+servicio sin detener sus contenedores. El recorrido hace de consumidor: anuncia los eventos como
+si ya estuvieran guardados, en el exchange de eventos registrados. Cada recorrido usa su propia
+base, ``<MONGO_DB>_verificacion_<sufijo único>``, y su propio exchange de registrados,
+``<AUDIT_EVENTS_QUEUE>.verificacion.<sufijo único>.recorded``: los eventos de prueba no llegan a
+las APIs reales ni a otro recorrido. Borra ambos al terminar, también si falla un paso.
 
 Levanta dos instancias de la API (cada una con su cola en vivo) para mostrar que ambas reciben
 todos los eventos y que un cliente reanuda en otra instancia lo que se perdió.
@@ -60,7 +61,7 @@ class Run:
 
 
 class Publisher:
-    """Publica como orders-inventory, directo al broker (sin pasar por el proxy)."""
+    """Anuncia eventos como el consumidor tras guardarlos, directo al broker (sin el proxy)."""
 
     def __init__(self, settings: RabbitMqSettings) -> None:
         self.settings = settings
@@ -82,21 +83,23 @@ class Publisher:
         async def go() -> None:
             async with await consumer.connect(self.settings) as connection:
                 channel = await connection.channel()
-                exchange = await channel.declare_exchange(
-                    self.settings.exchange, aio_pika.ExchangeType.TOPIC, durable=True
-                )
+                exchange = await consumer.declare_recorded_exchange(channel, self.settings)
                 await exchange.publish(
                     aio_pika.Message(json.dumps(body).encode(), correlation_id="verificacion"),
-                    routing_key=f"orders-inventory.{event_type}",
+                    routing_key="",
                 )
 
         asyncio.run(go())
         return event_id
 
     def delete_exchange(self) -> None:
+        """Borra el exchange de registrados del recorrido."""
+        settings = self.settings
+
         async def go() -> None:
-            async with await consumer.connect(self.settings) as connection:
-                await (await connection.channel()).exchange_delete(self.settings.exchange)
+            async with await consumer.connect(settings) as connection:
+                channel = await connection.channel()
+                await channel.exchange_delete(settings.recorded_exchange)
 
         asyncio.run(go())
 
@@ -399,8 +402,10 @@ def main() -> int:
     mongo_config, broker_config = mongo_settings(), rabbitmq_settings()
     suffix = uuid.uuid4().hex[:12]
     database = f"{mongo_config.database}_verificacion_{suffix}"
-    exchange = f"{broker_config.exchange}.verificacion.{suffix}"
-    publisher = Publisher(RabbitMqSettings(**{**_fields(broker_config), "exchange": exchange}))
+    # El exchange de registrados se llama como la cola más ``.recorded``: con una cola propia, el
+    # recorrido no anuncia nada a las APIs reales.
+    queue = f"{broker_config.queue}.verificacion.{suffix}"
+    publisher = Publisher(RabbitMqSettings(**{**_fields(broker_config), "queue": queue}))
     try:
         with create_client(mongo_config) as client:
             store = MongoEventStore(client, database)
@@ -429,13 +434,13 @@ def main() -> int:
                     "MONGO_DB": database,
                     "RABBITMQ_HOST": "127.0.0.1",
                     "RABBITMQ_PORT": str(broker.port),
-                    "RABBITMQ_EXCHANGE": exchange,
+                    "AUDIT_EVENTS_QUEUE": queue,
                 }
             )
             with serving() as port, serving() as other:
                 url, other_url = f"ws://127.0.0.1:{port}/ws", f"ws://127.0.0.1:{other}/ws"
                 print(f"API de audit-catalog en {url} y {other_url}")
-                print(f"(base {database}, exchange {exchange})")
+                print(f"(base {database}, exchange {publisher.settings.recorded_exchange})")
                 return scenario(url, other_url, publisher, mongo, broker)
     finally:
         try:

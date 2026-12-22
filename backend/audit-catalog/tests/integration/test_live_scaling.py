@@ -68,12 +68,12 @@ def price(publisher: Publisher, sku: str, old: str = "10000", new: str = "12000"
         "new_price": new,
         "new_currency": "CLP",
     }
-    return publisher.publish(event_type="ProductPriceChanged", aggregate_id=sku, payload=payload)
+    return publisher.announce(event_type="ProductPriceChanged", aggregate_id=sku, payload=payload)
 
 
 def stock(publisher: Publisher, sku: str, available: int) -> dict[str, Any]:
     payload = {"sku": sku, "change": -1, "on_hand": available, "reserved": 0}
-    return publisher.publish(
+    return publisher.announce(
         event_type="StockAdjusted", aggregate_id=sku, payload={**payload, "available": available}
     )
 
@@ -157,7 +157,6 @@ class Instance:
 
 @pytest.fixture
 def instances(store, publisher, tmp_path) -> Iterator[list[Instance]]:
-    publisher.declare_audit_queue()
     started = [
         Instance(publisher.settings, tmp_path / f"instancia-{n}.log") for n in range(INSTANCES)
     ]
@@ -166,22 +165,19 @@ def instances(store, publisher, tmp_path) -> Iterator[list[Instance]]:
         instance.stop()
 
 
-def wait_until_every_instance_reads(publisher: Publisher, clients: list[ClientConnection]) -> int:
+def wait_until_every_instance_reads(publisher: Publisher, clients: list[ClientConnection]) -> None:
     """Publica ajustes de calentamiento hasta que cada cliente (uno por instancia) recibe alguno:
-    recién entonces todas las colas en vivo están enlazadas. Devuelve cuántos publicó."""
-    published = 0
+    recién entonces todas las colas en vivo están enlazadas."""
     pending = set(range(len(clients)))
     deadline = time.monotonic() + 60
     while pending:
         assert time.monotonic() < deadline, "alguna instancia no empezó a leer"
         stock(publisher, "WARM-UP", 1)
-        published += 1
         time.sleep(0.3)
         pending -= {n for n in pending if until_pong(clients[n])}
     time.sleep(0.5)
     for each in clients:  # lo que llegó tarde del calentamiento
         until_pong(each)
-    return published
 
 
 def test_every_instance_receives_every_event_and_resume_works_across_instances(
@@ -192,7 +188,7 @@ def test_every_instance_receives_every_event_and_resume_works_across_instances(
         watchers = [stack.enter_context(instance.client()) for instance in instances]
         for ws in watchers:
             assert ask(ws, {"type": "subscribe", **STOCK_SUB})["type"] == "subscribed"
-        warm_up = wait_until_every_instance_reads(publisher, watchers)
+        wait_until_every_instance_reads(publisher, watchers)
 
         # Un cliente con su carrito y su orden, conectado a la primera instancia.
         with first.client() as shopper:
@@ -204,7 +200,7 @@ def test_every_instance_receives_every_event_and_resume_works_across_instances(
         missed = [
             stock(publisher, "MUG-002", 1),
             stock(publisher, "SOC-003", 9),  # no está en su carrito
-            publisher.publish(event_type="OrderPaid", aggregate_id=ORDER),
+            publisher.announce(event_type="OrderPaid", aggregate_id=ORDER),
             price(publisher, "TSH-001", "12000", "11000"),
         ]
         # Un ajuste más, de ningún carrito, como marca: RabbitMQ entrega en orden, así que cuando
@@ -235,20 +231,15 @@ def test_every_instance_receives_every_event_and_resume_works_across_instances(
             assert replayed[0]["available"] == 1
             assert (replayed[2]["old_price"], replayed[2]["new_price"]) == ("12000", "11000")
             # Después llega lo nuevo, una sola vez.
-            dispatched = publisher.publish(event_type="OrderDispatched", aggregate_id=ORDER)
+            dispatched = publisher.announce(event_type="OrderDispatched", aggregate_id=ORDER)
             assert event_id(receive(shopper)) == dispatched["event_id"]
             assert until_pong(shopper) == []
 
-        # La cola de auditoría guarda una copia de cada evento, no una por instancia.
-        total = warm_up + 1 + len(missed) + 1 + 1
-        eventually(lambda: publisher.count(publisher.settings.queue) >= total)
-        assert publisher.count(publisher.settings.queue) == total
     for instance in instances:
         assert instance.process.poll() is None, instance.output()
 
 
 def test_price_and_stock_notices_reach_only_the_carts_that_hold_the_sku(store, publisher):
-    publisher.declare_audit_queue()
     instance = uuid.uuid4().hex[:8]
     with api(store, publisher.settings, instance) as server:
         eventually(lambda: publisher.has_queue(live_queue(instance)))
