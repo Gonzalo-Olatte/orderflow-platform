@@ -31,9 +31,9 @@ from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogR
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore, create_client
 from tests.contracts.event_reader_contract import ORDER, event
 from tests.integration.conftest import TEST_DATABASE, mongo_test_settings
+from tests.integration.consumer_support import Consumer
 from tests.integration.live_support import Api, api, ask, eventually, live_queue, receive
 from tests.integration.proxy import TcpProxy
-from tests.integration.test_consumer import Consumer
 from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore
 
 
@@ -52,28 +52,31 @@ def test_with_only_the_api_running_the_relay_cannot_publish_and_keeps_the_event(
     assert not publisher.has_queue(publisher.settings.queue)
 
 
-def test_an_event_reaches_the_live_client_after_it_is_recorded(store, publisher):
-    """Del relay al panel: el consumidor lo guarda y recién entonces la API lo reparte."""
+def test_an_event_reaches_the_live_client_only_after_it_is_recorded(store, publisher):
+    """Del relay al panel: mientras el consumidor no puede guardar, nada llega en vivo; cuando
+    guarda, la API lo reparte y ya está en la línea de tiempo REST."""
     instance = uuid.uuid4().hex[:8]
     events = MongoEventStore(store, TEST_DATABASE)
-    consumer = Consumer(publisher.settings, mongo_test_settings().port)
-    consumer.start()
-    try:
-        with api(store, publisher.settings, instance) as server, server.client() as ws:
-            eventually(lambda: publisher.has_queue(publisher.settings.queue))
-            eventually(lambda: publisher.has_queue(live_queue(instance)))
-            assert (
-                ask(ws, {"type": "subscribe", "channel": "order", "order_id": ORDER})["type"]
-                == "subscribed"
-            )
-            paid = publisher.publish_like_the_relay(event_type="OrderPaid", aggregate_id=ORDER)
-            received = receive(ws)
-            assert received["event"]["event_id"] == paid["event_id"]
-            # Lo que llega en vivo ya está en la línea de tiempo REST.
-            recorded = [str(each.event.event_id) for each in events.events_of_order(ORDER)]
-            assert paid["event_id"] in recorded
-    finally:
-        consumer.stop()
+    mongo = mongo_test_settings()
+    with TcpProxy(mongo.host, mongo.port, up=False) as consumer_mongo:
+        consumer = Consumer(publisher.settings, consumer_mongo.port)
+        consumer.start()
+        try:
+            with api(store, publisher.settings, instance) as server, server.client() as ws:
+                eventually(lambda: publisher.has_queue(publisher.settings.queue))
+                eventually(lambda: publisher.has_queue(live_queue(instance)))
+                reply = ask(ws, {"type": "subscribe", "channel": "order", "order_id": ORDER})
+                assert reply["type"] == "subscribed"
+                paid = publisher.publish_like_the_relay(event_type="OrderPaid", aggregate_id=ORDER)
+                # El consumidor no puede guardar: el aviso no sale.
+                with pytest.raises(TimeoutError):
+                    receive(ws, timeout=1.5)
+                consumer_mongo.up()
+                assert receive(ws)["event"]["event_id"] == paid["event_id"]
+                recorded = [str(each.event.event_id) for each in events.events_of_order(ORDER)]
+                assert paid["event_id"] in recorded
+        finally:
+            consumer.stop()
 
 
 def test_each_client_receives_only_the_events_of_its_channels(store, publisher):
@@ -140,6 +143,8 @@ def test_a_client_that_stops_sending_heartbeats_is_closed(store, publisher):
 
 
 def test_without_mongodb_orders_cannot_be_followed_but_stock_can(publisher):
+    """La API pierde MongoDB pero el consumidor no (otro proceso, otra red): lo que el consumidor
+    guarda y anuncia sigue llegando por el stock; las órdenes no se pueden validar."""
     mongo = mongo_test_settings()
     instance = uuid.uuid4().hex[:8]
     with TcpProxy(mongo.host, mongo.port, up=False) as mongo_proxy:

@@ -108,7 +108,7 @@ valor recibido.
 | `invalid_message` | No es JSON, no es un objeto, `type` desconocido, falta un campo, sobra uno o tiene otro tipo, un SKU no es válido, `resume` repite una suscripción, o el frame es binario. |
 | `message_too_large` | El mensaje supera 12 288 bytes. |
 | `order_not_found` | La auditoría no tiene eventos de esa orden: no existe o todavía no llegan. En `resume` no es un `error`: la orden va en `failed` de `resumed` y lo demás se restaura. |
-| `store_unavailable` | MongoDB no respondió (tope de 2 s) al validar una orden. Reintentar; el stock, el carrito y el `ping` siguen funcionando. En `resume`, igual que `order_not_found`: va en `failed`. |
+| `store_unavailable` | MongoDB no respondió (tope de 2 s) al validar una orden. Reintentar; las suscripciones al stock y al carrito y el `ping` siguen funcionando (los avisos llegan mientras el consumidor pueda guardar). En `resume`, igual que `order_not_found`: va en `failed`. |
 | `too_many_subscriptions` | La conexión ya tiene 50 suscripciones, o un `resume` pide más. |
 | `resume_not_allowed` | `resume` llegó cuando la conexión ya tenía suscripciones: va primero, en una conexión nueva. |
 
@@ -240,7 +240,8 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
   guardó (casi siempre el de publicación; un evento que esperó un reintento por MongoDB caído
   llega después de los siguientes), sin duplicados dentro de cada canal. Al reanudar recibe el estado de lo que cambió (el último
   aviso de cada tipo por SKU y todos los eventos de cada orden), no cada aviso intermedio.
-- Una reentrega de RabbitMQ de un evento que la instancia ya repartió no se entrega de nuevo.
+- Una reentrega o un nuevo anuncio de un evento que la instancia ya repartió no se entrega de
+  nuevo, mientras siga en su historial (los últimos 10 000; se vacía con cada corte de RabbitMQ).
 - Si la instancia se atrasa, los eventos esperan en su cola de RabbitMQ (como máximo 10 000; se
   descartan los más antiguos), no en la memoria del proceso. Si se llegara a descartar alguno, la
   instancia no lo sabe: ni las conexiones abiertas ni un `resume` (que respondería `complete: true`

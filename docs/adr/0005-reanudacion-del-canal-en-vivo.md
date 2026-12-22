@@ -120,8 +120,8 @@ de la cola de auditoría: sin ella, el evento vuelve al relay y queda pendiente 
 - El nombre del exchange sale de la cola (`AUDIT_EVENTS_QUEUE` + `.recorded`): no hay variable
   nueva, y las pruebas y los recorridos de verificación, que usan colas propias, quedan aislados.
 
-**Alternativas.** Que la API declarara antes la cola durable (la primera corrección) tapaba el
-caso de la instalación nueva, pero dejaba al relay sin distinguir "llegó a la auditoría" de "llegó a
+**Alternativas.** Que la API declarara la cola durable de auditoría antes de su cola en vivo tapaba
+el caso de la instalación nueva, pero dejaba al relay sin distinguir "llegó a la auditoría" de "llegó a
 cualquier cola de audit-catalog": cualquier cola de más en el exchange de dominio repetiría el
 problema. Que el relay comprobara la cola por nombre acoplaba orders-inventory a la topología de
 audit-catalog.
@@ -136,6 +136,9 @@ audit-catalog.
 - El orden en vivo es el orden en que se guardó. Un evento que esperó un reintento por MongoDB
   caído llega después de los que siguieron; la línea de tiempo REST lo ordena por `position`.
 - Un paso más por evento (guardar y luego publicar), del orden de milisegundos.
+- Si anunciar falla una y otra vez, el mensaje vuelve sin ack y cuenta para el límite de entregas
+  de la cola: al pasarlo termina en `.dead` aunque ya esté guardado. Devolverlo desde ahí es
+  inocuo (se guarda como repetido).
 - Con más de un proceso consumidor, las instancias de la API podrían ver los anuncios en órdenes
   distintos y la reanudación entre instancias dejaría de ser exacta. Hoy hay uno; escalar el
   consumidor exige revisar este ADR.

@@ -6,7 +6,6 @@ y leen directo, sin pasar por el proxy.
 
 import asyncio
 import json
-import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -22,16 +21,15 @@ from pymongo import MongoClient
 from audit_catalog.application.retry import RetryPolicy
 from audit_catalog.application.use_cases.timeline import get_order_timeline
 from audit_catalog.infrastructure.api.health import check_health, mongodb_check, rabbitmq_check
-from audit_catalog.infrastructure.messaging.consumer import connect, consume
-from audit_catalog.infrastructure.messaging.process import run
+from audit_catalog.infrastructure.messaging.consumer import connect
 from audit_catalog.infrastructure.messaging.redelivery import retry_queue
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
 from audit_catalog.infrastructure.persistence.event_store import (
     EVENTS,
     MongoEventStore,
-    create_client,
 )
 from tests.integration.conftest import TEST_DATABASE, mongo_test_settings
+from tests.integration.consumer_support import Consumer
 from tests.integration.proxy import TcpProxy
 from tests.unit.fakes import envelope
 
@@ -113,37 +111,6 @@ class Broker:
             await channel.queue_delete(self.settings.queue)
 
         self._run(action)
-
-
-class Consumer:
-    """El proceso real (``run`` + ``consume``) en un hilo, conectado a través de los proxies."""
-
-    def __init__(self, broker: RabbitMqSettings, mongo_port: int) -> None:
-        self._broker = broker
-        self._mongo_port = mongo_port
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._stop: asyncio.Event | None = None
-        self._thread = threading.Thread(target=lambda: asyncio.run(self._main()))
-
-    async def _main(self) -> None:
-        self._loop, self._stop = asyncio.get_running_loop(), asyncio.Event()
-        settings = mongo_test_settings(host="127.0.0.1", port=self._mongo_port)
-        with create_client(settings, timeout=0.5) as client:
-            store = MongoEventStore(client, TEST_DATABASE)
-            await run(
-                lambda stop, ready: consume(self._broker, store, stop, ready),
-                self._stop,
-                first_delay=0.1,
-            )
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def stop(self) -> None:
-        if self._loop is not None and self._stop is not None and self._thread.is_alive():
-            self._loop.call_soon_threadsafe(self._stop.set)
-        self._thread.join(timeout=20)
-        assert not self._thread.is_alive(), "el consumidor no se detuvo"
 
 
 class Scenario:

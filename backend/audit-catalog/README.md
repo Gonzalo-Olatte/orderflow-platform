@@ -98,6 +98,7 @@ flowchart LR
     P[orders-inventory] --> Q[audit-catalog.events]
     Q --> C{Consumidor}
     C -- registrado o repetido --> M[(MongoDB)]
+    M -- después de guardar --> L["audit-catalog.events.recorded (en vivo)"]
     C -- MongoDB no responde --> R["audit-catalog.events.retry.&lt;ms&gt;"]
     R -- vence la espera --> Q
     C -- reintentos agotados --> D[audit-catalog.events.dead]
@@ -647,6 +648,8 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   consumidor (o con MongoDB caído) no hay avisos en vivo. Cada mensaje se confirma al repartirlo y
   el broker entrega como máximo 100 sin confirmar: si la instancia se atrasa, lo pendiente espera
   en la cola (hasta 10 000 mensajes; se descartan los más antiguos) y no en la memoria del proceso.
+  El nombre del exchange se forma con `AUDIT_EVENTS_QUEUE` más `.recorded`: la API y el consumidor
+  deben tener el mismo valor, o los avisos no llegan (sin error).
 - **Escalado.** Con N instancias, cada una tiene su cola en vivo y recibe todos los eventos. Se
   prueba con tres instancias en procesos
   separados (`tests/integration/test_live_scaling.py`).
@@ -665,8 +668,9 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   la lectura de RabbitMQ (`feed.py`).
 - **Con MongoDB caído:** suscribirse a una orden responde `store_unavailable` sin cerrar la
   conexión (la orden no se puede validar), y un `resume` restaura todo lo demás y lista esas
-  órdenes en `failed`; el canal `stock`, el carrito, el `ping` y la entrega de eventos siguen
-  funcionando, porque no pasan por MongoDB.
+  órdenes en `failed`; el canal `stock`, el carrito y el `ping` siguen funcionando. Los avisos
+  llegan mientras el consumidor pueda guardar: si MongoDB está caído también para él, no sale
+  ninguno hasta que vuelva, y entonces salen en el orden en que se guardan.
 - **Cuentas regresivas:** el tiempo restante no viaja por la conexión en vivo; sale de
   `seconds_left` en las respuestas REST de orders-inventory. `OrderPaid` y `OrderCancelled`
   (`PAYMENT_EXPIRED`) por el canal de la orden detienen la cuenta (detalle en
@@ -694,6 +698,10 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
 En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. Un solo comando
 levanta MongoDB y RabbitMQ, arranca dos instancias de la API en puertos libres y recorre el
 protocolo con un cliente WebSocket real:
+
+El recorrido hace de consumidor: anuncia eventos como si ya estuvieran guardados, para recorrer
+el protocolo y las caídas de la API. El camino completo relay → consumidor → API lo prueban
+`tests/integration/test_live.py` y el e2e.
 
 ```powershell
 make verify-live
