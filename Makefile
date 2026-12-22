@@ -9,7 +9,7 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api audit-api consume relay expire reconcile verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e mutation
+.PHONY: help up down migrate seed api audit-api consume relay expire reconcile verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e security mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -87,7 +87,10 @@ test-integration: ## Solo pruebas contra los servicios reales (requiere make up)
 	done
 
 e2e: ## De punta a punta: línea de tiempo con caídas y avisos en vivo, con vencimiento (requiere make up)
-	cd e2e && $(if $(wildcard .env),UV_ENV_FILE=../.env) uv run pytest
+	cd e2e && $(if $(wildcard .env),UV_ENV_FILE=../.env) uv run pytest -m e2e
+
+security: ## Vulnerabilidades conocidas y ataques a los servicios reales, con resumen (requiere make up)
+	bash scripts/security.sh
 
 mutation: ## Mutation testing del dominio de cada servicio (falla si sobrevive un mutante)
 	@set -e; for svc in $(BACKEND); do \

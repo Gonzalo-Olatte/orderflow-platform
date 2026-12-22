@@ -10,6 +10,7 @@ import os
 import subprocess
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +54,8 @@ type StackFactory = Callable[..., Stack]
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
-        item.add_marker(pytest.mark.e2e)
+        attack = "security" in item.path.parts
+        item.add_marker(pytest.mark.security if attack else pytest.mark.e2e)
 
 
 @pytest.fixture(scope="session")
@@ -73,8 +75,7 @@ def pythons() -> tuple[str, str]:
     return service_python(ORDERS_ROOT), service_python(AUDIT_ROOT)
 
 
-@pytest.fixture
-def resources() -> Resources:
+def own_resources() -> Resources:
     suffix = uuid.uuid4().hex[:10]
     return Resources(
         postgres_db=f"e2e_orders_{suffix}",
@@ -82,6 +83,11 @@ def resources() -> Resources:
         exchange=f"e2e.events.{suffix}",
         queue=f"e2e.audit.{suffix}",
     )
+
+
+@pytest.fixture
+def resources() -> Resources:
+    return own_resources()
 
 
 def postgres_conninfo(infra: dict[str, str], database: str) -> str:
@@ -95,8 +101,8 @@ def postgres_conninfo(infra: dict[str, str], database: str) -> str:
     )
 
 
-@pytest.fixture
-def orders_db(
+@contextmanager
+def orders_database(
     infra: dict[str, str], resources: Resources, pythons: tuple[str, str]
 ) -> Iterator[str]:
     """Base de PostgreSQL de la prueba, como la deja ``make migrate``: esquema y tenant."""
@@ -123,7 +129,18 @@ def orders_db(
 
 
 @pytest.fixture
-def mongo(infra: dict[str, str], resources: Resources) -> Iterator[MongoClient[dict[str, Any]]]:
+def orders_db(
+    infra: dict[str, str], resources: Resources, pythons: tuple[str, str]
+) -> Iterator[str]:
+    with orders_database(infra, resources, pythons) as conninfo:
+        yield conninfo
+
+
+@contextmanager
+def audit_database(
+    infra: dict[str, str], resources: Resources
+) -> Iterator[MongoClient[dict[str, Any]]]:
+    """Cliente de MongoDB que al terminar borra la base de la prueba."""
     client: MongoClient[dict[str, Any]] = MongoClient(
         host=infra["MONGO_HOST"],
         port=int(infra["MONGO_PORT"]),
@@ -139,13 +156,14 @@ def mongo(infra: dict[str, str], resources: Resources) -> Iterator[MongoClient[d
 
 
 @pytest.fixture
-def make_stack(
-    infra: dict[str, str],
-    resources: Resources,
-    pythons: tuple[str, str],
-    orders_db: str,
-    mongo: MongoClient[dict[str, Any]],
-    tmp_path: Path,
+def mongo(infra: dict[str, str], resources: Resources) -> Iterator[MongoClient[dict[str, Any]]]:
+    with audit_database(infra, resources) as client:
+        yield client
+
+
+@contextmanager
+def stack_factory(
+    infra: dict[str, str], resources: Resources, pythons: tuple[str, str], logs: Path
 ) -> Iterator[StackFactory]:
     """Arma el stack; los puertos permiten pasar por un proxy.
 
@@ -181,7 +199,7 @@ def make_stack(
             resources=resources,
             orders_python=pythons[0],
             audit_python=pythons[1],
-            logs=tmp_path,
+            logs=logs,
             rabbitmq_management=management,
             expirer=expirer,
             overrides={
@@ -203,6 +221,19 @@ def make_stack(
             stack.stop_all()
         if stacks:
             _delete_rabbitmq_resources(stacks[0])
+
+
+@pytest.fixture
+def make_stack(
+    infra: dict[str, str],
+    resources: Resources,
+    pythons: tuple[str, str],
+    orders_db: str,
+    mongo: MongoClient[dict[str, Any]],
+    tmp_path: Path,
+) -> Iterator[StackFactory]:
+    with stack_factory(infra, resources, pythons, tmp_path) as build:
+        yield build
 
 
 def _delete_rabbitmq_resources(stack: Stack) -> None:

@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import Any, cast
 
 import aio_pika
+import pamqp.encode
 import pytest
 from aio_pika.message import IncomingMessage
 from pymongo import MongoClient
@@ -464,3 +465,37 @@ def test_health_reflects_each_service(scenario, mongo_client):
     )
     scenario.broker_proxy.up()
     assert asyncio.run(check_health(checks, timeout=5)).status == "ok"
+
+
+UNREADABLE = b"\x04\xff\xfe\xfdA"
+"""Un texto corto de AMQP (largo y contenido) que no es UTF-8."""
+
+
+@pytest.mark.parametrize("prop", ["message_id", "correlation_id", "type"])
+def test_a_message_the_client_cannot_read_is_set_aside_without_blocking(
+    scenario, caplog, monkeypatch, prop
+):
+    """El cliente AMQP corta la conexión al leerlo: solo el broker puede apartarlo."""
+    encode = pamqp.encode.METHODS["shortstr"]
+    monkeypatch.setitem(
+        pamqp.encode.METHODS,
+        "shortstr",
+        lambda value: UNREADABLE if value == "unreadable" else encode(value),
+    )
+    scenario.consumer.start()
+    eventually(lambda: seen(caplog, READY) == 1)
+    before, *after = order_event(), order_event("OrderPaid"), stock_event(), stock_event()
+
+    async def poison(channel: aio_pika.abc.AbstractChannel) -> None:
+        exchange = await channel.get_exchange(scenario.broker.settings.exchange)
+        message = aio_pika.Message(b"{}", **cast(Any, {prop: "unreadable"}))
+        await exchange.publish(message, routing_key="orders-inventory.Broken", mandatory=True)
+
+    scenario.broker.publish(before)
+    scenario.broker._run(poison)
+    scenario.broker.publish(*after)
+
+    eventually(lambda: scenario.stored() == ids(before, *after))
+    # Solo el ilegible: los que esperaban detrás no gastaron sus entregas.
+    eventually(lambda: scenario.broker.count(scenario.broker.settings.dead_letter_queue) == 1)
+    assert scenario.broker.count(scenario.broker.settings.queue) == 0

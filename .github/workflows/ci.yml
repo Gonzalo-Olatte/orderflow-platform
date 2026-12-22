@@ -20,7 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Pruebas del validador
         run: bash scripts/test-check-branch-flow.sh
@@ -43,10 +45,12 @@ jobs:
       run:
         working-directory: backend/${{ matrix.service }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Instalar uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: backend/${{ matrix.service }}/uv.lock
@@ -97,10 +101,12 @@ jobs:
       matrix:
         service: [orders-inventory, audit-catalog]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Instalar uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: backend/${{ matrix.service }}/uv.lock
@@ -120,10 +126,12 @@ jobs:
       run:
         working-directory: e2e
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Instalar uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
@@ -158,17 +166,70 @@ jobs:
       - name: Pytest de extremo a extremo (API, relay, consumidor y API de auditoría reales)
         run: |
           set -a; . ../.env; set +a
-          uv run pytest
+          uv run pytest -m e2e
 
       - name: Logs de la infraestructura
         if: failure()
         working-directory: .
         run: docker compose logs --tail=100
 
+  scan:
+    name: Seguridad · vulnerabilidades conocidas
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # las credenciales se buscan en todo el historial
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
+      - name: Dependencias, código, credenciales, workflows e imágenes
+        run: bash scripts/security.sh deps code secrets workflows images
+
+  attacks:
+    name: Seguridad · ataques a los servicios
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+
+      - name: Levantar PostgreSQL, MongoDB y RabbitMQ (docker-compose.yml)
+        working-directory: .
+        run: |
+          cp .env.example .env
+          # Docker Hub limita las descargas anónimas (429): se reintenta con espera creciente.
+          for attempt in 1 2 3 4 5; do
+            docker compose pull --quiet && break
+            echo "Descarga de imágenes rechazada (intento $attempt); reintento en $((attempt * 20)) s"
+            sleep $((attempt * 20))
+          done
+          docker compose up -d --wait
+
+      - name: Fuzzing con semilla fija, mensajes hostiles y abuso de reglas
+        run: bash scripts/security.sh attacks
+
+      - name: Logs de la infraestructura
+        if: failure()
+        run: docker compose logs --tail=100
+
   ci:
     name: CI
     if: always()
-    needs: [branch-flow, python, mutation, e2e]
+    needs: [branch-flow, python, mutation, e2e, scan, attacks]
     runs-on: ubuntu-latest
     steps:
       - name: Resultado
@@ -178,14 +239,20 @@ jobs:
           PYTHON: ${{ needs.python.result }}
           MUTATION: ${{ needs.mutation.result }}
           E2E: ${{ needs.e2e.result }}
+          SCAN: ${{ needs.scan.result }}
+          ATTACKS: ${{ needs.attacks.result }}
         run: |
           echo "flujo de ramas: $BRANCH_FLOW"
           echo "python: $PYTHON"
           echo "mutation testing: $MUTATION"
           echo "extremo a extremo: $E2E"
+          echo "vulnerabilidades conocidas: $SCAN"
+          echo "ataques: $ATTACKS"
           test "$PYTHON" = "success"
           test "$MUTATION" = "success"
           test "$E2E" = "success"
+          test "$SCAN" = "success"
+          test "$ATTACKS" = "success"
           if [ "$EVENT" = "pull_request" ]; then
             test "$BRANCH_FLOW" = "success"
           else

@@ -11,11 +11,14 @@ package = false
 
 [dependency-groups]
 dev = [
+    "aio-pika>=10.2.7",
+    "hypothesis>=6.177.1",
     "mypy>=2.4.1",
     "psycopg[binary]>=3.3.10",
     "pymongo>=4.20.2",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+    "schemathesis>=4.36.5",
     "websockets>=17.4",
 ]
 
@@ -42,4 +45,5 @@ pythonpath = ["."]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 markers = [
     "e2e: levanta los procesos reales de ambos servicios sobre la infraestructura de docker compose",
+    "security: ataca esos mismos procesos (fuzzing, mensajes hostiles, abuso de reglas y de recursos)",
 ]

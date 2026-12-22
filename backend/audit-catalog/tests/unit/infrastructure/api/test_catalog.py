@@ -304,13 +304,14 @@ def test_openapi_documents_the_catalog(client):
         if path.startswith(PRODUCTS)
         for method, operation in operations.items()
     }
+    update = {"400", "404", "409", "413", "422", "503"}
     assert responses == {
         (PRODUCTS, "get"): {"200", "422", "503"},
-        (PRODUCTS, "post"): {"201", "409", "422", "503"},
+        (PRODUCTS, "post"): {"201", "400", "409", "413", "422", "503"},
         (f"{PRODUCTS}/{{sku}}", "get"): {"200", "404", "422", "503"},
         (f"{PRODUCTS}/{{sku}}", "delete"): {"204", "404", "422", "503"},
-        (f"{PRODUCTS}/{{sku}}/attributes", "put"): {"200", "404", "409", "422", "503"},
-        (f"{PRODUCTS}/{{sku}}/attributes", "patch"): {"200", "404", "409", "422", "503"},
+        (f"{PRODUCTS}/{{sku}}/attributes", "put"): {*update, "200"},
+        (f"{PRODUCTS}/{{sku}}/attributes", "patch"): {*update, "200"},
         (f"{PRODUCTS}/{{sku}}/attributes/{{name}}", "delete"): {"204", "404", "409", "422", "503"},
     }
 

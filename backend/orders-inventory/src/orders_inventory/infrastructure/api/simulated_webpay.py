@@ -5,17 +5,18 @@ Solo existe cuando la aplicación usa ``SimulatedWebpay``. El token viaja en el 
 """
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from orders_inventory.infrastructure.api.errors import (
     GATEWAY_UNAVAILABLE,
     ErrorResponse,
     error_responses,
 )
+from orders_inventory.infrastructure.api.schemas import RequestBody
 from orders_inventory.infrastructure.payments import PAYMENT_PAGE, SimulatedWebpay
 
 
-class AnswerIn(BaseModel):
+class AnswerIn(RequestBody):
     token: str = Field(max_length=128, description="Token de la transacción")
     approve: bool = Field(description="true aprueba el pago; false lo rechaza")
 

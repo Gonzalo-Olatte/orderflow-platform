@@ -26,6 +26,17 @@ def seconds_until(deadline: datetime) -> int:
     return max(0, int((deadline - now()).total_seconds()))
 
 
+class RequestBody(BaseModel):
+    """Base de todo cuerpo que envía un cliente.
+
+    Un campo que la ruta no admite responde 422 en vez de ignorarse: quien envía ``unit_price`` o
+    ``status`` debe saber que no tuvo efecto. Los tipos no se convierten: ``true`` o ``"2"`` no son
+    una cantidad.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
 class PoliciesBody(BaseModel):
     """Las políticas completas: al cambiarlas se envían todas, así ninguna queda sin querer en su
     valor por defecto. Los rangos los valida el dominio."""
@@ -71,7 +82,7 @@ class TenantOut(BaseModel):
     )
 
 
-class ProductIn(BaseModel):
+class ProductIn(RequestBody):
     sku: str = Field(examples=["TSH-001"])
     name: str = Field(examples=["Polera OrderFlow"])
     price: str = Field(description="Importe decimal como texto", examples=["9990"])
@@ -81,14 +92,14 @@ class ProductIn(BaseModel):
     initial_stock: int = Field(default=0, description="Unidades iniciales en bodega")
 
 
-class StockAdjustmentIn(BaseModel):
+class StockAdjustmentIn(RequestBody):
     change: int = Field(
         description="Unidades a sumar (positivo) o restar (negativo); no puede ser cero",
         examples=[10, -2],
     )
 
 
-class PriceIn(BaseModel):
+class PriceIn(RequestBody):
     price: str = Field(
         description="Nuevo importe como texto, en la moneda actual del producto", examples=["8990"]
     )
@@ -106,19 +117,19 @@ class ProductOut(BaseModel):
     available: int = Field(description="on_hand - reserved: lo que se puede vender")
 
 
-class OrderItemIn(BaseModel):
+class OrderItemIn(RequestBody):
     sku: str = Field(examples=["TSH-001"])
     quantity: int = Field(description="Unidades; debe ser positiva", examples=[2])
 
 
-class OrderIn(BaseModel):
+class OrderIn(RequestBody):
     items: list[OrderItemIn] = Field(
         max_length=PLATFORM_MAX_ORDER_LINES,
         description="Líneas de la orden; el precio de cada una lo pone la tienda al reservar",
     )
 
 
-class CancellationIn(BaseModel):
+class CancellationIn(RequestBody):
     reason: str = Field(
         description="Quién cancela: CUSTOMER (cliente) o STORE (tienda)", examples=["CUSTOMER"]
     )
@@ -174,7 +185,7 @@ class OrderOut(BaseModel):
         return seconds_until(self.pay_until)
 
 
-class PaymentIn(BaseModel):
+class PaymentIn(RequestBody):
     token: str = Field(
         max_length=128,
         description=(
@@ -215,17 +226,17 @@ class PaymentOut(BaseModel):
     order: OrderOut
 
 
-class DispatchIn(BaseModel):
+class DispatchIn(RequestBody):
     courier: str = Field(max_length=80, examples=["Chilexpress"])
     tracking_number: str = Field(max_length=80, examples=["CX123456789"])
 
 
-class CartItemIn(BaseModel):
+class CartItemIn(RequestBody):
     sku: str = Field(examples=["TSH-001"])
     quantity: int = Field(description="Unidades a agregar; debe ser positiva", examples=[1])
 
 
-class QuantityIn(BaseModel):
+class QuantityIn(RequestBody):
     quantity: int = Field(description="Nueva cantidad del ítem; al menos 1", examples=[3])
 
 

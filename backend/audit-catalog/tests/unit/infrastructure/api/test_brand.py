@@ -128,5 +128,5 @@ def test_openapi_documents_the_brand(brands):
     operations = api(brands).get("/openapi.json").json()["paths"]["/tenants/{tenant_id}/brand"]
     assert {method: set(op["responses"]) for method, op in operations.items()} == {
         "get": {"200", "422", "503"},
-        "put": {"200", "422", "503"},
+        "put": {"200", "400", "413", "422", "503"},
     }

@@ -33,7 +33,7 @@ type Pause = Callable[[int], None]
 
 def jittered_pause(attempt: int) -> None:
     """Espera al azar entre 0 y ``attempt`` veces ``PAUSE_STEP_SECONDS``."""
-    time.sleep(random.uniform(0, attempt * PAUSE_STEP_SECONDS))
+    time.sleep(random.uniform(0, attempt * PAUSE_STEP_SECONDS))  # noqa: S311 (no es un secreto)
 
 
 def _existing(catalog: CatalogRepository, tenant: TenantId, sku: Sku) -> CatalogProduct:

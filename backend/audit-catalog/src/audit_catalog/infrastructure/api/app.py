@@ -13,9 +13,10 @@ from fastapi import FastAPI
 from audit_catalog import __version__
 from audit_catalog.application.live import LiveHub
 from audit_catalog.application.ports import BrandRepository, CatalogRepository, OrderEventReader
+from audit_catalog.infrastructure.api.body_limit import BodyLimitMiddleware
 from audit_catalog.infrastructure.api.brand import register_brand
 from audit_catalog.infrastructure.api.catalog import register_catalog
-from audit_catalog.infrastructure.api.errors import register_error_handlers
+from audit_catalog.infrastructure.api.errors import document_body_errors, register_error_handlers
 from audit_catalog.infrastructure.api.health import (
     CHECK_TIMEOUT_SECONDS,
     Check,
@@ -128,7 +129,10 @@ def create_app(
         description=DESCRIPTION,
         lifespan=lifespan,
     )
-    app.add_middleware(RequestLoggingMiddleware)
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(
+        RequestLoggingMiddleware
+    )  # el último es el de afuera: registra también los 413
     register_error_handlers(app)
     register_timeline(app, events)
     register_catalog(app, catalog)
@@ -144,4 +148,5 @@ def create_app(
         """
         return await check_health(dependencies)
 
+    document_body_errors(app)
     return app

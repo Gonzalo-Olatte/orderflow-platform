@@ -85,6 +85,7 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make test-unit`        | Solo pruebas unitarias en memoria.                                       |
 | `make test-integration` | Solo pruebas contra los servicios reales (requiere `make up`).           |
 | `make e2e`              | Crea y cancela una orden con los procesos reales de ambos servicios y verifica su línea de tiempo, también con PostgreSQL, RabbitMQ y MongoDB caídos (requiere `make up`). |
+| `make security`         | Vulnerabilidades conocidas y ataques a los servicios reales, con un resumen por categoría ([`docs/security.md`](docs/security.md); requiere `make up`). |
 | `make mutation`         | Mutation testing del dominio de cada servicio; falla si sobrevive un mutante. |
 
 `make` sin argumentos muestra esta lista. Cada comando se detiene en el primer servicio que falla.
@@ -134,8 +135,10 @@ uv run --env-file ../../.env audit-catalog-consumer          # make consume
 Y desde `e2e/` (levanta por su cuenta los procesos de ambos servicios):
 
 ```bash
-uv run --env-file ../.env pytest                             # make e2e
+uv run --env-file ../.env pytest -m e2e                      # make e2e
 ```
+
+Y desde la raíz, en Git Bash: `bash scripts/security.sh` (`make security`).
 
 Un valor con `#`, `$` o espacios va entre comillas simples en `.env`: `POSTGRES_PASSWORD='a#b$c'`.
 

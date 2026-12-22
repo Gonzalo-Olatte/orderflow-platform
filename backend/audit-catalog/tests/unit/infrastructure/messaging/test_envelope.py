@@ -43,6 +43,9 @@ def test_the_same_id_written_differently_is_the_same_event():
         (b"[" * 200_000, "no es JSON"),
         (b"[]", "no es un objeto"),
         (b"null", "no es un objeto"),
+        (rb'{"payload": {"x": "\ud800"}}', "Unicode inválido"),
+        (rb'{"\udfff": 1}', "Unicode inválido"),
+        (b'{"x": "\xed\xa0\x80"}', "Unicode inválido"),
     ],
 )
 def test_an_unreadable_body_is_malformed(raw, text):

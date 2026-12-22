@@ -13,7 +13,7 @@ exista la identificación del tenant se cambia solo ella, sin tocar las rutas ni
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from audit_catalog.application.ports import CatalogRepository
 from audit_catalog.application.use_cases.catalog import (
@@ -43,7 +43,13 @@ def current_tenant() -> str:
 Tenant = Annotated[str, Depends(current_tenant)]
 
 
-class NewCatalogProduct(BaseModel):
+class RequestBody(BaseModel):
+    """Un campo que la ruta no admite responde 422 en vez de ignorarse."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class NewCatalogProduct(RequestBody):
     sku: str = Field(examples=["TSH-001"])
     attributes: dict[str, Any] = Field(
         default_factory=dict,
@@ -52,11 +58,11 @@ class NewCatalogProduct(BaseModel):
     )
 
 
-class AttributesIn(BaseModel):
+class AttributesIn(RequestBody):
     attributes: dict[str, Any] = Field(examples=[_ATTRIBUTES_EXAMPLE])
 
 
-class AttributeChanges(BaseModel):
+class AttributeChanges(RequestBody):
     attributes: dict[str, Any] = Field(
         description="Los que traen un valor se agregan o cambian; los que traen null se quitan",
         examples=[{"color": "rojo", "garantia_meses": None}],

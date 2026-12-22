@@ -174,7 +174,7 @@ def test_openapi_documents_the_routes_and_their_errors(client):
         "/products/{sku}/price",
     }
     adjust = spec["paths"]["/products/{sku}/stock-adjustments"]["post"]["responses"]
-    assert set(adjust) == {"200", "404", "409", "422"}
+    assert set(adjust) == {"200", "400", "404", "409", "413", "422"}
     assert adjust["409"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ErrorResponse"
     }

@@ -43,7 +43,7 @@ from orders_inventory.infrastructure.persistence.models import metadata
 TRANSACTIONS: Table = metadata.tables["simulated_webpay_transactions"]
 PAYMENT_PAGE = "/simulated-webpay/payments"
 TRANSACTION_TTL = timedelta(hours=1)
-UNKNOWN_TOKEN = "La pasarela no reconoce el token"
+UNKNOWN_TOKEN = "La pasarela no reconoce el token"  # noqa: S105 (es un mensaje)
 NOT_CHARGED = (
     "La transacción terminó sin cobrarse (sin respuesta del cliente o vencida): inicie otra"
 )

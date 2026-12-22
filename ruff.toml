@@ -19,10 +19,19 @@ select = [
   "PT",   # flake8-pytest-style
   "ANN",  # anotaciones de tipos
   "TID",  # imports ordenados y absolutos
+  "S",    # flake8-bandit (seguridad)
+]
+ignore = [
+  "S101", # assert solo estrecha tipos o comprueba invariantes internas; nunca valida una entrada
 ]
 
 [lint.per-file-ignores]
-"**/tests/**" = ["ANN"]
+"**/tests/**" = [
+  "ANN",
+  # Datos y procesos de prueba, no entradas de un usuario.
+  "S",
+]
+"**/scripts/**" = ["S310"] # solo llaman a los servicios locales que ellos mismos levantan
 
 [format]
 quote-style = "double"

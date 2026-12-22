@@ -389,3 +389,10 @@ def test_a_stock_adjustment_becomes_a_cart_notice_with_the_available_units():
 def test_a_product_event_without_the_notice_data_is_rejected(event_type, payload):
     with pytest.raises(ValidationError):
         protocol.cart_message(Channel.of_product("TSH-001"), product_event(event_type, payload))
+
+
+def test_an_id_with_invalid_unicode_is_not_repeated():
+    """Repetirlo daría una respuesta que no se puede enviar, y la conexión se cerraría."""
+    rejected = problem(r'{"type": "ping", "id": "\ud800"}')
+    assert rejected.request_id is None
+    protocol.error(rejected).encode()
