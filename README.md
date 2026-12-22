@@ -128,7 +128,7 @@ uv run --env-file ../../.env orders-inventory-reconciler     # make reconcile
 Y desde `backend/audit-catalog`:
 
 ```bash
-uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001  # make audit-api
+uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001 --ws-max-size 16384  # make audit-api
 uv run --env-file ../../.env audit-catalog-consumer          # make consume
 ```
 

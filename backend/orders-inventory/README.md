@@ -180,9 +180,15 @@ La plataforma todavía no identifica al tenant de una petición, así que se ven
 `infrastructure/api/dependencies.py`). Tampoco hay roles: hasta que existan, quien llega a la API
 puede cambiar las políticas, igual que los precios y el stock.
 
-**Actualizar una instalación anterior:** correr `make migrate`. Crea el tenant con los valores que
-tenga `.env` en ese momento, los mismos con los que se venía vendiendo. Si alguno supera los máximos
-de la tabla, que antes no existían, el comando lo indica y hay que ajustarlo para crear el tenant.
+**Actualizar una instalación anterior** (de la v0.2.0 a la v0.3.0):
+
+1. Detener la API, el relay y los jobs.
+2. Revisar `.env`, porque el tenant se crea con los valores que tenga en ese momento.
+   `TENANT_CURRENCY` debe ser la moneda de los productos ya cargados. Con `ORDER_RETRACT_DAYS` vacía,
+   el plazo de devolución pasa de 10 a 30 días: para conservar el anterior, escribir `10`.
+3. Correr `make migrate`. Si algún valor supera los máximos de la tabla, que antes no existían, el
+   comando lo indica y hay que ajustarlo para crear el tenant.
+4. Arrancar el consumidor de audit-catalog antes que el relay.
 
 ### Cómo verificar las políticas
 

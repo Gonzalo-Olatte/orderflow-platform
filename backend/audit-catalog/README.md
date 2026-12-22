@@ -229,7 +229,7 @@ function Find-Event($id) { docker compose exec mongodb mongosh --quiet -u orderf
 
    ```powershell
    cd backend/audit-catalog
-   uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001
+   uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001 --ws-max-size 16384
    ```
 
    Y en la terminal 2:
@@ -325,7 +325,7 @@ uv run --env-file ../../.env audit-catalog-consumer
 ```powershell
 # Terminal 4: API de audit-catalog (puerto 8001)
 cd backend/audit-catalog
-uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001
+uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001 --ws-max-size 16384
 ```
 
 **Terminal 5.** Una función que crea una orden y la paga:
