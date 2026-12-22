@@ -240,12 +240,15 @@ class TestAddItem:
         cart.add_item(TSHIRT, Quantity(2), usd("19.99"), LATER, POLICY)
         assert cart.items == (item(quantity=2),)
 
-    def test_adding_a_product_already_in_the_cart_adds_units_and_takes_the_new_price(
+    def test_adding_a_product_already_in_the_cart_adds_units_and_keeps_the_seen_price(
         self,
     ) -> None:
         cart = cart_with(item(quantity=2, price="19.99"))
         cart.add_item(TSHIRT, Quantity(3), usd("18"), LATER, POLICY)
-        assert cart.items == (item(quantity=5, price="18"),)
+        assert cart.items == (item(quantity=5, price="19.99"),)
+        assert cart.price_changes({TSHIRT: usd("18")}) == (
+            PriceChange(TSHIRT, seen=usd("19.99"), current=usd("18")),
+        )
 
     def test_renews_the_expiry_from_now(self) -> None:
         cart = new_cart()

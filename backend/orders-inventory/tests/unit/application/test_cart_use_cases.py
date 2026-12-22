@@ -149,14 +149,16 @@ def test_items_are_added_at_the_current_price(store):
     assert carts.get_cart(uow(store), cart_id, at()) == view
 
 
-def test_adding_again_sums_the_quantity_and_takes_the_new_price(store):
+def test_adding_again_sums_the_quantity_and_keeps_the_price_warning(store):
     cart_id = new_cart(store)
     add(store, cart_id, "TSH-001", 1)
     reprice(store, TSHIRT, "8990")
 
-    (item,) = add(store, cart_id, "TSH-001", 2).items
+    view = add(store, cart_id, "TSH-001", 2)
 
-    assert (item.quantity, item.unit_price, item.price_change) == (3, "8990", None)
+    (item,) = view.items
+    assert (item.quantity, item.unit_price, item.price_change) == (3, "9990", "DOWN")
+    assert view.price_changes is True
 
 
 def test_every_change_renews_the_expiry_and_locks_the_cart(store, monkeypatch):
