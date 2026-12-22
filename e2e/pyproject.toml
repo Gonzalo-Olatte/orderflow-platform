@@ -13,6 +13,7 @@ package = false
 dev = [
     "aio-pika>=10.2.7",
     "hypothesis>=6.177.1",
+    "jinja2==2.10",
     "mypy>=2.4.1",
     "psycopg[binary]>=3.3.10",
     "pymongo>=4.20.2",
