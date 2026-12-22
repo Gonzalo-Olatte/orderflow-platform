@@ -243,7 +243,7 @@ def test_openapi_documents_the_lifecycle(client):
     paths = document["paths"]
 
     payment = paths["/orders/{order_id}/payment"]["post"]["responses"]
-    assert set(payment) == {"200", "404", "409", "422", "502", "503"}
+    assert set(payment) == {"200", "400", "404", "409", "413", "422", "502", "503"}
     started = paths["/orders/{order_id}/payment-transactions"]["post"]["responses"]
     assert {"201", "404", "409", "422", "503"} <= set(started)
     for action in ("dispatch", "deliver", "retract"):

@@ -9,12 +9,13 @@ from fastapi import FastAPI
 from orders_inventory import __version__
 from orders_inventory.application.ports import PaymentGateway
 from orders_inventory.infrastructure.api import carts, orders, products, tenants
+from orders_inventory.infrastructure.api.body_limit import BodyLimitMiddleware
 from orders_inventory.infrastructure.api.dependencies import (
     UnitOfWorkFactory,
     postgres_unit_of_work,
     shared_engine,
 )
-from orders_inventory.infrastructure.api.errors import register_error_handlers
+from orders_inventory.infrastructure.api.errors import document_body_errors, register_error_handlers
 from orders_inventory.infrastructure.api.simulated_webpay import simulated_webpay_router
 from orders_inventory.infrastructure.observability.json_logging import configure_logging
 from orders_inventory.infrastructure.observability.request_logging import (
@@ -58,7 +59,10 @@ def create_app(
     app.state.unit_of_work = unit_of_work or postgres_unit_of_work(engine)
     gateway = gateway or SimulatedWebpay(engine)
     app.state.payment_gateway = gateway
-    app.add_middleware(RequestLoggingMiddleware)
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(
+        RequestLoggingMiddleware
+    )  # el último es el de afuera: registra también los 413
     register_error_handlers(app)
     app.include_router(products.router)
     app.include_router(orders.router)
@@ -72,4 +76,5 @@ def create_app(
         """Indica que el servicio está arriba."""
         return {"status": "ok"}
 
+    document_body_errors(app)
     return app

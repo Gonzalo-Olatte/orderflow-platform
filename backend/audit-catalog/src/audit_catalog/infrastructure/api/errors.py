@@ -12,6 +12,7 @@ sin un tag conocido usa ``UNAVAILABLE_DEFAULT``.
 
 import logging
 from http import HTTPStatus
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -69,6 +70,12 @@ UNAVAILABLE_DEFAULT = (
 )
 
 
+BODY_ERRORS = {
+    "400": "El cuerpo no es JSON legible",
+    "413": "El cuerpo supera el tamaño máximo",
+}
+
+
 class ErrorResponse(BaseModel):
     """Cuerpo de toda respuesta a una petición que no se pudo cumplir."""
 
@@ -116,7 +123,9 @@ def validation_error_handler(_: Request, error: Exception) -> JSONResponse:
 def http_error_handler(_: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, HTTPException)
     name = HTTPStatus(error.status_code).phrase.replace(" ", "")
-    return _response(error.status_code, name, str(error.detail))
+    response = _response(error.status_code, name, str(error.detail))
+    response.headers.update(error.headers or {})  # Allow en un 405
+    return response
 
 
 def unavailable_handler(request: Request, error: Exception) -> JSONResponse:
@@ -134,3 +143,22 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, http_error_handler)
     app.add_exception_handler(DomainError, domain_error_handler)
     app.add_exception_handler(StoreUnavailableError, unavailable_handler)
+
+
+def document_body_errors(app: FastAPI) -> None:
+    """Declara en OpenAPI lo que toda ruta con cuerpo puede responder antes de validarlo."""
+    generate = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        document = generate()
+        content = {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+        for path in document["paths"].values():
+            for operation in path.values():
+                if "requestBody" in operation:
+                    for status, description in BODY_ERRORS.items():
+                        operation["responses"].setdefault(
+                            status, {"description": description, "content": content}
+                        )
+        return document
+
+    app.openapi = openapi  # type: ignore[method-assign]

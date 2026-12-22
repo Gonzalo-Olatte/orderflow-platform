@@ -25,6 +25,10 @@ def _reject_constant(name: str) -> object:
 def _load(body: bytes) -> dict[str, object]:
     try:
         envelope = json.loads(body, parse_constant=_reject_constant)
+        # json admite medio par sustituto ("\\ud800"), que después no se puede guardar ni enviar.
+        json.dumps(envelope, ensure_ascii=False).encode()
+    except UnicodeEncodeError as error:
+        raise MalformedMessageError("El cuerpo tiene Unicode inválido") from error
     except (ValueError, RecursionError) as error:
         raise MalformedMessageError(f"El cuerpo no es JSON: {error}") from error
     if not isinstance(envelope, dict):

@@ -1,0 +1,79 @@
+name: Seguridad programada
+
+# La versión larga de docs/security.md. GitHub solo la programa desde la rama por defecto (master).
+on:
+  schedule:
+    - cron: "17 6 * * 1" # lunes
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Semilla del fuzzing (número o random)
+        default: random
+      examples:
+        description: Ejemplos por operación
+        default: "300"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Vulnerabilidades conocidas
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Dependencias, código, credenciales, workflows e imágenes
+        run: bash scripts/security.sh deps code secrets workflows images
+
+  fuzz:
+    name: Fuzzing largo
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Levantar PostgreSQL, MongoDB y RabbitMQ (docker-compose.yml)
+        working-directory: .
+        run: |
+          cp .env.example .env
+          # Docker Hub limita las descargas anónimas (429): se reintenta con espera creciente.
+          for attempt in 1 2 3 4 5; do
+            docker compose pull --quiet && break
+            echo "Descarga de imágenes rechazada (intento $attempt); reintento en $((attempt * 20)) s"
+            sleep $((attempt * 20))
+          done
+          docker compose up -d --wait
+
+      # El repositorio es público: aquí solo se ve la semilla y qué prueba falló. El caso exacto se
+      # obtiene en local con esa semilla, y no se publica antes de tener la corrección.
+      - name: Atacar los servicios
+        env:
+          SECURITY_FUZZ_SEED: ${{ inputs.seed || 'random' }}
+          SECURITY_FUZZ_EXAMPLES: ${{ inputs.examples || '300' }}
+        run: |
+          status=0
+          bash scripts/security.sh attacks > "$RUNNER_TEMP/attacks.log" 2>&1 || status=$?
+          grep -E "^Fuzzing: semilla|pasan, " "$RUNNER_TEMP/attacks.log" || true
+          grep -oE "^(SUB)?FAILED[^ ]* [^ ]+" "$RUNNER_TEMP/attacks.log" || true
+          exit $status

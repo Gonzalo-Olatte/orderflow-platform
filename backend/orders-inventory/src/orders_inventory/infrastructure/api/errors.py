@@ -11,6 +11,7 @@ NaN o un texto con Unicode inválido no se pueden escribir en una respuesta JSON
 """
 
 from http import HTTPStatus
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -62,6 +63,12 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     CartExpiredError: 410,
     PaymentGatewayUnavailableError: 503,
     DomainError: 422,
+}
+
+
+BODY_ERRORS = {
+    "400": "El cuerpo no es JSON legible",
+    "413": "El cuerpo supera el tamaño máximo",
 }
 
 
@@ -156,3 +163,22 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(HTTPException, http_error_handler)
     app.add_exception_handler(DomainError, domain_error_handler)
+
+
+def document_body_errors(app: FastAPI) -> None:
+    """Declara en OpenAPI lo que toda ruta con cuerpo puede responder antes de validarlo."""
+    generate = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        document = generate()
+        content = {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+        for path in document["paths"].values():
+            for operation in path.values():
+                if "requestBody" in operation:
+                    for status, description in BODY_ERRORS.items():
+                        operation["responses"].setdefault(
+                            status, {"description": description, "content": content}
+                        )
+        return document
+
+    app.openapi = openapi  # type: ignore[method-assign]

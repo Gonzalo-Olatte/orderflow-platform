@@ -18,6 +18,11 @@ Qué pasa con cada mensaje:
   eventos pueden quedar registrados en otro orden. La línea de tiempo no depende de eso: se
   ordena por ``position``, la del outbox de orders-inventory, que viaja en cada mensaje.
 - RabbitMQ se cae antes del ack: vuelve a entregar el mensaje cuando el proceso reconecta.
+- El mensaje corta la conexión o tumba el proceso antes de llegar a ``handle`` (por ejemplo, el
+  cliente AMQP no puede leer sus propiedades): RabbitMQ cuenta cada entrega sin ack y, al pasar
+  ``DELIVERY_LIMIT``, lo mueve a ``.dead``. Por eso la cola es quorum: una clásica no cuenta y lo
+  entregaría para siempre, sin dejar pasar a los demás. Se recibe de a un mensaje
+  (``PREFETCH = 1``) para que solo ese gaste entregas, y no los que venían detrás.
 """
 
 import asyncio
@@ -52,7 +57,10 @@ from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
 logger = logging.getLogger("audit_catalog.consumer")
 
 BINDING_KEY = "orders-inventory.#"
-PREFETCH = 20
+PREFETCH = 1
+DELIVERY_LIMIT = 10
+"""Entregas fallidas que admite un mensaje. Un corte de red también cuenta para el mensaje en curso:
+con menos, una racha de cortes apartaría un evento sano."""
 DEFAULT_TIMEOUT_SECONDS = 10.0
 HEARTBEAT_SECONDS = 20
 
@@ -94,7 +102,11 @@ async def declare_topology(channel: AbstractChannel, settings: RabbitMqSettings)
         durable=True,
         arguments={
             # Declarada explícitamente: el tipo no se puede cambiar sin borrar y recrear la cola.
-            "x-queue-type": "classic",
+            "x-queue-type": "quorum",
+            "x-delivery-limit": DELIVERY_LIMIT,
+            # El mensaje sale de aquí solo cuando ``.dead`` lo confirmó (exige reject-publish).
+            "x-dead-letter-strategy": "at-least-once",
+            "x-overflow": "reject-publish",
             "x-dead-letter-exchange": "",
             "x-dead-letter-routing-key": settings.dead_letter_queue,
         },

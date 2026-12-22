@@ -218,9 +218,13 @@ def _request_id(raw: object) -> str | None:
     if not isinstance(raw, dict):
         return None
     value = raw.get("id")
-    if isinstance(value, str) and 0 < len(value) <= MAX_ID_LENGTH:
-        return value
-    return None
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_ID_LENGTH:
+        return None
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return None  # Unicode inválido: no se podría escribir en la respuesta
+    return value
 
 
 # Mensajes propios para los errores cuyo texto de pydantic repetiría el valor recibido.

@@ -17,6 +17,7 @@ Ningún cambio entra a `development`, ni se promueve `development` → `QA` → 
 | Cobertura                              | **100%** de líneas y ramas (`--cov-branch`, `fail_under = 100`).    |
 | Mutation testing del dominio           | Ningún mutante del dominio de los dos servicios sobrevive.          |
 | Extremo a extremo                      | Las pruebas de `e2e/` en verde con los procesos reales de ambos servicios. |
+| Seguridad                              | Sin vulnerabilidades conocidas altas con corrección, y todos los ataques en verde ([`security.md`](security.md)). |
 | Frontend (cuando exista)               | `ng test` headless con 100% de cobertura y `ng build`.              |
 
 El check agregador `CI` falla si falla cualquier job; es el que exige la protección de ramas.
@@ -28,6 +29,7 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
 | `unit`        | `tests/unit/`        | En memoria, sin red ni base de datos. Dominio y casos de uso.       |
 | `integration` | `tests/integration/` | Contra PostgreSQL, MongoDB y RabbitMQ reales (adaptadores, API).    |
 | `e2e`         | `e2e/tests/`         | Los dos servicios juntos, cada uno en sus procesos reales.          |
+| `security`    | `e2e/tests/security/` | Ataques a esos mismos procesos.                                    |
 
 - El marcador se asigna solo según la carpeta (`tests/conftest.py`). Un test fuera de esas dos
   carpetas detiene la ejecución.
@@ -125,6 +127,7 @@ make test              # gate completo: unit + integración con cobertura 100%
 make test-unit         # rápido, sin servicios ni cobertura
 make test-integration  # solo pruebas contra los servicios reales
 make mutation          # mutation testing del dominio; falla si sobrevive un mutante
+make security          # vulnerabilidades conocidas y ataques a los servicios reales
 ```
 
 `make` carga `.env`, así que las pruebas usan los mismos puertos y credenciales que `docker compose`.

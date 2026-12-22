@@ -68,6 +68,7 @@ publica con `mandatory` y se detiene en el primer evento que no llega a ninguna 
 | Evento nuevo | Lo inserta, confirmado en el journal de MongoDB, y recién entonces hace el ack. |
 | `event_id` repetido | El índice único rechaza la inserción; se registra como duplicado y se hace el ack. |
 | Cuerpo malformado, tipo desconocido o documento que MongoDB no admite | Pasa directo a `audit-catalog.events.dead`, sin reintentos, con un log `ERROR`. No bloquea a los siguientes ni se pierde. |
+| Mensaje que el cliente AMQP no puede leer, o que tumba el proceso | RabbitMQ cuenta cada entrega sin ack y a la undécima lo mueve a `.dead`. Mientras tanto los siguientes esperan unos segundos. |
 | MongoDB cae en marcha | Reintenta cada mensaje con espera creciente; si agota los reintentos, pasa a `.dead` con la causa. |
 | MongoDB caído al arrancar | No consume nada: los mensajes esperan en la cola, sin gastar reintentos. |
 | RabbitMQ caído, o la cola fue borrada | Reconecta y vuelve a declarar la cola. |
@@ -121,8 +122,11 @@ flowchart LR
   `x-audit-dead-error-type`, `x-audit-dead-error` y `x-audit-dead-retries`.
 - **Cambiar las esperas** no choca con las colas existentes, porque la espera va en el nombre. Las
   colas de reintento que dejan de usarse se vacían solas al vencer y luego se pueden borrar.
-- **La cola `audit-catalog.events` no cambió**, así que no hay que recrearla. Si algún día cambian
-  sus argumentos, RabbitMQ rechaza la declaración (`PRECONDITION_FAILED`) hasta borrarla.
+- **La cola `audit-catalog.events` pasó de clásica a quorum** para contar las entregas fallidas
+  (`x-delivery-limit`). RabbitMQ no cambia el tipo de una cola que existe: con la anterior, el
+  consumidor registra `events.consumer.unavailable` con `PRECONDITION_FAILED` hasta borrarla.
+  Si no quedan eventos pendientes, con el consumidor detenido basta
+  `docker compose exec rabbitmq rabbitmqctl delete_queue audit-catalog.events --if-empty --if-unused`.
   Para recrearla sin perder eventos: detener el relay de orders-inventory, que conserva los nuevos en
   su outbox; dejar corriendo el consumidor anterior hasta que `audit-catalog.events` y las
   `.retry.<ms>` queden vacías; detenerlo, borrar la cola, arrancar el consumidor nuevo y después el
