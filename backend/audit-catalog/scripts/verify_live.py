@@ -40,7 +40,6 @@ from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings, ra
 from audit_catalog.infrastructure.observability.json_logging import configure_logging
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore, create_client
 from audit_catalog.infrastructure.persistence.settings import mongo_settings
-from scripts.verify_catalog import free_port
 from tests.integration.proxy import TcpProxy
 
 ORDER = str(uuid.uuid4())
@@ -144,11 +143,15 @@ def notice(message: Message, kind: str, event_id: str) -> bool:
 
 
 @contextlib.contextmanager
-def serving(port: int) -> Iterator[None]:
-    """La API en un hilo de este proceso; sus logs JSON van a un búfer, no a la pantalla."""
+def serving() -> Iterator[int]:
+    """La API en un hilo de este proceso; sus logs JSON van a un búfer, no a la pantalla.
+
+    Entrega el puerto que tomó uvicorn: elegirlo antes dejaría un lapso en que otro programa
+    podría ocuparlo.
+    """
     app = create_app(live=LiveSettings(heartbeat_timeout=HEARTBEAT_SECONDS))
     configure_logging("WARNING", io.StringIO())
-    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning", ws_max_size=16384))
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning", ws_max_size=16384))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 30
@@ -157,7 +160,7 @@ def serving(port: int) -> Iterator[None]:
             sys.exit("La API no arrancó")
         time.sleep(0.1)
     try:
-        yield
+        yield server.servers[0].sockets[0].getsockname()[1]
     finally:
         server.should_exit = True
         thread.join(timeout=10)
@@ -411,7 +414,6 @@ def main() -> int:
             ),
             datetime.now(UTC),
         )
-    port, other = free_port(), free_port()
     with (
         TcpProxy(mongo_config.host, mongo_config.port) as mongo,
         TcpProxy(broker_config.host, broker_config.port) as broker,
@@ -426,7 +428,7 @@ def main() -> int:
                 "RABBITMQ_EXCHANGE": exchange,
             }
         )
-        with serving(port), serving(other):
+        with serving() as port, serving() as other:
             url, other_url = f"ws://127.0.0.1:{port}/ws", f"ws://127.0.0.1:{other}/ws"
             print(f"API de audit-catalog en {url} y {other_url}")
             print(f"(base {database}, exchange {exchange})")

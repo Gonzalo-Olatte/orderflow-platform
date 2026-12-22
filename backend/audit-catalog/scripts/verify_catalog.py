@@ -14,7 +14,6 @@ import contextlib
 import io
 import json
 import os
-import socket
 import sys
 import threading
 import time
@@ -35,12 +34,6 @@ from tests.integration.proxy import TcpProxy
 SKU = "TSH-001"
 
 type Answer = tuple[int, Any]
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 class Api:
@@ -105,11 +98,15 @@ def timed(request: Callable[[], Answer]) -> tuple[Answer, float]:
 
 
 @contextlib.contextmanager
-def serving(port: int) -> Iterator[None]:
-    """La API en un hilo de este proceso; sus logs JSON van a un búfer, no a la pantalla."""
+def serving() -> Iterator[int]:
+    """La API en un hilo de este proceso; sus logs JSON van a un búfer, no a la pantalla.
+
+    Entrega el puerto que tomó uvicorn: elegirlo antes dejaría un lapso en que otro programa
+    podría ocuparlo.
+    """
     app = create_app()
     configure_logging("WARNING", io.StringIO())
-    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 30
@@ -118,7 +115,7 @@ def serving(port: int) -> Iterator[None]:
             sys.exit("La API no arrancó")
         time.sleep(0.1)
     try:
-        yield
+        yield server.servers[0].sockets[0].getsockname()[1]
     finally:
         server.should_exit = True
         thread.join(timeout=10)
@@ -221,8 +218,6 @@ def main(scenario: Callable[[Api, TcpProxy, TcpProxy], int] = scenario) -> int:
     database = f"{mongo_config.database}_verificacion"
     with create_client(mongo_config) as client:
         client.drop_database(database)
-    port = free_port()
-    api = Api(port)
     with (
         TcpProxy(mongo_config.host, mongo_config.port) as mongo,
         TcpProxy(broker_config.host, broker_config.port) as broker,
@@ -236,7 +231,8 @@ def main(scenario: Callable[[Api, TcpProxy, TcpProxy], int] = scenario) -> int:
                 "RABBITMQ_PORT": str(broker.port),
             }
         )
-        with serving(port):
+        with serving() as port:
+            api = Api(port)
             print(f"API de audit-catalog en {api.base} (base {database})")
             result = scenario(api, mongo, broker)
     with create_client(mongo_config) as client:
