@@ -366,7 +366,7 @@ def test_the_lifecycle_through_postgres_and_the_outbox(clean_engine):
     returned = client.post(f"/orders/{order_id}/receive-return").json()
 
     assert paid.json()["payment_ref"].startswith("WP-")
-    assert on_the_way_back < 10
+    assert on_the_way_back == 8
     assert returned["status"] == "RETURNED"
     assert reserved(client) == (10, 0)
     assert order_events(clean_engine, order_id) == [
