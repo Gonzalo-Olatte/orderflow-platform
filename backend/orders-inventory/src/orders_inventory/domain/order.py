@@ -1,8 +1,9 @@
 """Agregado Order: líneas, total y ciclo de vida de una compra online.
 
-PENDING_PAYMENT -> AWAITING_DISPATCH -> IN_DISPATCH -> DELIVERED -> RETURNED, y CANCELLED
-desde los dos primeros estados. Los plazos (pago y retracto) vienen de ``OrderPolicy`` y el
-instante actual llega como parámetro, para que el dominio no dependa del reloj del sistema.
+PENDING_PAYMENT -> AWAITING_DISPATCH -> IN_DISPATCH -> DELIVERED -> RETURN_PENDING -> RETURNED,
+y CANCELLED desde los dos primeros estados. Los plazos (pago y retracto) vienen de
+``OrderPolicy`` y el instante actual llega como parámetro, para que el dominio no dependa del
+reloj del sistema.
 """
 
 import uuid
@@ -26,6 +27,7 @@ from orders_inventory.domain.events import (
     OrderDispatched,
     OrderLineSnapshot,
     OrderPaid,
+    OrderRetracted,
     OrderReturned,
     RefundRequested,
 )
@@ -166,6 +168,7 @@ class OrderStatus(StrEnum):
     AWAITING_DISPATCH = "AWAITING_DISPATCH"
     IN_DISPATCH = "IN_DISPATCH"
     DELIVERED = "DELIVERED"
+    RETURN_PENDING = "RETURN_PENDING"
     RETURNED = "RETURNED"
     CANCELLED = "CANCELLED"
 
@@ -181,22 +184,16 @@ _ALLOWED_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.PENDING_PAYMENT: frozenset({OrderStatus.AWAITING_DISPATCH, OrderStatus.CANCELLED}),
     OrderStatus.AWAITING_DISPATCH: frozenset({OrderStatus.IN_DISPATCH, OrderStatus.CANCELLED}),
     OrderStatus.IN_DISPATCH: frozenset({OrderStatus.DELIVERED}),
-    OrderStatus.DELIVERED: frozenset({OrderStatus.RETURNED}),
+    OrderStatus.DELIVERED: frozenset({OrderStatus.RETURN_PENDING}),
+    OrderStatus.RETURN_PENDING: frozenset({OrderStatus.RETURNED}),
     OrderStatus.RETURNED: frozenset(),
     OrderStatus.CANCELLED: frozenset(),
 }
 
 _RESERVING = frozenset({OrderStatus.PENDING_PAYMENT, OrderStatus.AWAITING_DISPATCH})
-_PAID = frozenset(
-    {
-        OrderStatus.AWAITING_DISPATCH,
-        OrderStatus.IN_DISPATCH,
-        OrderStatus.DELIVERED,
-        OrderStatus.RETURNED,
-    }
-)
-_SHIPPED = frozenset({OrderStatus.IN_DISPATCH, OrderStatus.DELIVERED, OrderStatus.RETURNED})
-_DELIVERED = frozenset({OrderStatus.DELIVERED, OrderStatus.RETURNED})
+_DELIVERED = frozenset({OrderStatus.DELIVERED, OrderStatus.RETURN_PENDING, OrderStatus.RETURNED})
+_SHIPPED = _DELIVERED | {OrderStatus.IN_DISPATCH}
+_PAID = _SHIPPED | {OrderStatus.AWAITING_DISPATCH}
 _MANUAL_CANCEL_REASONS = frozenset({CancelReason.CUSTOMER, CancelReason.STORE})
 
 
@@ -205,7 +202,8 @@ class Order(AggregateRoot):
 
     Reglas: al menos una línea, un SKU por línea y una sola moneda; solo las transiciones de
     ``_ALLOWED_TRANSITIONS``. Mientras está pendiente de pago o de despacho, la orden mantiene
-    reservadas sus unidades. Toda orden pagada que se cancela o se devuelve pide el reembolso.
+    reservadas sus unidades. Toda orden pagada que se cancela o cuyo retracto se acepta pide el
+    reembolso.
 
     Antes de cobrar, la orden toma el pago (``begin_payment``): comprueba que se pueda pagar y
     queda con ``payment_token``, el pago en curso. Hasta conocer su resultado no admite otro
@@ -463,7 +461,10 @@ class Order(AggregateRoot):
         )
 
     def retract(self, now: datetime) -> None:
-        """Devolución por derecho a retracto, aceptada mientras ``now < retract_until``."""
+        """Acepta el retracto mientras ``now < retract_until`` y pide el reembolso.
+
+        El cliente todavía tiene el producto: la orden espera su devolución (``receive_return``).
+        """
         _require_aware(now)
         self._require_status(OrderStatus.DELIVERED, "aceptar un retracto")
         assert self._retract_until is not None  # exigido al reconstruir una orden entregada
@@ -473,11 +474,16 @@ class Order(AggregateRoot):
                 f"El plazo de retracto de la orden {self._id} terminó el "
                 f"{self._retract_until.isoformat()}"
             )
+        self._transition_to(OrderStatus.RETURN_PENDING)
+        self._record(OrderRetracted(order_id=str(self._id)))
+        self._request_refund(self._payment_ref, "RETRACT")
+
+    def receive_return(self) -> None:
+        """El producto devuelto llegó a la bodega. El reembolso ya se pidió."""
         self._transition_to(OrderStatus.RETURNED)
         self._record(
             OrderReturned(order_id=str(self._id), returned=self._snapshot(), currency=self.currency)
         )
-        self._request_refund(self._payment_ref, "RETRACT")
 
     def _cancel(self, reason: CancelReason) -> None:
         self._transition_to(OrderStatus.CANCELLED)

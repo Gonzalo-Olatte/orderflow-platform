@@ -115,9 +115,15 @@ def delivered() -> Order:
     return order
 
 
-def returned() -> Order:
+def retracted() -> Order:
     order = delivered()
     order.retract(DELIVERED_AT + timedelta(days=1))
+    return order
+
+
+def returned() -> Order:
+    order = retracted()
+    order.receive_return()
     return order
 
 
@@ -533,7 +539,7 @@ class UnitOfWorkContract:
 
     @pytest.mark.usefixtures("seeded")
     @pytest.mark.parametrize(
-        "build", [new_order, paying, paid, dispatched, delivered, returned, cancelled]
+        "build", [new_order, paying, paid, dispatched, delivered, retracted, returned, cancelled]
     )
     def test_an_order_keeps_its_lines_and_lifecycle_data(self, new_uow: NewUow, build):
         order = build()

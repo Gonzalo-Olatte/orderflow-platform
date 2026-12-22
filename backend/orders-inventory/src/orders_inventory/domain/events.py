@@ -79,8 +79,15 @@ class OrderDelivered(DomainEvent):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class OrderRetracted(DomainEvent):
+    """Se aceptó el retracto: el cliente debe devolver el producto y el stock no cambia."""
+
+    order_id: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OrderReturned(DomainEvent):
-    """Orden devuelta por derecho a retracto; ``returned`` vuelve al stock."""
+    """El producto devuelto llegó a la bodega; ``returned`` vuelve al stock."""
 
     order_id: str
     returned: tuple[OrderLineSnapshot, ...]

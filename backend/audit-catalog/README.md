@@ -249,8 +249,8 @@ function Find-Event($id) { docker compose exec mongodb mongosh --quiet -u orderf
 ## Línea de tiempo de auditoría
 
 `GET /orders/{order_id}/timeline` devuelve los eventos de una orden en el orden en que ocurrieron:
-`OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`, `OrderDelivered`, `OrderReturned`
-y `RefundRequested`. Los eventos de producto no aparecen. Cada evento trae `event_id`,
+`OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`, `OrderDelivered`,
+`OrderRetracted`, `OrderReturned` y `RefundRequested`. Los eventos de producto no aparecen. Cada evento trae `event_id`,
 `event_type`, `event_version`, `position`, `occurred_at`, `recorded_at`, `correlation_id` y
 `payload`.
 
@@ -368,7 +368,7 @@ function Show-Timeline($id) {
          50 RefundRequested 2026-12-16T12:31:08.979000Z
    ```
 
-2. **Despachar, entregar y retractar.** Las posiciones que faltan (53 y 56 en el ejemplo) son
+2. **Despachar, entregar, retractar y recibir la devolución.** Las posiciones que faltan (53 y 58 en el ejemplo) son
    `StockAdjusted` del producto, que no forman parte de la línea de tiempo.
 
    ```powershell
@@ -377,6 +377,7 @@ function Show-Timeline($id) {
        -Body '{"courier": "Chilexpress", "tracking_number": "CX-123"}' | Out-Null
    Invoke-RestMethod "http://localhost:8000/orders/$returned/deliver" -Method Post | Out-Null
    Invoke-RestMethod "http://localhost:8000/orders/$returned/retract" -Method Post | Out-Null
+   Invoke-RestMethod "http://localhost:8000/orders/$returned/receive-return" -Method Post | Out-Null
    Start-Sleep 5
    Show-Timeline $returned
    ```
@@ -388,8 +389,9 @@ function Show-Timeline($id) {
          52 OrderPaid       2026-12-16T12:31:24.688000Z
          54 OrderDispatched 2026-12-16T12:31:24.707000Z
          55 OrderDelivered  2026-12-16T12:31:24.724000Z
-         57 OrderReturned   2026-12-16T12:31:24.738000Z
-         58 RefundRequested 2026-12-16T12:31:24.738000Z
+         56 OrderRetracted  2026-12-16T12:31:24.738000Z
+         57 RefundRequested 2026-12-16T12:31:24.738000Z
+         59 OrderReturned   2026-12-16T12:31:24.752000Z
    ```
 
 3. **Orden sin eventos:** 404.

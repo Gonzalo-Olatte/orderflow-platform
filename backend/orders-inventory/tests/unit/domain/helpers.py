@@ -1,6 +1,7 @@
 """Utilidades compartidas por las pruebas del dominio."""
 
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -62,19 +63,17 @@ def advance(order: Order, status: OrderStatus) -> Order:
     """Lleva una orden recién creada hasta ``status`` usando las transiciones reales."""
     if status is OrderStatus.CANCELLED:
         order.cancel(CancelReason.CUSTOMER)
-    if status in {
-        OrderStatus.AWAITING_DISPATCH,
-        OrderStatus.IN_DISPATCH,
-        OrderStatus.DELIVERED,
-        OrderStatus.RETURNED,
-    }:
-        pay(order)
-    if status in {OrderStatus.IN_DISPATCH, OrderStatus.DELIVERED, OrderStatus.RETURNED}:
-        order.dispatch(SHIPMENT, POLICY)
-    if status in {OrderStatus.DELIVERED, OrderStatus.RETURNED}:
-        order.deliver(DELIVERED_AT, POLICY)
-    if status is OrderStatus.RETURNED:
-        order.retract(DELIVERED_AT)
+    steps: tuple[tuple[OrderStatus, Callable[[], object]], ...] = (
+        (OrderStatus.AWAITING_DISPATCH, lambda: pay(order)),
+        (OrderStatus.IN_DISPATCH, lambda: order.dispatch(SHIPMENT, POLICY)),
+        (OrderStatus.DELIVERED, lambda: order.deliver(DELIVERED_AT, POLICY)),
+        (OrderStatus.RETURN_PENDING, lambda: order.retract(DELIVERED_AT)),
+        (OrderStatus.RETURNED, order.receive_return),
+    )
+    path = [reached for reached, _ in steps]
+    if status in path:
+        for _, step in steps[: path.index(status) + 1]:
+            step()
     assert order.status is status
     order.pull_events()
     return order

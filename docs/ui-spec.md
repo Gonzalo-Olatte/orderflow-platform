@@ -164,7 +164,7 @@ siempre trabaja dentro de un tenant. Al iniciar lee sus políticas y su moneda d
   formulario de despacho ofrece solo esos; vacía, el courier es texto libre. La API rechaza con 422
   uno que no esté en la lista. No hay costo de envío.
 - **Roles:** hasta la 4.11 el panel muestra juntas las acciones de tienda (ajustar stock, despachar,
-  marcar entregada) y las de cliente (carrito, pagar, retracto). Con la 4.11 cada acción se muestra
+  marcar entregada, recibir devolución) y las de cliente (carrito, pagar, retracto). Con la 4.11 cada acción se muestra
   solo al rol que la puede hacer.
 - **Cómo se resuelve el tenant actual queda abierto** hasta la 4.11 (autenticación). Hasta entonces
   el panel usa el tenant por defecto que también usa audit-catalog.
@@ -379,7 +379,7 @@ se mantiene.
   (`courier`, `tracking_number`) y motivo de cancelación cuando existan.
 - **Avance:** indicador de pasos con las mismas etiquetas que las insignias: Pendiente de pago →
   Pagada, por despachar → En despacho → Entregada. El paso actual se marca (`aria-current="step"`);
-  Cancelada y Devuelta reemplazan el indicador por su insignia y la fecha.
+  Cancelada, Devolución en camino y Devuelta reemplazan el indicador por su insignia y la fecha.
 - Enlace "Ver auditoría" a la línea de tiempo.
 - **Acciones según el estado:** solo se muestran las válidas.
 
@@ -390,6 +390,7 @@ se mantiene.
 | `AWAITING_DISPATCH` | "Pagada, por despachar", `info` | Despachar, Cancelar |
 | `IN_DISPATCH` | "En despacho", `info` | Marcar entregada |
 | `DELIVERED` | "Entregada", `success` | Retracto (solo mientras `now < retract_until`) |
+| `RETURN_PENDING` | "Devolución en camino", `info` | Recibir devolución |
 | `RETURNED` | "Devuelta", neutra | — |
 | `CANCELLED` | "Cancelada", `danger` | — |
 
@@ -402,7 +403,10 @@ se mantiene.
 - **Cancelar:** diálogo de confirmación con motivo (Cliente / Tienda). Si estaba pagada: "Se
   solicitará el reembolso del pago".
 - **Despachar:** diálogo con courier y número de seguimiento (máximo 80 caracteres cada uno).
-- **Retracto:** confirmación "La orden se marcará como devuelta y el stock vuelve a bodega".
+- **Retracto:** confirmación "Se solicitará el reembolso. El stock vuelve cuando la bodega reciba el
+  producto".
+- **Recibir devolución** (`POST /orders/{id}/receive-return`): confirmación "La orden se marcará como
+  devuelta y sus unidades vuelven al stock".
 - Motivos de cancelación mostrados: `PAYMENT_REJECTED` "Pago rechazado", `PAYMENT_EXPIRED` "No se
   pagó a tiempo", `CUSTOMER` "Cancelada por el cliente", `STORE` "Cancelada por la tienda".
 - **En vivo:** suscrito al canal de la orden; un cambio de estado (por ejemplo, vencimiento por falta
@@ -431,7 +435,8 @@ se mantiene.
   fecha y hora del tenant, resumen del payload y botón "Ver detalle" que despliega el JSON completo,
   `event_id` y `correlation_id`.
 - Nombres: `OrderCreated` "Orden creada", `OrderPaid` "Pago aprobado", `OrderDispatched`
-  "Despachada", `OrderDelivered` "Entregada", `OrderReturned` "Devuelta (retracto)",
+  "Despachada", `OrderDelivered` "Entregada", `OrderRetracted` "Retracto aceptado",
+  `OrderReturned` "Devolución recibida",
   `OrderCancelled` "Cancelada", `RefundRequested` "Reembolso solicitado".
 - **En vivo:** los eventos nuevos se agregan al final con una animación breve, sin recargar.
 - **404:** `images.empty_timeline` y "Aún no hay eventos de esta orden. Si la acabas de crear, aparecerán en unos segundos" (la
@@ -495,7 +500,7 @@ creada en "Pendiente de pago" → Pagar.
 ### 7.3 Ciclo de vida de la orden
 
 Pendiente de pago → (pago) Pagada, por despachar → (despacho) En despacho → (entrega) Entregada →
-(retracto dentro del plazo) Devuelta. Desde Pendiente de pago y Pagada, por despachar se puede
+(retracto dentro del plazo) Devolución en camino → (llega a la bodega) Devuelta. Desde Pendiente de pago y Pagada, por despachar se puede
 cancelar; sin pago dentro del plazo la orden se cancela sola ("No se pagó a tiempo").
 
 ## 8. Errores y mensajes

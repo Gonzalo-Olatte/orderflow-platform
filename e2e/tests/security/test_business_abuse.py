@@ -185,6 +185,13 @@ def test_returning_an_order_many_times_restocks_once(shop: Shop) -> None:
     replies = at_once(10, lambda _: shop.post(f"/orders/{order_id}/retract"))
 
     assert statuses(replies) == {200: 1, 409: 9}
+    assert shop.refunds(order_id) == 1
+    assert shop.stock(sku) == (2, 0)  # el producto todavía no vuelve a la bodega
+
+    replies = at_once(10, lambda _: shop.post(f"/orders/{order_id}/receive-return"))
+
+    assert statuses(replies) == {200: 1, 409: 9}
+    assert shop.refunds(order_id) == 1
     assert shop.stock(sku) == (3, 0)
 
 
@@ -196,7 +203,7 @@ def test_cancellation_and_refund_cannot_be_chained(shop: Shop) -> None:
     assert shop.cancel(returned).status == 409
     assert shop.post(f"/orders/{returned}/payment-transactions").status == 409
     assert shop.post(f"/orders/{returned}/deliver").status == 409
-    assert shop.stock(sku) == (3, 0)
+    assert shop.stock(sku) == (2, 0)
 
 
 def test_the_store_expires_the_unpaid_order_and_frees_its_units(shop: Shop) -> None:

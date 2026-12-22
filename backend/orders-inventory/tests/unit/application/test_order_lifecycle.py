@@ -32,6 +32,7 @@ from orders_inventory.application.use_cases.orders import (
     expire_unpaid_orders,
     get_order,
     payments_in_progress,
+    receive_return,
     reconcile_payment,
     retract_order,
     start_payment,
@@ -561,17 +562,33 @@ def test_an_order_not_dispatched_cannot_be_delivered(uow, gateway, order_id):
         deliver_order(uow, order_id, SANTIAGO, at(NOW))
 
 
-def test_a_retract_on_time_returns_the_units_and_refunds(uow, store, gateway, order_id):
+def test_a_retract_on_time_refunds_and_waits_for_the_units(uow, store, gateway, order_id):
     delivered(uow, gateway, order_id)
     deadline = get_order(uow, order_id).retract_until
     assert deadline is not None
 
     view = retract_order(uow, order_id, at(deadline - timedelta(microseconds=1)))
 
+    assert view.status == "RETURN_PENDING"
+    assert stock(store, TSHIRT) == (3, 0)
+    assert stock(store, MUG) == (2, 0)
+    assert events(store)[-2:] == ["OrderRetracted", "RefundRequested"]
+    assert refunds(store) == ["RETRACT"]
+
+
+def test_receiving_the_return_restocks_the_units_only_once(uow, store, gateway, order_id):
+    delivered(uow, gateway, order_id)
+    retract_order(uow, order_id, at(NOW))
+
+    view = receive_return(uow, order_id)
+
     assert view.status == "RETURNED"
+    assert view == get_order(uow, order_id)
+    with pytest.raises(InvalidOrderTransitionError):
+        receive_return(uow, order_id)
     assert stock(store, TSHIRT) == (5, 0)
     assert stock(store, MUG) == (3, 0)
-    assert events(store)[-2:] == ["OrderReturned", "RefundRequested"]
+    assert events(store)[-1] == "OrderReturned"
     assert refunds(store) == ["RETRACT"]
 
 
@@ -594,8 +611,9 @@ def test_a_late_retract_changes_nothing(uow, store, gateway, order_id):
         ),
         lambda uow: deliver_order(uow, MISSING, SANTIAGO),
         lambda uow: retract_order(uow, MISSING),
+        lambda uow: receive_return(uow, MISSING),
     ],
-    ids=["dispatch", "deliver", "retract"],
+    ids=["dispatch", "deliver", "retract", "receive-return"],
 )
 def test_a_missing_order_is_not_found(uow, run):
     with pytest.raises(OrderNotFoundError):

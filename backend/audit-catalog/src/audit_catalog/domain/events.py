@@ -27,6 +27,7 @@ ORDER_EVENTS = frozenset(
         "OrderCancelled",
         "OrderDispatched",
         "OrderDelivered",
+        "OrderRetracted",
         "OrderReturned",
         "RefundRequested",
     }

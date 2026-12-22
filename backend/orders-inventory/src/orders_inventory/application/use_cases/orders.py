@@ -21,8 +21,9 @@ con ``SELECT ... FOR UPDATE SKIP LOCKED`` (varios procesos se reparten las venci
 la misma) y después bloquea sus productos en una sola consulta ordenada por SKU, el mismo
 orden que usan la creación y la cancelación.
 
-El ciclo de vida sigue con ``confirm_payment``, ``dispatch_order``, ``deliver_order`` y
-``retract_order``; todos bloquean primero la orden y, si mueven stock, después sus productos.
+El ciclo de vida sigue con ``confirm_payment``, ``dispatch_order``, ``deliver_order``,
+``retract_order`` y ``receive_return``; todos bloquean primero la orden y, si mueven stock,
+después sus productos.
 
 El pago tiene dos pasos, como en Webpay. ``start_payment`` crea la transacción en la pasarela por
 el total de la orden y la guarda antes de entregar el token. ``confirm_payment`` cobra, en tres
@@ -572,13 +573,25 @@ def deliver_order(
 
 @logged_use_case("retract_order")
 def retract_order(uow: UnitOfWork, order_id: str, clock: Clock = utc_now) -> OrderView:
-    """Acepta el retracto dentro del plazo: reingresa las unidades y pide el reembolso.
+    """Acepta el retracto dentro del plazo: pide el reembolso y espera la devolución.
 
-    Fuera de plazo, ``RetractPeriodExpiredError`` sin cambios.
+    El stock no cambia hasta recibir el producto (``receive_return``). Fuera de plazo,
+    ``RetractPeriodExpiredError`` sin cambios.
     """
     parsed = OrderId.parse(order_id)
     with uow:
         order = _locked_order(uow, parsed)
-        services.retract_order(order, _locked_products(uow, order), clock())
+        order.retract(clock())
+        uow.commit()
+    return OrderView.of(order)
+
+
+@logged_use_case("receive_return")
+def receive_return(uow: UnitOfWork, order_id: str) -> OrderView:
+    """Registra que el producto devuelto llegó a la bodega: sus unidades vuelven al stock."""
+    parsed = OrderId.parse(order_id)
+    with uow:
+        order = _locked_order(uow, parsed)
+        services.receive_return(order, _locked_products(uow, order))
         uow.commit()
     return OrderView.of(order)

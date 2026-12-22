@@ -124,7 +124,9 @@ def test_the_whole_lifecycle(client, gateway, order_id):
     dispatched = dispatch(client, order_id)
     stock_after_dispatch = stock(client)
     delivered = client.post(f"/orders/{order_id}/deliver")
-    returned = client.post(f"/orders/{order_id}/retract")
+    retracted = client.post(f"/orders/{order_id}/retract")
+    stock_after_retract = stock(client)
+    returned = client.post(f"/orders/{order_id}/receive-return")
 
     assert paid.status_code == 200
     assert paid.json()["result"] == "ACCEPTED"
@@ -138,7 +140,9 @@ def test_the_whole_lifecycle(client, gateway, order_id):
     assert stock_after_dispatch == (3, 0)
     assert delivered.status_code == 200
     assert delivered.json()["status"] == "DELIVERED"
-    assert returned.json()["status"] == "RETURNED"
+    assert (retracted.status_code, retracted.json()["status"]) == (200, "RETURN_PENDING")
+    assert stock_after_retract == (3, 0)
+    assert (returned.status_code, returned.json()["status"]) == (200, "RETURNED")
     assert stock(client) == (5, 0)
     assert client.get(f"/orders/{order_id}").json() == returned.json()
 
@@ -204,6 +208,7 @@ def test_a_late_retract_is_409(client, store, gateway, order_id):
         (dispatch, 409, "InvalidOrderTransitionError"),
         (lambda c, o: c.post(f"/orders/{o}/deliver"), 409, "InvalidOrderTransitionError"),
         (lambda c, o: c.post(f"/orders/{o}/retract"), 409, "InvalidOrderTransitionError"),
+        (lambda c, o: c.post(f"/orders/{o}/receive-return"), 409, "InvalidOrderTransitionError"),
         (
             lambda c, o: c.post(
                 f"/orders/{o}/dispatch", json={"courier": "", "tracking_number": "1"}
@@ -214,7 +219,16 @@ def test_a_late_retract_is_409(client, store, gateway, order_id):
         (lambda c, o: c.post(f"/orders/{OrderId.new()}/deliver"), 404, "OrderNotFoundError"),
         (lambda c, o: c.post("/orders/no-es-uuid/retract"), 422, "InvalidOrderError"),
     ],
-    ids=["token", "dispatch", "deliver", "retract", "empty-courier", "missing", "malformed"],
+    ids=[
+        "token",
+        "dispatch",
+        "deliver",
+        "retract",
+        "receive-return",
+        "empty-courier",
+        "missing",
+        "malformed",
+    ],
 )
 def test_errors(client, order_id, call, status, error):
     response = call(client, order_id)
@@ -246,7 +260,7 @@ def test_openapi_documents_the_lifecycle(client):
     assert set(payment) == {"200", "400", "404", "409", "413", "422", "502", "503"}
     started = paths["/orders/{order_id}/payment-transactions"]["post"]["responses"]
     assert {"201", "404", "409", "422", "503"} <= set(started)
-    for action in ("dispatch", "deliver", "retract"):
+    for action in ("dispatch", "deliver", "retract", "receive-return"):
         assert {"200", "404", "409", "422"} <= set(
             paths[f"/orders/{{order_id}}/{action}"]["post"]["responses"]
         )
