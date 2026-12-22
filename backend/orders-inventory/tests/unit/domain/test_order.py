@@ -928,6 +928,11 @@ ACTIONS: dict[str, tuple[Callable[[Order], object], set[OrderStatus], str]] = {
         {OrderStatus.IN_DISPATCH},
         _transition("DELIVERY_FAILED"),
     ),
+    "perder": (
+        lambda order: order.fail_delivery(DeliveryFailureReason.LOST),
+        {OrderStatus.IN_DISPATCH, OrderStatus.DELIVERY_FAILED},
+        _transition("DELIVERY_FAILED"),
+    ),
     "retracto": (
         lambda order: order.retract(DELIVERED_AT),
         {OrderStatus.DELIVERED},

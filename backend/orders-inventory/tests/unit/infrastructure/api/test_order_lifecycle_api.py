@@ -213,7 +213,7 @@ def test_a_late_retract_is_409(client, store, gateway, order_id):
     dispatch(client, order_id)
     client.post(f"/orders/{order_id}/deliver")
     order = store.orders[OrderId.parse(order_id)]
-    order._retract_until -= timedelta(days=31)  # el plazo ya terminó
+    order._retract_until -= timedelta(days=40)  # el plazo ya terminó
 
     response = client.post(f"/orders/{order_id}/retract")
 

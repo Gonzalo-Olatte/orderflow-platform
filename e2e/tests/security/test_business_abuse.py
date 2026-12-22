@@ -225,6 +225,25 @@ def test_a_package_lost_on_the_way_back_is_refunded_once(shop: Shop) -> None:
     assert (shop.refunds(order_id), shop.stock(sku)) == (1, (3, 0))
 
 
+def test_losing_and_receiving_a_package_at_once_refunds_once(shop: Shop) -> None:
+    sku = shop.product(stock=3)
+    order_id = shop.dispatched(sku)
+    path = f"/orders/{order_id}/fail-delivery"
+    assert shop.post(path, {"reason": "REFUSED"}).status == 200
+
+    def settle(number: int) -> Reply:
+        if number % 2:
+            return shop.post(path, {"reason": "LOST"})
+        return shop.post(f"/orders/{order_id}/receive-return")
+
+    replies = at_once(10, settle)
+
+    # Si gana la pérdida, el paquete todavía se puede recibir; si gana la recepción, ya terminó.
+    assert statuses(replies) in ({200: 1, 409: 9}, {200: 2, 409: 8})
+    assert shop.status(order_id) == "RETURNED"
+    assert (shop.refunds(order_id), shop.stock(sku)) == (1, (3, 0))
+
+
 def test_a_delivery_ends_only_one_way(shop: Shop) -> None:
     sku = shop.product(stock=3)
     order_id = shop.dispatched(sku)

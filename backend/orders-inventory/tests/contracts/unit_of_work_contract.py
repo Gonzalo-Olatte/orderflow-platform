@@ -315,10 +315,10 @@ class UnitOfWorkContract:
         with new_uow() as uow:
             uow.tenants.add(Tenant("USD", "tienda-b"))
             uow.commit()
-            uow.tenants.save_policies(Tenant("CLP", "tienda-b", TenantPolicies(retract_days=30)))
+            uow.tenants.save_policies(Tenant("CLP", "tienda-b", TenantPolicies(retract_days=15)))
             uow.commit()
             stored = uow.tenants.get("tienda-b")
-        assert stored == Tenant("USD", "tienda-b", TenantPolicies(retract_days=30))
+        assert stored == Tenant("USD", "tienda-b", TenantPolicies(retract_days=15))
 
     def test_a_tenant_already_stored_is_refused_on_commit(self, new_uow: NewUow):
         with new_uow() as uow:
