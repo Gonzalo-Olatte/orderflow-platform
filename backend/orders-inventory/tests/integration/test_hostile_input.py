@@ -11,13 +11,15 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, delete, func, select
 
-from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.application.use_cases.tenants import create_tenant
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure.api.app import create_app
+from orders_inventory.infrastructure.payments import PAYMENT_PAGE, SimulatedWebpay
 from orders_inventory.infrastructure.persistence.models import metadata
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
-from tests.unit.application.fakes import FakePaymentGateway
+from tests.integration.payments import charges, webpay
 
 ORDERS = metadata.tables["orders"]
 JSON = {"Content-Type": "application/json"}
@@ -61,18 +63,36 @@ PRICES = (
     "1e400",
 )
 
+POLICIES = {
+    "timezone": '"UTC"',
+    "locale": '"es-CL"',
+    "payment_window_minutes": "20",
+    "retract_days": "10",
+    "cart_ttl_minutes": "120",
+    "max_order_lines": "null",
+    "couriers": "[]",
+    "low_stock_threshold": "5",
+}
+
+
+def policies_with(attacked: str) -> str:
+    """Las políticas completas con «?» en el campo atacado."""
+    pairs = {**POLICIES, attacked: "?"}.items()
+    return "{" + ", ".join(f'"{name}": {value}' for name, value in pairs) + "}"
+
+
 # Ruta, plantilla del cuerpo con «?» en el campo atacado y valores que recibe.
 FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "producto.sku": (
         "POST",
         "/products",
-        '{"sku": ?, "name": "Gorro", "price": "1", "currency": "CLP"}',
+        '{"sku": ?, "name": "Gorro", "price": "1", "currency": "CLF"}',
         TEXTS,
     ),
     "producto.name": (
         "POST",
         "/products",
-        '{"sku": "NEW-1", "name": ?, "price": "1", "currency": "CLP"}',
+        '{"sku": "NEW-1", "name": ?, "price": "1", "currency": "CLF"}',
         TEXTS,
     ),
     "producto.currency": (
@@ -90,7 +110,7 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "producto.initial_stock": (
         "POST",
         "/products",
-        '{"sku": "NEW-1", "name": "Gorro", "price": "1", "currency": "CLP", "initial_stock": ?}',
+        '{"sku": "NEW-1", "name": "Gorro", "price": "1", "currency": "CLF", "initial_stock": ?}',
         NUMBERS,
     ),
     "ajuste.change": ("POST", "/products/TSH-001/stock-adjustments", '{"change": ?}', NUMBERS),
@@ -109,8 +129,11 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
         NUMBERS,
     ),
     "orden.items": ("POST", "/orders", '{"items": ?}', ("[]", "null", "NaN", '"x"')),
+    "entrega fallida.reason": ("POST", "/orders/{order}/fail-delivery", '{"reason": ?}', TEXTS),
     "cancelación.reason": ("POST", "/orders/{order}/cancellation", '{"reason": ?}', TEXTS),
     "pago.token": ("POST", "/orders/{order}/payment", '{"token": ?}', TEXTS),
+    "pasarela.token": ("POST", PAYMENT_PAGE, '{"token": ?, "approve": true}', TEXTS),
+    "pasarela.approve": ("POST", PAYMENT_PAGE, '{"token": "{token}", "approve": ?}', TEXTS),
     "despacho.courier": (
         "POST",
         "/orders/{paid}/dispatch",
@@ -131,6 +154,19 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
         (*NUMBERS, str(MAX_INT)),
     ),
     "ítem.quantity": ("PUT", "/carts/{cart}/items/TSH-001", '{"quantity": ?}', NUMBERS),
+    **{
+        f"políticas.{name}": ("PUT", "/tenants/default/policies", policies_with(name), values)
+        for name, values in (
+            ("timezone", (*TEXTS, '"../etc"', f'"{"a/" * 500}a"', f'"UTC{"." * 80}"')),
+            ("locale", TEXTS),
+            ("payment_window_minutes", NUMBERS),
+            ("retract_days", NUMBERS),
+            ("cart_ttl_minutes", NUMBERS),
+            ("max_order_lines", (*(n for n in NUMBERS if n != "null"), "0", "151")),
+            ("couriers", (*(f"[{text}]" for text in TEXTS if text != "[]"), "null", '"x"')),
+            ("low_stock_threshold", NUMBERS),
+        )
+    },
     "cuerpo": ("POST", "/products", "?", ("", "{", "[1]", "NaN", "null", "[" * 5000)),
 }
 
@@ -141,6 +177,9 @@ PATHS = (
     ("GET", "/orders/{bad}"),
     ("POST", "/orders/{bad}/deliver"),
     ("POST", "/orders/{bad}/retract"),
+    ("POST", "/orders/{bad}/receive-return"),
+    ("POST", "/orders/{bad}/payment-transactions"),
+    ("GET", "/tenants/{bad}"),
     ("GET", "/carts/{bad}"),
     ("DELETE", "/carts/{cart}/items/{bad}"),
     ("POST", "/carts/{cart}/items/{bad}/price-acceptance"),
@@ -151,12 +190,13 @@ BAD_SEGMENTS = ("%00", "a%00b", "%FF", "%ED%A0%80", "x" * 3000)
 @dataclass(frozen=True)
 class Shop:
     client: TestClient
-    gateway: FakePaymentGateway
+    gateway: SimulatedWebpay
     ids: dict[str, str]
 
     def send(self, method: str, path: str, body: str = "{}", key: str = "k") -> Any:
         for name, value in self.ids.items():
             path = path.replace(f"{{{name}}}", value)
+            body = body.replace(f"{{{name}}}", value)
         headers = {**JSON, "Idempotency-Key": key}
         return self.client.request(method, path, content=body.encode(), headers=headers)
 
@@ -166,13 +206,21 @@ class Shop:
         data: dict[str, Any] = response.json()
         return data
 
+    def pay(self, order_id: str) -> dict[str, Any]:
+        token = self.ok("POST", f"/orders/{order_id}/payment-transactions")["token"]
+        self.gateway.answer(token, approve=True)
+        return self.ok("POST", f"/orders/{order_id}/payment", f'{{"token": "{token}"}}')
+
 
 @pytest.fixture
 def shop(clean_engine: Engine) -> Shop:
-    gateway = FakePaymentGateway()
+    gateway = webpay(clean_engine)
+    with clean_engine.begin() as connection:
+        connection.execute(delete(metadata.tables["tenants"]))
+    # 4 decimales: los precios hostiles llegan hasta la base.
+    create_tenant(SqlAlchemyUnitOfWork(clean_engine), Tenant("CLF"))
     app = create_app(
         unit_of_work=lambda: SqlAlchemyUnitOfWork(clean_engine),
-        policy=OrderPolicy(),
         gateway=gateway,
     )
     ids: dict[str, str] = {}
@@ -180,14 +228,14 @@ def shop(clean_engine: Engine) -> Shop:
     shop.ok(
         "POST",
         "/products",
-        '{"sku": "TSH-001", "name": "Polera", "price": "1", "currency": "CLP", '
+        '{"sku": "TSH-001", "name": "Polera", "price": "1", "currency": "CLF", '
         '"initial_stock": 10}',
     )
     one = '{"items": [{"sku": "TSH-001", "quantity": 1}]}'
     ids["order"] = shop.ok("POST", "/orders", one, "preparar-1")["order_id"]
     ids["paid"] = shop.ok("POST", "/orders", one, "preparar-2")["order_id"]
-    gateway.approve("pago", ids["paid"])
-    shop.ok("POST", "/orders/{paid}/payment", '{"token": "pago"}')
+    shop.pay(ids["paid"])
+    ids["token"] = shop.ok("POST", "/orders/{order}/payment-transactions")["token"]
     ids["cart"] = shop.ok("POST", "/carts")["cart_id"]
     shop.ok("POST", "/carts/{cart}/items", '{"sku": "TSH-001", "quantity": 1}')
     return shop
@@ -231,16 +279,15 @@ def test_an_order_whose_total_does_not_fit_is_rejected_before_any_charge(shop, c
     assert response.json()["error"] == "InvalidMoneyError"
     with clean_engine.connect() as connection:
         assert connection.scalar(select(func.count()).select_from(ORDERS)) == 2  # las del fixture
-    assert shop.gateway.committed == ["pago"]
+    assert charges(clean_engine) == 1  # la del fixture
     product = shop.ok("GET", "/products/TSH-001")
     assert product["reserved"] == 2
 
     # Con una unidad el total es el máximo admitido: se crea, se paga y queda registrado.
     one = '{"items": [{"sku": "TSH-001", "quantity": 1}]}'
     order_id = shop.ok("POST", "/orders", one, "total-maximo")["order_id"]
-    shop.gateway.approve("pago-maximo", order_id)
-    paid = shop.ok("POST", f"/orders/{order_id}/payment", '{"token": "pago-maximo"}')
-    assert (paid["result"], paid["order"]["total"]) == ("ACCEPTED", MAX_PRICE)
+    paid = shop.pay(order_id)
+    assert (paid["result"], paid["order"]["total"]) == ("ACCEPTED", f"{MAX_PRICE}.0000")
 
 
 def test_an_order_with_too_many_lines_is_a_client_error(shop):
@@ -253,7 +300,7 @@ def test_an_order_with_too_many_lines_is_a_client_error(shop):
 def test_the_platform_limit_of_lines(shop):
     """150 líneas se guardan; una más se rechaza, sin orden ni reserva."""
     for n in range(151):
-        product = f'"sku": "LIN-{n}", "name": "Producto", "price": "990", "currency": "CLP"'
+        product = f'"sku": "LIN-{n}", "name": "Producto", "price": "990", "currency": "CLF"'
         shop.ok("POST", "/products", f'{{{product}, "initial_stock": 2}}')
 
     def body(lines: int) -> str:

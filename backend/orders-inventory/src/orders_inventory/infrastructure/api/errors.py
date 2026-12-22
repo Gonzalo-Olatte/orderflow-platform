@@ -11,6 +11,7 @@ NaN o un texto con Unicode inválido no se pueden escribir en una respuesta JSON
 """
 
 from http import HTTPStatus
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -19,6 +20,10 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
 from orders_inventory.application.idempotency import InvalidIdempotencyKeyError
+from orders_inventory.application.ports import (
+    PaymentGatewayUnavailableError,
+    PaymentNotCompletedError,
+)
 from orders_inventory.domain.errors import (
     CartExpiredError,
     CartNotFoundError,
@@ -30,9 +35,12 @@ from orders_inventory.domain.errors import (
     InvalidStockOperationError,
     OrderNotFoundError,
     PaymentConflictError,
+    PaymentInProgressError,
+    PaymentMismatchError,
     ProductAlreadyExistsError,
     ProductNotFoundError,
     RetractPeriodExpiredError,
+    TenantNotFoundError,
 )
 
 STATUS_BY_ERROR: dict[type[DomainError], int] = {
@@ -40,6 +48,7 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     ProductNotFoundError: 404,
     OrderNotFoundError: 404,
     CartNotFoundError: 404,
+    TenantNotFoundError: 404,
     InsufficientStockError: 409,
     InvalidStockOperationError: 409,
     InvalidOrderTransitionError: 409,
@@ -48,8 +57,18 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     CartPriceChangedError: 409,
     RetractPeriodExpiredError: 409,
     PaymentConflictError: 409,
+    PaymentInProgressError: 409,
+    PaymentMismatchError: 502,
+    PaymentNotCompletedError: 409,
     CartExpiredError: 410,
+    PaymentGatewayUnavailableError: 503,
     DomainError: 422,
+}
+
+
+BODY_ERRORS = {
+    "400": "El cuerpo no es JSON legible",
+    "413": "El cuerpo supera el tamaño máximo",
 }
 
 
@@ -61,6 +80,12 @@ class ErrorResponse(BaseModel):
         description="Mensaje para el cliente",
         examples=["Stock insuficiente para MUG-002: pedido 3, disponible 1"],
     )
+
+
+GATEWAY_UNAVAILABLE: dict[str, object] = {
+    "model": ErrorResponse,
+    "description": "La pasarela no responde; repetir la petición es seguro",
+}
 
 
 class PriceChangeOut(BaseModel):
@@ -90,6 +115,7 @@ def error_responses(*statuses: int) -> dict[int | str, dict[str, object]]:
         409: "Conflicto con el estado actual; nada cambia",
         410: "El carrito venció",
         422: "La petición no cumple una regla del negocio o del esquema",
+        503: "El tenant de la tienda aún no se creó (orders-inventory-tenant)",
     }
     return {
         status: {"model": ErrorResponse, "description": descriptions[status]} for status in statuses
@@ -137,3 +163,22 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(HTTPException, http_error_handler)
     app.add_exception_handler(DomainError, domain_error_handler)
+
+
+def document_body_errors(app: FastAPI) -> None:
+    """Declara en OpenAPI lo que toda ruta con cuerpo puede responder antes de validarlo."""
+    generate = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        document = generate()
+        content = {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+        for path in document["paths"].values():
+            for operation in path.values():
+                if "requestBody" in operation:
+                    for status, description in BODY_ERRORS.items():
+                        operation["responses"].setdefault(
+                            status, {"description": description, "content": content}
+                        )
+        return document
+
+    app.openapi = openapi  # type: ignore[method-assign]

@@ -13,6 +13,7 @@ from orders_inventory.domain.cart import (
 from orders_inventory.domain.errors import (
     CartExpiredError,
     CartPriceChangedError,
+    CurrencyMismatchError,
     InvalidCartError,
     InvalidCartStateError,
 )
@@ -239,12 +240,15 @@ class TestAddItem:
         cart.add_item(TSHIRT, Quantity(2), usd("19.99"), LATER, POLICY)
         assert cart.items == (item(quantity=2),)
 
-    def test_adding_a_product_already_in_the_cart_adds_units_and_takes_the_new_price(
+    def test_adding_a_product_already_in_the_cart_adds_units_and_keeps_the_seen_price(
         self,
     ) -> None:
         cart = cart_with(item(quantity=2, price="19.99"))
         cart.add_item(TSHIRT, Quantity(3), usd("18"), LATER, POLICY)
-        assert cart.items == (item(quantity=5, price="18"),)
+        assert cart.items == (item(quantity=5, price="19.99"),)
+        assert cart.price_changes({TSHIRT: usd("18")}) == (
+            PriceChange(TSHIRT, seen=usd("19.99"), current=usd("18")),
+        )
 
     def test_renews_the_expiry_from_now(self) -> None:
         cart = new_cart()
@@ -263,6 +267,16 @@ class TestAddItem:
         with raises_exactly(InvalidCartError, "Se debe agregar al menos una unidad de TSH-001"):
             cart.add_item(TSHIRT, Quantity(0), usd("10"), LATER, POLICY)
         assert cart.items == (item(quantity=2, price="19.99"),)
+        assert cart.expires_at == EXPIRES_AT
+
+    def test_adding_more_units_cannot_change_the_currency(self) -> None:
+        cart = cart_with(item(TSHIRT))
+        with raises_exactly(
+            CurrencyMismatchError,
+            "El producto TSH-001 está en el carrito en USD: no puede pasar a CLP",
+        ):
+            cart.add_item(TSHIRT, Quantity(1), Money.of("20000", "CLP"), LATER, POLICY)
+        assert cart.items == (item(TSHIRT),)
         assert cart.expires_at == EXPIRES_AT
 
     def test_rejects_a_second_currency(self) -> None:
@@ -363,19 +377,15 @@ class TestAcceptPrice:
         assert cart.items == (item(quantity=3, price="21"),)
         assert cart.expires_at == LATER + POLICY.ttl
 
-    def test_accepts_another_currency_when_the_cart_keeps_a_single_one(self) -> None:
-        cart = cart_with(item(quantity=2))
-        cart.accept_price(TSHIRT, Money.of("20000", "CLP"), LATER, POLICY)
-        assert cart.items == (CartItem(TSHIRT, Quantity(2), Money.of("20000", "CLP")),)
-        assert cart.currency == "CLP"
-
-    def test_rejects_another_currency_when_other_items_keep_the_old_one(self) -> None:
-        cart = cart_with(item(TSHIRT), item(MUG, price="7.50"))
+    @pytest.mark.parametrize("others", [(), (item(MUG, price="7.50"),)], ids=["solo", "con_otros"])
+    def test_rejects_another_currency(self, others: tuple[CartItem, ...]) -> None:
+        cart = cart_with(item(TSHIRT), *others)
         with raises_exactly(
-            InvalidCartError, f"El carrito {CART_ID} debe usar una sola moneda: ['CLP', 'USD']"
+            CurrencyMismatchError,
+            "El producto TSH-001 está en el carrito en USD: no puede pasar a CLP",
         ):
             cart.accept_price(TSHIRT, Money.of("20000", "CLP"), LATER, POLICY)
-        assert cart.items == (item(TSHIRT), item(MUG, price="7.50"))
+        assert cart.items == (item(TSHIRT), *others)
         assert cart.expires_at == EXPIRES_AT
 
     def test_rejects_a_product_not_in_the_cart(self) -> None:
@@ -399,12 +409,6 @@ class TestPriceChanges:
         assert changes == (
             PriceChange(TSHIRT, seen=usd("19.99"), current=usd("21")),
             PriceChange(MUG, seen=usd("7.50"), current=usd("6")),
-        )
-
-    def test_a_change_of_currency_is_a_price_change(self) -> None:
-        clp = Money.of("20000", "CLP")
-        assert cart_with().price_changes({TSHIRT: clp}) == (
-            PriceChange(TSHIRT, seen=usd("19.99"), current=clp),
         )
 
     def test_no_changes_when_every_price_matches(self) -> None:
@@ -591,3 +595,36 @@ class TestIdentity:
 
     def test_repr_shows_id_status_and_item_count(self) -> None:
         assert repr(cart_with()) == f"Cart(id={CART_ID}, status=ACTIVE, items=1)"
+
+
+class TestMaximumItems:
+    def test_the_platform_limit_is_the_default_maximum(self):
+        assert CartPolicy().max_items == 150
+
+    @pytest.mark.parametrize("maximum", [1, 150])
+    def test_the_maximum_may_be_any_number_up_to_the_platform_limit(self, maximum):
+        assert CartPolicy(max_items=maximum).max_items == maximum
+
+    @pytest.mark.parametrize("maximum", [0, 151])
+    def test_the_maximum_cannot_exceed_the_platform_limit(self, maximum):
+        with raises_exactly(
+            InvalidCartError, f"El máximo de productos debe estar entre 1 y 150: {maximum}"
+        ):
+            CartPolicy(max_items=maximum)
+
+    def test_a_cart_respects_the_maximum_of_its_store(self):
+        policy = CartPolicy(max_items=2)
+        cart = cart_with(item(Sku("SKU-0")))
+        cart.add_item(Sku("SKU-1"), Quantity(1), usd("19.99"), LATER, policy)
+        with raises_exactly(InvalidCartError, "El carrito admite hasta 2 productos distintos"):
+            cart.add_item(Sku("SKU-2"), Quantity(1), usd("19.99"), LATER, policy)
+        assert len(cart.items) == 2
+
+    def test_a_cart_over_a_lowered_maximum_can_be_reduced_but_not_extended(self):
+        policy = CartPolicy(max_items=1)
+        cart = cart_with(*(item(Sku(f"SKU-{n}")) for n in range(3)))
+        cart.change_quantity(Sku("SKU-0"), Quantity(5), LATER, policy)
+        cart.remove_item(Sku("SKU-2"), LATER, policy)
+        with raises_exactly(InvalidCartError, "El carrito admite hasta 1 productos distintos"):
+            cart.add_item(Sku("SKU-3"), Quantity(1), usd("19.99"), LATER, policy)
+        assert len(cart.items) == 2

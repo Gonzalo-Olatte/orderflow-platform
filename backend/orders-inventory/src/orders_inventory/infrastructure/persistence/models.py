@@ -34,11 +34,16 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from orders_inventory.domain.cart import CartStatus
-from orders_inventory.domain.order import CancelReason, OrderStatus
+from orders_inventory.domain.order import (
+    PLATFORM_MAX_ORDER_LINES,
+    CancelReason,
+    DeliveryFailureReason,
+    OrderStatus,
+)
 
 NAMING_CONVENTION = {
     "ix": "ix_%(table_name)s_%(column_0_N_name)s",
@@ -48,12 +53,13 @@ NAMING_CONVENTION = {
     "pk": "pk_%(table_name)s",
 }
 
-# Resultado de una confirmación de pago que queda registrado (la 2.13 escribe la tabla).
+# Resultado de un pago registrado. REFUND_REQUESTED solo está en filas anteriores a la 0003: desde
+# entonces no se cobra una orden que no se pueda pagar.
 PAYMENT_OUTCOMES = ("ACCEPTED", "REFUND_REQUESTED", "REJECTED")
 
-_PAID = ("AWAITING_DISPATCH", "IN_DISPATCH", "DELIVERED", "RETURNED")
-_SHIPPED = ("IN_DISPATCH", "DELIVERED", "RETURNED")
-_DELIVERED = ("DELIVERED", "RETURNED")
+_DELIVERED = ("DELIVERED", "RETURN_PENDING")
+_SHIPPED = ("IN_DISPATCH", "DELIVERY_FAILED", *_DELIVERED, "RETURNED")
+_PAID = ("AWAITING_DISPATCH", *_SHIPPED)
 
 
 def sql_in(column: str, values: tuple[str, ...] | list[str]) -> str:
@@ -82,6 +88,39 @@ def _updated_at() -> Mapped[datetime]:
 
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+
+class TenantRow(Base):
+    """Tenant con su moneda y sus políticas.
+
+    La moneda es definitiva: además del dominio, el trigger ``tenants_currency_is_fixed`` (en la
+    migración 0002) rechaza cualquier UPDATE que la cambie, también uno escrito a mano.
+    """
+
+    __tablename__ = "tenants"
+    __table_args__ = (
+        CheckConstraint("payment_window_minutes > 0", name="payment_window_positive"),
+        CheckConstraint("retract_days > 0", name="retract_days_positive"),
+        CheckConstraint("cart_ttl_minutes > 0", name="cart_ttl_positive"),
+        CheckConstraint(
+            f"max_order_lines BETWEEN 1 AND {PLATFORM_MAX_ORDER_LINES}",
+            name="max_order_lines_within_platform",
+        ),
+        CheckConstraint("low_stock_threshold >= 0", name="low_stock_threshold_not_negative"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    currency: Mapped[str] = _currency()
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    locale: Mapped[str] = mapped_column(String(16), nullable=False)
+    payment_window_minutes: Mapped[int] = mapped_column(nullable=False)
+    retract_days: Mapped[int] = mapped_column(nullable=False)
+    cart_ttl_minutes: Mapped[int] = mapped_column(nullable=False)
+    max_order_lines: Mapped[int | None] = mapped_column()
+    couriers: Mapped[list[str]] = mapped_column(ARRAY(String(80)), nullable=False)
+    low_stock_threshold: Mapped[int] = mapped_column(nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
 
 
 class ProductRow(Base):
@@ -118,6 +157,10 @@ class OrderRow(Base):
             f"NOT {sql_in('status', _PAID)} OR payment_ref IS NOT NULL",
             name="paid_has_payment_ref",
         ),
+        CheckConstraint(
+            "payment_token IS NULL OR status = 'PENDING_PAYMENT'",
+            name="payment_in_progress_only_when_pending",
+        ),
         CheckConstraint("(courier IS NULL) = (tracking_number IS NULL)", name="shipment_complete"),
         CheckConstraint(
             f"NOT {sql_in('status', _SHIPPED)} OR courier IS NOT NULL",
@@ -127,11 +170,34 @@ class OrderRow(Base):
             f"NOT {sql_in('status', _DELIVERED)} OR retract_until IS NOT NULL",
             name="delivered_has_retract_until",
         ),
+        CheckConstraint(
+            sql_in("delivery_failure_reason", [r.value for r in DeliveryFailureReason]),
+            name="valid_delivery_failure_reason",
+        ),
+        CheckConstraint(
+            "status <> 'DELIVERY_FAILED' OR delivery_failure_reason IS NOT NULL",
+            name="failed_delivery_has_reason",
+        ),
+        CheckConstraint(
+            "delivery_failure_reason IS NULL OR status IN ('DELIVERY_FAILED', 'RETURNED')",
+            name="delivery_failure_reason_only_when_failed",
+        ),
+        # Vuelve por un retracto o por una entrega fallida, nunca por los dos.
+        CheckConstraint(
+            "status <> 'RETURNED' OR (retract_until IS NULL) <> (delivery_failure_reason IS NULL)",
+            name="returned_has_one_origin",
+        ),
         # Para el job de vencimiento (2.11): solo las órdenes que esperan pago.
         Index(
             "ix_orders_pending_payment_pay_until",
             "pay_until",
             postgresql_where=text("status = 'PENDING_PAYMENT'"),
+        ),
+        # Para la conciliación: solo las órdenes con un pago en curso.
+        Index(
+            "ix_orders_payment_in_progress",
+            "payment_token",
+            postgresql_where=text("payment_token IS NOT NULL"),
         ),
     )
 
@@ -139,11 +205,13 @@ class OrderRow(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     currency: Mapped[str] = _currency()
     pay_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    payment_token: Mapped[str | None] = mapped_column(String(128))
     payment_ref: Mapped[str | None] = mapped_column(String(128))
     courier: Mapped[str | None] = mapped_column(String(80))
     tracking_number: Mapped[str | None] = mapped_column(String(80))
     retract_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_reason: Mapped[str | None] = mapped_column(String(32))
+    delivery_failure_reason: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 
@@ -212,11 +280,10 @@ class CartItemRow(Base):
 
 
 class PaymentRow(Base):
-    """Cada confirmación de pago recibida, aplicada o no.
+    """Cada pago que la pasarela aprobó o rechazó.
 
     ``payment_ref`` es única en toda la tabla: una confirmación repetida se reconoce y no se
-    aplica dos veces, también cuando el pago se devolvió. Una orden puede tener varias filas
-    (por ejemplo, un pago aceptado y otro duplicado que se devuelve).
+    aplica dos veces.
     """
 
     __tablename__ = "payments"
@@ -232,6 +299,49 @@ class PaymentRow(Base):
     currency: Mapped[str] = _currency()
     outcome: Mapped[str] = mapped_column(String(32), nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class PaymentTransactionRow(Base):
+    """Transacción que la tienda creó en la pasarela, guardada antes de entregar el token.
+
+    ``payment_ref`` se anota al registrar su pago, en la misma transacción.
+    """
+
+    __tablename__ = "payment_transactions"
+    __table_args__ = (CheckConstraint("amount >= 0", name="amount_not_negative"),)
+
+    token: Mapped[str] = mapped_column(String(128), primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id"), nullable=False, index=True)
+    amount: Mapped[Decimal] = _money()
+    currency: Mapped[str] = _currency()
+    payment_ref: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SimulatedWebpayRow(Base):
+    """Lo que sabe la pasarela simulada; la tienda nunca lee esta tabla.
+
+    Hace de base de datos de otra empresa: ``SimulatedWebpay`` la escribe en transacciones
+    propias, así un cobro queda hecho aunque la tienda falle al registrarlo. Por eso tampoco tiene
+    clave foránea a ``orders``.
+    """
+
+    __tablename__ = "simulated_webpay_transactions"
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="amount_not_negative"),
+        CheckConstraint(
+            "committed_at IS NULL OR approved IS NOT NULL", name="committed_has_answer"
+        ),
+    )
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    buy_order: Mapped[str] = mapped_column(String(64), nullable=False)
+    amount: Mapped[Decimal] = _money()
+    currency: Mapped[str] = _currency()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved: Mapped[bool | None] = mapped_column()
+    committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
 
 

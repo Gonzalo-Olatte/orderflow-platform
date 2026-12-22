@@ -4,12 +4,14 @@ from dataclasses import dataclass
 
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.errors import (
+    CurrencyMismatchError,
     InsufficientStockError,
     InvalidProductError,
     InvalidQuantityError,
     InvalidStockOperationError,
 )
 from orders_inventory.domain.events import ProductPriceChanged, StockAdjusted
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Money, Quantity, Sku, has_control_characters
 
 _MAX_NAME_LENGTH = 120
@@ -92,6 +94,9 @@ class Product(AggregateRoot):
     retiro y despacho de una reserva. Las reservas y liberaciones no cambian ``on_hand`` y
     quedan reflejadas en los eventos de la orden. Un cambio de precio registra
     ``ProductPriceChanged``.
+
+    El constructor reconstruye un producto existente; ``Product.create`` da de alta uno nuevo y
+    exige la moneda del tenant. Desde entonces el producto conserva siempre su moneda.
     """
 
     __slots__ = ("_name", "_price", "_sku", "_stock")
@@ -102,6 +107,11 @@ class Product(AggregateRoot):
         self._name = self._validate_name(name)
         self._price = price
         self._stock = stock if stock is not None else Stock.empty()
+
+    @classmethod
+    def create(cls, tenant: Tenant, sku: Sku, name: str, price: Money) -> "Product":
+        tenant.require_own_currency(price)
+        return cls(sku, name, price)
 
     @staticmethod
     def _validate_name(name: str) -> str:
@@ -144,9 +154,13 @@ class Product(AggregateRoot):
     def change_price(self, price: Money) -> None:
         """Fija un precio nuevo; repetir el precio actual no hace nada.
 
-        El dominio admite otra moneda (el carrito sabe avisarlo); la regla de una sola moneda
-        por tenant llegará con el tenant. El caso de uso ``change_price`` conserva la moneda.
+        Un producto nunca cambia de moneda: un precio en otra se rechaza.
         """
+        if price.currency != self._price.currency:
+            raise CurrencyMismatchError(
+                f"El producto {self._sku} se vende en {self._price.currency}: "
+                f"no puede pasar a {price.currency}"
+            )
         if price == self._price:
             return
         previous, self._price = self._price, price

@@ -38,6 +38,18 @@ class InvalidStockOperationError(DomainError):
     """La operación dejaría el stock en un estado inconsistente."""
 
 
+class InvalidTenantError(DomainError):
+    """El identificador o alguna política del tenant no es válida."""
+
+
+class TenantNotFoundError(DomainError):
+    """Se referencia un tenant que no existe."""
+
+
+class TenantAlreadyExistsError(DomainError):
+    """Ya hay un tenant con ese identificador; su moneda quedó fija al crearlo."""
+
+
 class InvalidOrderError(DomainError):
     """La orden o alguna de sus líneas no es válida."""
 
@@ -89,4 +101,12 @@ class CartNotFoundError(DomainError):
 
 
 class PaymentConflictError(DomainError):
-    """La referencia de pago ya está registrada para otra orden."""
+    """La transacción es de otra orden, o el cliente ya la respondió."""
+
+
+class PaymentMismatchError(DomainError):
+    """La pasarela informó un pago que no es el que la tienda creó: hay que revisarlo a mano."""
+
+
+class PaymentInProgressError(DomainError):
+    """La orden tiene un pago en curso: hasta conocer su resultado no se paga, cancela ni vence."""

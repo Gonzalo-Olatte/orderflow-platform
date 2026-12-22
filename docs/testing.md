@@ -15,7 +15,9 @@ Ningún cambio entra a `development`, ni se promueve `development` → `QA` → 
 | Pytest unitario                        | Todas las pruebas `unit` en verde.                                  |
 | Pytest unitario + integración          | Todas las pruebas en verde contra servicios reales.                 |
 | Cobertura                              | **100%** de líneas y ramas (`--cov-branch`, `fail_under = 100`).    |
-| Mutation testing del dominio           | Ningún mutante de `orders_inventory.domain` sobrevive.              |
+| Mutation testing del dominio           | Ningún mutante del dominio de los dos servicios sobrevive.          |
+| Extremo a extremo                      | Las pruebas de `e2e/` en verde con los procesos reales de ambos servicios. |
+| Seguridad                              | Sin vulnerabilidades conocidas altas con corrección, y todos los ataques en verde ([`security.md`](security.md)). |
 | Frontend (cuando exista)               | `ng test` headless con 100% de cobertura y `ng build`.              |
 
 El check agregador `CI` falla si falla cualquier job; es el que exige la protección de ramas.
@@ -26,6 +28,8 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
 |---------------|----------------------|---------------------------------------------------------------------|
 | `unit`        | `tests/unit/`        | En memoria, sin red ni base de datos. Dominio y casos de uso.       |
 | `integration` | `tests/integration/` | Contra PostgreSQL, MongoDB y RabbitMQ reales (adaptadores, API).    |
+| `e2e`         | `e2e/tests/`         | Los dos servicios juntos, cada uno en sus procesos reales.          |
+| `security`    | `e2e/tests/security/` | Ataques a esos mismos procesos.                                    |
 
 - El marcador se asigna solo según la carpeta (`tests/conftest.py`). Un test fuera de esas dos
   carpetas detiene la ejecución.
@@ -40,6 +44,25 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
   admite la librería estándar (`sys.stdlib_module_names`) y el propio dominio: cualquier
   dependencia nueva de terceros también rompe la prueba. Los imports relativos están prohibidos en
   el dominio, para que ningún import escape de esas dos listas.
+
+- **Caídas de la base y del broker** (`audit-catalog/tests/integration/test_consumer.py`): el
+  consumidor se conecta a través de un proxy TCP que la prueba corta y restablece, al arrancar y en
+  marcha. Al volver el servicio, cada evento debe quedar registrado exactamente una vez; si MongoDB
+  no vuelve antes de agotar los reintentos, el evento debe quedar en la cola `.dead` con su causa.
+- **Contrato de eventos** (`audit-catalog/tests/unit/contracts/`): los tipos que registra
+  audit-catalog son los que publica orders-inventory; agregar uno en un solo lado falla.
+
+- **Extremo a extremo** (`e2e/`, `make e2e`): proyecto uv aparte que levanta los cuatro procesos
+  reales (API y relay de orders-inventory, consumidor y API de audit-catalog) sobre la
+  infraestructura de `docker-compose.yml`, cada uno con el intérprete de su servicio. Cada prueba usa
+  su propia base de PostgreSQL (migrada con Alembic), su base de MongoDB, su exchange y su cola, y
+  los borra al terminar. Crea y cancela una orden por HTTP y espera que la línea de tiempo de
+  audit-catalog sea exactamente lo que orders-inventory dejó en su outbox para esa orden (ids, tipos,
+  orden, `correlation_id` y payload), sin duplicados aunque el cliente reintente con la misma
+  `Idempotency-Key`. Una segunda prueba corta, con proxies TCP, PostgreSQL de la API (responde 500 sin
+  crear nada), PostgreSQL del relay, RabbitMQ y MongoDB: la orden se crea y cancela igual, los
+  eventos esperan en el outbox, la auditoría responde 503 mientras MongoDB no está, y al volver todo
+  la línea de tiempo se completa sin pérdidas ni duplicados y sin que se caiga ningún proceso. No mide cobertura: no tiene código propio.
 
 Más adelante se suma, dentro del marcador `integration`:
 
@@ -61,7 +84,7 @@ Para el dominio, donde viven las reglas de stock y órdenes, se exige además qu
 sobreviva**.
 
 - Herramienta: [mutmut](https://github.com/boxed/mutmut) 3, configurada en `[tool.mutmut]` del
-  `pyproject.toml` de `orders-inventory`. Solo muta `src/orders_inventory/domain/` y solo ejecuta
+  `pyproject.toml` de cada servicio. Solo muta `src/<paquete>/domain/` y solo ejecuta
   `tests/unit/domain/`, sin cobertura.
 - mutmut cambia el código de a un punto por vez (invierte condiciones, cambia operadores, borra
   argumentos, altera textos) y corre las pruebas que tocan esa función. Si ninguna falla, el
@@ -69,7 +92,7 @@ sobreviva**.
 - `scripts/check-mutation.sh` corre mutmut y **falla si queda cualquier mutante sin matar**
   (sobreviviente, timeout, sospechoso o sin pruebas). `mutmut run` termina con código 0 aunque
   sobrevivan mutantes, por eso el script decide con `mutmut results`.
-- Corre en CI en el job `Mutation testing · dominio`, que el check `CI` exige.
+- Corre en CI en el job `Mutation testing · dominio`, una vez por servicio, que el check `CI` exige.
 - Los mensajes de los errores de dominio se tratan como contrato, porque la API los devolverá al
   cliente en sus respuestas de error. Por eso las pruebas los comparan completos
   (`tests/unit/domain/helpers.py`, `raises_exactly`), y así mueren también los mutantes que
@@ -89,7 +112,8 @@ sobreviva**.
     ya no reserva stock); la comprobación se separó en `_check_reservation` y solo la usan los
     servicios que liberan o consumen una reserva.
 
-Resultado al cierre del Sprint 2: 880 mutantes, 880 muertos (menos de un minuto en Linux). El job de
+Resultado al cierre del Sprint 2, en orders-inventory: 880 mutantes, 880 muertos (menos de un
+minuto en Linux). El job de
 CI falla si sobrevive uno solo, así que el número vigente está en su última corrida.
 
 En Windows mutmut funciona de forma nativa, pero al correr en paralelo puede marcar como timeout
@@ -103,6 +127,7 @@ make test              # gate completo: unit + integración con cobertura 100%
 make test-unit         # rápido, sin servicios ni cobertura
 make test-integration  # solo pruebas contra los servicios reales
 make mutation          # mutation testing del dominio; falla si sobrevive un mutante
+make security          # vulnerabilidades conocidas y ataques a los servicios reales
 ```
 
 `make` carga `.env`, así que las pruebas usan los mismos puertos y credenciales que `docker compose`.

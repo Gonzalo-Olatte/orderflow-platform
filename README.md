@@ -15,6 +15,7 @@ orderflow-platform/
 ├── backend/                Servicios del backend (uno por proyecto Python)
 │   ├── orders-inventory/   Núcleo transaccional · FastAPI + PostgreSQL
 │   └── audit-catalog/      Auditoría y catálogo · FastAPI + MongoDB
+├── e2e/                    Prueba de extremo a extremo de los dos servicios juntos
 ├── frontend/               Panel web · Angular + TypeScript
 ├── docs/
 │   └── adr/                Decisiones de arquitectura
@@ -28,7 +29,7 @@ orderflow-platform/
 | Componente | Responsabilidad |
 |------------|-----------------|
 | [`backend/orders-inventory`](backend/orders-inventory) | Stock, órdenes con `Idempotency-Key`, reservas con bloqueo transaccional y eventos de dominio. |
-| [`backend/audit-catalog`](backend/audit-catalog) | Consumo idempotente de eventos, línea de tiempo de auditoría y catálogo con atributos dinámicos. |
+| [`backend/audit-catalog`](backend/audit-catalog) | Consumo idempotente de eventos, línea de tiempo de auditoría, catálogo con atributos dinámicos y marca de cada tenant. |
 | [`frontend`](frontend) | Catálogo con stock, gestión de órdenes y línea de tiempo de auditoría. |
 | [`docs/adr`](docs/adr) | Registro de decisiones de arquitectura. |
 
@@ -70,17 +71,22 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 |-------------------------|--------------------------------------------------------------------------|
 | `make up`               | Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy.     |
 | `make down`             | Detiene la infraestructura (los volúmenes se conservan).                 |
-| `make migrate`          | Aplica las migraciones de PostgreSQL a la base configurada en `.env`.    |
+| `make migrate`          | Aplica las migraciones de PostgreSQL a la base configurada en `.env` y crea el tenant si falta. |
 | `make seed`             | Carga productos y stock de ejemplo (repetible; requiere `make migrate`). |
 | `make api`              | Levanta la API en <http://localhost:8000/docs> (requiere `make migrate`). |
+| `make audit-api`        | Levanta la API de audit-catalog en <http://localhost:8001/docs>.         |
+| `make consume`          | Registra en MongoDB los eventos que llegan a RabbitMQ, una sola vez cada uno. |
 | `make relay`            | Publica en RabbitMQ los eventos pendientes del outbox.                   |
 | `make expire`           | Vence las órdenes impagas y libera su stock (admite varias instancias).  |
-| `make lint`             | Ruff (lint y formato) y mypy en cada servicio.                           |
+| `make reconcile`        | Termina los pagos que quedaron a medias (varias instancias).             |
+| `make lint`             | Ruff (lint y formato) y mypy en cada servicio y en `e2e/`.               |
 | `make format`           | Aplica las correcciones automáticas de Ruff y formatea el código.        |
 | `make test`             | Gate completo: unit + integración con cobertura 100% (requiere `make up`). |
 | `make test-unit`        | Solo pruebas unitarias en memoria.                                       |
 | `make test-integration` | Solo pruebas contra los servicios reales (requiere `make up`).           |
-| `make mutation`         | Mutation testing del dominio de orders-inventory; falla si sobrevive un mutante. |
+| `make e2e`              | Crea y cancela una orden con los procesos reales de ambos servicios y verifica su línea de tiempo, también con PostgreSQL, RabbitMQ y MongoDB caídos (requiere `make up`). |
+| `make security`         | Vulnerabilidades conocidas y ataques a los servicios reales, con un resumen por categoría ([`docs/security.md`](docs/security.md); requiere `make up`). |
+| `make mutation`         | Mutation testing del dominio de cada servicio; falla si sobrevive un mutante. |
 
 `make` sin argumentos muestra esta lista. Cada comando se detiene en el primer servicio que falla.
 
@@ -110,12 +116,29 @@ Los comandos de `make` cargan `.env`. Sin `make` (por ejemplo, en Windows), lo m
 `backend/orders-inventory`:
 
 ```bash
-uv run --env-file ../../.env alembic upgrade head            # make migrate
+uv run --env-file ../../.env alembic upgrade head            # make migrate, paso 1
+uv run --env-file ../../.env orders-inventory-tenant         # make migrate, paso 2
 uv run --env-file ../../.env orders-inventory-seed           # make seed
 uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory  # make api
 uv run --env-file ../../.env orders-inventory-relay          # make relay
 uv run --env-file ../../.env orders-inventory-expirer        # make expire
+uv run --env-file ../../.env orders-inventory-reconciler     # make reconcile
 ```
+
+Y desde `backend/audit-catalog`:
+
+```bash
+uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001  # make audit-api
+uv run --env-file ../../.env audit-catalog-consumer          # make consume
+```
+
+Y desde `e2e/` (levanta por su cuenta los procesos de ambos servicios):
+
+```bash
+uv run --env-file ../.env pytest -m e2e                      # make e2e
+```
+
+Y desde la raíz, en Git Bash: `bash scripts/security.sh` (`make security`).
 
 Un valor con `#`, `$` o espacios va entre comillas simples en `.env`: `POSTGRES_PASSWORD='a#b$c'`.
 
@@ -133,7 +156,7 @@ docker compose down           # detiene (añade -v para borrar los volúmenes)
 | Servicio   | Imagen                            | Puerto (`.env`)                                  | Uso                                  |
 |------------|-----------------------------------|--------------------------------------------------|--------------------------------------|
 | PostgreSQL | `postgres:17-alpine`              | `POSTGRES_PORT` (5432)                           | Stock y órdenes (`orders-inventory`) |
-| MongoDB    | `mongo:8.0`                       | `MONGO_PORT` (27017)                             | Auditoría y catálogo (`audit-catalog`) |
+| MongoDB    | `mongo:8.0`                       | `MONGO_PORT` (27017)                             | Auditoría, catálogo y marcas (`audit-catalog`) |
 | RabbitMQ   | `rabbitmq:4.1-management-alpine`  | `RABBITMQ_PORT` (5672), `RABBITMQ_MANAGEMENT_PORT` (15672) | Eventos de dominio           |
 
 Panel de gestión de RabbitMQ: <http://localhost:15672> (usuario y contraseña de `.env`).

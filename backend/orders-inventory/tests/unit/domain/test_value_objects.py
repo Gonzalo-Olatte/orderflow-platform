@@ -200,6 +200,16 @@ class TestMoney:
     def test_add_same_currency(self):
         assert Money.of("1.50", "USD") + Money.of("2.25", "USD") == Money.of("3.75", "USD")
 
+    def test_compares_amounts_of_the_same_currency(self):
+        low, high = Money.of("1.50", "USD"), Money.of("2", "USD")
+        assert low < high
+        assert not high < low
+        assert not low < Money.of("1.50", "USD")
+
+    def test_comparing_different_currencies_fails(self):
+        with raises_exactly(CurrencyMismatchError, "No se pueden operar USD y CLP"):
+            assert Money.of("1", "USD") < Money.of("900", "CLP")
+
     def test_add_different_currency_fails(self):
         with raises_exactly(CurrencyMismatchError, "No se pueden operar USD y EUR"):
             Money.of("1", "USD") + Money.of("1", "EUR")

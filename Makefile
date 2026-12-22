@@ -9,7 +9,7 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api relay expire lint format test test-unit test-integration mutation
+.PHONY: help up down migrate seed api audit-api consume relay expire reconcile verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e security mutation
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -20,8 +20,8 @@ up: ## Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy
 down: ## Detiene la infraestructura (los volúmenes se conservan)
 	docker compose down
 
-migrate: ## Aplica las migraciones de orders-inventory a la base configurada en .env (POSTGRES_*)
-	cd backend/orders-inventory && uv run alembic upgrade head
+migrate: ## Aplica las migraciones de orders-inventory y crea el tenant si falta (base de .env, POSTGRES_*)
+	cd backend/orders-inventory && uv run alembic upgrade head && uv run orders-inventory-tenant
 
 seed: ## Carga productos y stock de ejemplo en orders-inventory (repetible; requiere make migrate)
 	cd backend/orders-inventory && uv run orders-inventory-seed
@@ -29,22 +29,43 @@ seed: ## Carga productos y stock de ejemplo en orders-inventory (repetible; requ
 api: ## Levanta la API de orders-inventory en http://localhost:8000/docs (Ctrl+C para detener)
 	cd backend/orders-inventory && uv run uvicorn orders_inventory.infrastructure.api.app:create_app --factory
 
+audit-api: ## Levanta la API de audit-catalog en http://localhost:8001/docs (Ctrl+C para detener)
+	cd backend/audit-catalog && uv run uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001 --ws-max-size 16384
+
+consume: ## Registra en MongoDB los eventos que llegan a RabbitMQ (Ctrl+C para detener)
+	cd backend/audit-catalog && uv run audit-catalog-consumer
+
 relay: ## Publica en RabbitMQ los eventos del outbox de orders-inventory (Ctrl+C para detener)
 	cd backend/orders-inventory && uv run orders-inventory-relay
 
 expire: ## Vence las órdenes impagas de orders-inventory y libera su stock (Ctrl+C para detener)
 	cd backend/orders-inventory && uv run orders-inventory-expirer
 
-lint: ## Ruff (lint y formato) y mypy en cada servicio
-	@set -e; for svc in $(BACKEND); do \
+reconcile: ## Registra los cobros de la pasarela que orders-inventory no alcanzó a guardar (Ctrl+C para detener)
+	cd backend/orders-inventory && uv run orders-inventory-reconciler
+
+verify-catalog: ## Recorre el catálogo de audit-catalog: CRUD, tipos y MongoDB/RabbitMQ caídos
+	docker compose up -d --wait
+	cd backend/audit-catalog && uv run python -m scripts.verify_catalog
+
+verify-brand: ## Recorre la marca por tenant: valores por defecto, validación y MongoDB/RabbitMQ caídos
+	docker compose up -d --wait
+	cd backend/audit-catalog && uv run python -m scripts.verify_brand
+
+verify-live: ## Recorre /ws de audit-catalog: protocolo, carrito, dos instancias, reanudación, caídas
+	docker compose up -d --wait
+	cd backend/audit-catalog && uv run python -m scripts.verify_live
+
+lint: ## Ruff (lint y formato) y mypy en cada servicio y en las pruebas de extremo a extremo
+	@set -e; for svc in $(BACKEND) e2e; do \
 		echo "==> $$svc"; \
-		(cd $$svc && uv run ruff check . && uv run ruff format --check . && uv run mypy); \
+		(cd $$svc && uv run --no-env-file ruff check . && uv run --no-env-file ruff format --check . && uv run --no-env-file mypy); \
 	done
 
 format: ## Aplica las correcciones automáticas de Ruff y formatea el código
-	@set -e; for svc in $(BACKEND); do \
+	@set -e; for svc in $(BACKEND) e2e; do \
 		echo "==> $$svc"; \
-		(cd $$svc && uv run ruff check --fix . && uv run ruff format .); \
+		(cd $$svc && uv run --no-env-file ruff check --fix . && uv run --no-env-file ruff format .); \
 	done
 
 test: ## Gate completo: unit + integración con cobertura 100% (requiere make up)
@@ -65,5 +86,14 @@ test-integration: ## Solo pruebas contra los servicios reales (requiere make up)
 		(cd $$svc && uv run pytest -m integration --no-cov); \
 	done
 
-mutation: ## Mutation testing del dominio de orders-inventory (falla si sobrevive un mutante)
-	bash scripts/check-mutation.sh backend/orders-inventory
+e2e: ## De punta a punta: línea de tiempo con caídas y avisos en vivo, con vencimiento (requiere make up)
+	cd e2e && $(if $(wildcard .env),UV_ENV_FILE=../.env) uv run pytest -m e2e
+
+security: ## Vulnerabilidades conocidas y ataques a los servicios reales, con resumen (requiere make up)
+	bash scripts/security.sh
+
+mutation: ## Mutation testing del dominio de cada servicio (falla si sobrevive un mutante)
+	@set -e; for svc in $(BACKEND); do \
+		echo "==> $$svc"; \
+		bash scripts/check-mutation.sh $$svc; \
+	done

@@ -14,14 +14,15 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, create_engine
 
+from orders_inventory.application.outbox_relay import relay_outbox
 from orders_inventory.application.use_cases.orders import (
     create_order,
     expire_unpaid_orders,
@@ -31,10 +32,16 @@ from orders_inventory.domain.order import CancelReason, OrderId, OrderPolicy, Or
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure import expiration
+from orders_inventory.infrastructure.messaging.publisher import RabbitMqPublisher
+from orders_inventory.infrastructure.persistence.outbox import SqlOutbox
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.integration.locks import hold_product, wait_for_product_queue
 from tests.integration.test_create_order import clock, order, stock
+from tests.integration.test_outbox_relay import broker, pending, publisher
 from tests.integration.test_sql_unit_of_work import read_outbox
 from tests.unit.infrastructure.messaging.test_relay_process import CountingStop
+
+__all__ = ["broker", "publisher"]  # fixtures compartidas
 
 POLICY = OrderPolicy()
 OVERDUE = 24
@@ -42,7 +49,7 @@ UNITS = 2
 KEEPER_UNITS = 5
 ON_HAND = 100
 RUN_SECONDS = 60
-DUE_IN_SECONDS = 8
+SKU = "TSH-001"
 
 
 def expire(engine: Engine, batch_size: int = 100) -> tuple[str, ...]:
@@ -67,6 +74,9 @@ class Expirer:
     process: subprocess.Popen[bytes]
     log: Path
 
+    def assert_alive(self) -> None:
+        assert self.process.poll() is None, self.log.read_text(encoding="utf-8", errors="replace")
+
 
 class Shop:
     def __init__(self, engine: Engine, overdue: list[str], keeper: str) -> None:
@@ -75,9 +85,10 @@ class Shop:
         self.keeper = keeper
 
 
-def open_shop(clean_engine: Engine, created_at: Callable[[], datetime]) -> Shop:
-    """24 órdenes creadas con ``created_at`` y una vigente que debe conservar su reserva."""
-    tshirt = Sku("TSH-001")
+@pytest.fixture
+def shop(clean_engine: Engine) -> Shop:
+    """24 órdenes ya vencidas y una vigente que debe conservar su reserva."""
+    tshirt = Sku(SKU)
     with SqlAlchemyUnitOfWork(clean_engine) as uow:
         uow.products.add(
             Product(
@@ -87,27 +98,21 @@ def open_shop(clean_engine: Engine, created_at: Callable[[], datetime]) -> Shop:
         uow.commit()
     overdue = [
         create_order(
-            SqlAlchemyUnitOfWork(clean_engine), order(("TSH-001", UNITS)), POLICY, created_at
+            SqlAlchemyUnitOfWork(clean_engine), order((SKU, UNITS)), POLICY, clock
         ).order_id
         for _ in range(OVERDUE)
     ]
     keeper = create_order(
-        SqlAlchemyUnitOfWork(clean_engine), order(("TSH-001", KEEPER_UNITS)), POLICY, utc_now
+        SqlAlchemyUnitOfWork(clean_engine), order((SKU, KEEPER_UNITS)), POLICY, utc_now
     ).order_id
-    assert stock(clean_engine)["TSH-001"] == (ON_HAND, OVERDUE * UNITS + KEEPER_UNITS)
+    assert stock(clean_engine)[SKU] == (ON_HAND, OVERDUE * UNITS + KEEPER_UNITS)
     return Shop(clean_engine, overdue, keeper)
-
-
-@pytest.fixture
-def shop(clean_engine: Engine) -> Shop:
-    """Las 24 órdenes se crearon el 8-dic: ya están vencidas."""
-    return open_shop(clean_engine, clock)
 
 
 def assert_expired_exactly_once(shop: Shop, expired: list[str]) -> None:
     assert len(expired) == len(set(expired)), "una orden se venció más de una vez"
     assert sorted(expired) == sorted(shop.overdue)
-    assert stock(shop.engine)["TSH-001"] == (ON_HAND, KEEPER_UNITS)
+    assert stock(shop.engine)[SKU] == (ON_HAND, KEEPER_UNITS)
     assert cancelled_events(shop.engine) == Counter(dict.fromkeys(shop.overdue, 1))
     assert status(shop.engine, shop.overdue[0]) == (
         OrderStatus.CANCELLED,
@@ -125,7 +130,8 @@ def test_one_pass_expires_the_overdue_orders_and_keeps_the_rest(shop):
 
 def test_an_order_locked_by_another_transaction_is_skipped_without_waiting(shop):
     """SKIP LOCKED: mientras otra transacción tiene bloqueada una orden, el job sigue con las
-    demás en vez de esperarla; la vence en la pasada siguiente."""
+    demás en vez de esperarla (esperar daría error por ``lock_timeout``); la vence en la pasada
+    siguiente."""
     held = shop.overdue[0]
     locked, release = threading.Event(), threading.Event()
 
@@ -139,53 +145,51 @@ def test_an_order_locked_by_another_transaction_is_skipped_without_waiting(shop)
     holder.start()
     try:
         assert locked.wait(timeout=10)
-        started = time.monotonic()
         first = expire(shop.engine)
-        elapsed = time.monotonic() - started
     finally:
         release.set()
         holder.join(timeout=10)
 
     assert held not in first
     assert len(first) == OVERDUE - 1
-    assert elapsed < 5, f"la pasada esperó el bloqueo ({elapsed:.1f} s)"
     assert expire(shop.engine) == (held,)
     assert_expired_exactly_once(shop, [*first, held])
 
 
 def test_two_parallel_workers_never_expire_the_same_order(shop):
-    """Dos workers con lotes chicos compiten por las mismas órdenes vencidas."""
-    start = threading.Barrier(2)
-    by_worker: dict[str, list[str]] = {"A": [], "B": []}
-    errors: list[str] = []
+    """Dos workers con lotes chicos compiten por las mismas órdenes vencidas.
 
-    def worker(name: str) -> None:
-        try:
-            start.wait(timeout=10)
-            while batch := expire(shop.engine, batch_size=2):
-                by_worker[name].extend(batch)
-        except Exception as error:
-            errors.append(repr(error))
+    Cada uno toma su lote y espera el producto, que se suelta cuando ambos están en la cola. Usan
+    un motor sin ``lock_timeout``: esperar al otro worker no es un error.
+    """
+    engine = create_engine(shop.engine.url, hide_parameters=True)
+    workers: list[Future[list[str]]] = []
 
-    threads = [threading.Thread(target=worker, args=(name,)) for name in by_worker]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=RUN_SECONDS)
+    def drain() -> list[str]:
+        expired: list[str] = []
+        while batch := expire(engine, batch_size=2):
+            expired.extend(batch)
+        return expired
 
-    assert errors == []
-    assert by_worker["A"]
-    assert by_worker["B"]
-    assert not set(by_worker["A"]) & set(by_worker["B"])
-    assert_expired_exactly_once(shop, by_worker["A"] + by_worker["B"])
+    def both_waiting(queue: Counter[str]) -> bool:
+        for worker in workers:
+            if worker.done():
+                worker.result()  # si falló, su error detiene la prueba aquí
+        return queue.total() == 2
 
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            with hold_product(shop.engine, SKU):
+                workers.extend(executor.submit(drain) for _ in range(2))
+                wait_for_product_queue(shop.engine, both_waiting, RUN_SECONDS)
+            first, second = (worker.result(timeout=RUN_SECONDS) for worker in workers)
+    finally:
+        engine.dispose()
 
-@pytest.fixture
-def due_soon(clean_engine: Engine) -> Shop:
-    """Las 24 órdenes vencen todas juntas en DUE_IN_SECONDS, con los procesos ya corriendo."""
-    due_at = utc_now() + timedelta(seconds=DUE_IN_SECONDS)
-    created = due_at - POLICY.payment_window
-    return open_shop(clean_engine, lambda: created)
+    assert first
+    assert second
+    assert not set(first) & set(second)
+    assert_expired_exactly_once(shop, first + second)
 
 
 @pytest.fixture
@@ -206,59 +210,75 @@ def expirer_env(clean_engine: Engine) -> dict[str, str]:
 
 
 @pytest.fixture
-def expirer_processes(
-    due_soon: Shop, expirer_env: dict[str, str], tmp_path: Path
-) -> Iterator[list[Expirer]]:
-    """Cada proceso escribe sus logs JSON en un archivo (un pipe sin leer lo bloquearía)."""
+def start_expirer(
+    expirer_env: dict[str, str], tmp_path: Path
+) -> Iterator[Callable[[str], Expirer]]:
+    """Lanza procesos del job, cada uno con su nombre en PostgreSQL y sus logs JSON en un archivo
+    (un pipe sin leer lo bloquearía). Al terminar la prueba no queda ninguno vivo."""
     command = [
         sys.executable,
         "-c",
         "from orders_inventory.infrastructure.expiration import main; main()",
     ]
     expirers: list[Expirer] = []
-    try:
-        for number in range(2):
-            log = tmp_path / f"expirer-{number}.log"
-            with log.open("w", encoding="utf-8") as output:
-                process = subprocess.Popen(
-                    command, env=expirer_env, stdout=output, stderr=subprocess.STDOUT
-                )
-            expirers.append(Expirer(process, log))
-        yield expirers
-    finally:
-        for expirer in expirers:
-            if expirer.process.poll() is None:
-                expirer.process.kill()
-            expirer.process.wait(timeout=10)
+
+    def start(name: str) -> Expirer:
+        log = tmp_path / f"{name}.log"
+        with log.open("w", encoding="utf-8") as output:
+            process = subprocess.Popen(
+                command,
+                env={**expirer_env, "PGAPPNAME": name},
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        expirers.append(Expirer(process, log))
+        return expirers[-1]
+
+    yield start
+    for expirer in expirers:
+        expirer.process.kill()
+        expirer.process.wait(timeout=10)
 
 
-def expired_by(output: str) -> list[str]:
+def expired_by(expirer: Expirer) -> list[str]:
+    """Los ids que el proceso registró como vencidos, sin contar una línea a medio escribir."""
     ids: list[str] = []
-    for line in output.splitlines():
+    for line in expirer.log.read_bytes().splitlines(keepends=True):
+        if not line.endswith(b"\n"):
+            break
         record: dict[str, Any] = json.loads(line)
         if record["message"] == "orders.expiration.run":
             ids.extend(record["expired_order_ids"])
     return ids
 
 
-def test_two_expirer_processes_share_the_work_without_duplicates(due_soon, expirer_processes):
+def test_two_expirer_processes_share_the_work_without_duplicates(shop, start_expirer):
     """Dos procesos reales del job (como dos réplicas) contra la misma base.
 
-    Las órdenes vencen todas a la vez cuando ambos procesos ya están haciendo pasadas, así
-    que compiten por el mismo lote desde el primer momento.
+    El job toma sus órdenes y después bloquea el producto. La prueba lo retiene hasta que ambos
+    procesos lo esperan, cada uno con su propio lote ya tomado: así los dos vencen órdenes sin
+    depender de cuál arranca primero.
     """
-    shop = due_soon
-    deadline = time.monotonic() + RUN_SECONDS
-    while stock(shop.engine)["TSH-001"] != (ON_HAND, KEEPER_UNITS):
-        assert time.monotonic() < deadline, "los procesos no vencieron las órdenes a tiempo"
-        assert all(expirer.process.poll() is None for expirer in expirer_processes)
-        time.sleep(0.2)
-    for expirer in expirer_processes:
-        expirer.process.kill()
-        expirer.process.wait(timeout=10)
-    outputs = [expirer.log.read_text(encoding="utf-8") for expirer in expirer_processes]
+    names = ("expirer-0", "expirer-1")
+    with hold_product(shop.engine, SKU):
+        expirers = [start_expirer(name) for name in names]
 
-    first, second = (expired_by(output) for output in outputs)
+        def both_waiting(queue: Counter[str]) -> bool:
+            for expirer in expirers:
+                expirer.assert_alive()
+            return queue == dict.fromkeys(names, 1)
+
+        wait_for_product_queue(shop.engine, both_waiting, RUN_SECONDS)
+
+    # Cada proceso registra su lote después de confirmarlo: se espera el registro, no el stock.
+    deadline = time.monotonic() + RUN_SECONDS
+    while sum(len(expired_by(expirer)) for expirer in expirers) < OVERDUE:
+        assert time.monotonic() < deadline, "los procesos no vencieron las órdenes a tiempo"
+        for expirer in expirers:
+            expirer.assert_alive()
+        time.sleep(0.05)
+
+    first, second = (expired_by(expirer) for expirer in expirers)
     assert first, "el primer proceso no venció ninguna orden"
     assert second, "el segundo proceso no venció ninguna orden"
     assert not set(first) & set(second)
@@ -277,5 +297,20 @@ def test_the_job_survives_an_unreachable_database(shop, caplog):
     )
 
     assert caplog.messages.count("orders.expiration.database_unavailable") == 1
-    assert stock(shop.engine)["TSH-001"] == (ON_HAND, KEEPER_UNITS)
+    assert stock(shop.engine)[SKU] == (ON_HAND, KEEPER_UNITS)
+    assert cancelled_events(shop.engine) == Counter(dict.fromkeys(shop.overdue, 1))
+
+
+def test_with_rabbitmq_down_the_orders_expire_and_their_events_wait(shop, broker, publisher):
+    down = RabbitMqPublisher(replace(broker.settings, port=1), timeout=2)
+    try:
+        assert len(expire(shop.engine)) == OVERDUE
+        assert relay_outbox(SqlOutbox(shop.engine), down) == 0
+    finally:
+        down.close()
+    waiting = len(pending(shop.engine))
+    assert waiting >= OVERDUE
+
+    assert relay_outbox(SqlOutbox(shop.engine), publisher) == waiting
+    assert pending(shop.engine) == []
     assert cancelled_events(shop.engine) == Counter(dict.fromkeys(shop.overdue, 1))

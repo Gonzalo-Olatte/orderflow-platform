@@ -14,6 +14,7 @@ from orders_inventory.application.use_cases.products import (
     list_products,
 )
 from orders_inventory.domain.errors import (
+    CurrencyMismatchError,
     InsufficientStockError,
     InvalidMoneyError,
     InvalidQuantityError,
@@ -22,10 +23,12 @@ from orders_inventory.domain.errors import (
     ProductNotFoundError,
 )
 from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure.persistence.mappers import product_values
 from tests.unit.application.fakes import InMemoryStore, InMemoryUnitOfWork
 
+TENANT = Tenant("CLP")
 TSHIRT = Sku("TSH-001")
 POLERA = ProductView(
     sku="TSH-001",
@@ -63,7 +66,7 @@ class TestCreateProduct:
             sku="MUG-002", name=" Taza ", price="4990.4", currency="clp", initial_stock=10
         )
 
-        view = create_product(uow, command)
+        view = create_product(uow, command, TENANT)
 
         assert view == ProductView(
             sku="MUG-002",
@@ -85,7 +88,7 @@ class TestCreateProduct:
     def test_without_initial_stock_there_is_no_adjustment(self, uow, store):
         command = CreateProduct(sku="MUG-002", name="Taza", price="4990", currency="CLP")
 
-        view = create_product(uow, command)
+        view = create_product(uow, command, TENANT)
 
         assert (view.on_hand, view.available) == (0, 0)
         assert Sku("MUG-002") in store.products
@@ -97,7 +100,7 @@ class TestCreateProduct:
         )
 
         with pytest.raises(ProductAlreadyExistsError, match="Ya existe el producto TSH-001"):
-            create_product(uow, command)
+            create_product(uow, command, TENANT)
 
         assert stored(store) == POLERA
         assert store.outbox == []
@@ -111,17 +114,21 @@ class TestCreateProduct:
                 InvalidMoneyError,
             ),
             (
+                CreateProduct(sku="MUG-002", name="Taza", price="1", currency="USD"),
+                CurrencyMismatchError,
+            ),
+            (
                 CreateProduct(
                     sku="MUG-002", name="Taza", price="1", currency="CLP", initial_stock=-1
                 ),
                 InvalidQuantityError,
             ),
         ],
-        ids=["sku", "price", "initial_stock"],
+        ids=["sku", "price", "currency", "initial_stock"],
     )
     def test_invalid_data_saves_nothing(self, uow, store, command, error):
         with pytest.raises(error):
-            create_product(uow, command)
+            create_product(uow, command, TENANT)
         assert list(store.products) == [TSHIRT]
         assert uow.commits == 0
 
@@ -215,7 +222,9 @@ class TestQueries:
             get_product(uow, "NOPE-404")
 
     def test_list_products_by_sku(self, uow, store):
-        create_product(uow, CreateProduct(sku="ABC-001", name="Abanico", price="1", currency="CLP"))
+        create_product(
+            uow, CreateProduct(sku="ABC-001", name="Abanico", price="1", currency="CLP"), TENANT
+        )
         assert [view.sku for view in list_products(uow)] == ["ABC-001", "TSH-001"]
 
     def test_queries_write_nothing(self, uow, store):
@@ -227,7 +236,9 @@ class TestQueries:
 
 
 def test_each_use_case_logs_its_name(uow, json_logs):
-    create_product(uow, CreateProduct(sku="MUG-002", name="Taza", price="1", currency="CLP"))
+    create_product(
+        uow, CreateProduct(sku="MUG-002", name="Taza", price="1", currency="CLP"), TENANT
+    )
     adjust_stock(uow, AdjustStock(sku="MUG-002", change=1))
     change_price(uow, ChangePrice(sku="MUG-002", price="2"))
     get_product(uow, "MUG-002")

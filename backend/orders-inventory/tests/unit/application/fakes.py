@@ -8,8 +8,8 @@ outbox en memoria con el mismo formato que la tabla ``outbox``.
 import copy
 import json
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import TracebackType
 from typing import Any, Self
@@ -18,17 +18,20 @@ from orders_inventory.application.correlation import current_request_id
 from orders_inventory.application.ports import (
     DuplicateAggregateError,
     GatewayPayment,
+    GatewayTransaction,
     IdempotencyRecord,
-    InvalidPaymentTokenError,
     OutboxMessage,
+    PaymentNotCompletedError,
     PaymentRecord,
+    PaymentTransaction,
     PublishError,
 )
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
-from orders_inventory.domain.value_objects import Sku
+from orders_inventory.domain.tenant import Tenant, TenantPolicies
+from orders_inventory.domain.value_objects import Money, Sku
 from orders_inventory.infrastructure.persistence.mappers import (
     AggregateValues,
     cart_values,
@@ -47,12 +50,20 @@ from orders_inventory.infrastructure.persistence.unit_of_work import collect_eve
 class InMemoryStore:
     """Lo confirmado: sobrevive entre unidades de trabajo, como la base de datos."""
 
+    tenants: dict[str, Tenant] = field(default_factory=dict)
     products: dict[Sku, Product] = field(default_factory=dict)
     orders: dict[OrderId, Order] = field(default_factory=dict)
     carts: dict[CartId, Cart] = field(default_factory=dict)
     idempotency_keys: dict[str, IdempotencyRecord] = field(default_factory=dict)
     payments: dict[str, PaymentRecord] = field(default_factory=dict)
+    payment_transactions: dict[str, PaymentTransaction] = field(default_factory=dict)
     outbox: list[dict[str, Any]] = field(default_factory=list)
+
+
+def open_store(policies: TenantPolicies | None = None, currency: str = "CLP") -> InMemoryStore:
+    """Una tienda lista para vender: con su tenant por defecto ya creado."""
+    tenant = Tenant(currency, policies=policies or TenantPolicies())
+    return InMemoryStore(tenants={tenant.id: tenant})
 
 
 class _InMemoryRepository[K: Hashable, A: AggregateRoot]:
@@ -121,6 +132,10 @@ class InMemoryProductRepository(_InMemoryRepository[Sku, Product]):
         skus = sorted(self._stored, key=lambda sku: sku.value)
         return [product for sku in skus if (product := self.get(sku)) is not None]
 
+    def other_currency_in_use(self, currency: str) -> str | None:
+        used = (product.price.currency for product in self._stored.values())
+        return next((other for other in used if other != currency), None)
+
 
 class InMemoryOrderRepository(_InMemoryRepository[OrderId, Order]):
     def __init__(self, stored: dict[OrderId, Order] | None = None) -> None:
@@ -135,7 +150,9 @@ class InMemoryOrderRepository(_InMemoryRepository[OrderId, Order]):
             (
                 order
                 for order in self._stored.values()
-                if order.status is OrderStatus.PENDING_PAYMENT and order.payment_expired(now)
+                if order.status is OrderStatus.PENDING_PAYMENT
+                and order.payment_expired(now)
+                and order.payment_token is None
             ),
             key=lambda order: (order.pay_until, str(order.id)),
         )
@@ -154,6 +171,33 @@ class InMemoryCartRepository(_InMemoryRepository[CartId, Cart]):
 
     def _key(self, aggregate: Cart) -> CartId:
         return aggregate.id
+
+
+class InMemoryTenantRepository:
+    def __init__(self, stored: dict[str, Tenant] | None = None) -> None:
+        self._stored = {} if stored is None else stored
+        self._added: list[Tenant] = []
+        self._changed: list[Tenant] = []
+
+    def get(self, tenant_id: str) -> Tenant | None:
+        return self._stored.get(tenant_id)
+
+    def add(self, tenant: Tenant) -> None:
+        self._added.append(tenant)
+
+    def save_policies(self, tenant: Tenant) -> None:
+        self._changed.append(tenant)
+
+    def validate(self) -> None:
+        if any(tenant.id in self._stored for tenant in self._added):
+            raise DuplicateAggregateError("El tenant ya existe")
+
+    def save(self) -> None:
+        for tenant in self._added:
+            self._stored[tenant.id] = tenant
+        for tenant in self._changed:
+            stored = self._stored[tenant.id]
+            self._stored[tenant.id] = stored.with_policies(tenant.policies)
 
 
 class InMemoryIdempotencyKeyRepository:
@@ -212,26 +256,97 @@ class InMemoryPaymentRepository:
         self._stored.update(self.added)
 
 
+class InMemoryPaymentTransactionRepository:
+    def __init__(self, stored: dict[str, PaymentTransaction], orders: dict[OrderId, Order]) -> None:
+        self._stored = stored
+        self._orders = orders
+        self._added: list[PaymentTransaction] = []
+        self._registered: dict[str, str] = {}
+
+    def get(self, token: str) -> PaymentTransaction | None:
+        return self._stored.get(token)
+
+    def list_in_progress(self) -> Sequence[PaymentTransaction]:
+        tokens = {order.payment_token for order in self._orders.values()}
+        found = [t for t in self._stored.values() if t.token in tokens]
+        return sorted(found, key=lambda t: (t.created_at, t.token))
+
+    def add(self, transaction: PaymentTransaction) -> None:
+        self._added.append(transaction)
+
+    def register(self, token: str, payment_ref: str) -> None:
+        self._registered[token] = payment_ref
+
+    def validate(self) -> None:
+        if any(transaction.token in self._stored for transaction in self._added):
+            raise DuplicateAggregateError("La transacción de pago ya existe")
+
+    def save(self) -> None:
+        self._stored.update({transaction.token: transaction for transaction in self._added})
+        for token, payment_ref in self._registered.items():
+            self._stored[token] = replace(self._stored[token], payment_ref=payment_ref)
+
+
+GATEWAY_EXPIRES_AT = datetime(2026, 12, 11, 16, 0, tzinfo=UTC)
+
+
 class FakePaymentGateway:
-    """Pasarela de prueba: cada token conocido tiene su resultado; registra las consultas."""
+    """Pasarela de prueba con el resultado de cada token fijado a mano; registra las consultas.
 
-    def __init__(self, payments: dict[str, GatewayPayment] | None = None) -> None:
-        self.payments = {} if payments is None else payments
+    ``approve`` y ``reject`` dejan una transacción que el cliente ya respondió, también guardada
+    en la tienda (``store``) como si hubiera pasado por ``start_payment``.
+    """
+
+    def __init__(self, store: InMemoryStore) -> None:
+        self.store = store
+        self.payments: dict[str, GatewayPayment] = {}
+        self.created: list[tuple[str, Money]] = []
         self.committed: list[str] = []
+        self.expires_at = GATEWAY_EXPIRES_AT
 
-    def approve(self, token: str, order_id: str, payment_ref: str | None = None) -> str:
-        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", True, order_id)
+    def register(self, token: str, order_id: str) -> str:
+        """La transacción existe en la tienda; el cliente todavía no responde."""
+        number = len(self.store.payment_transactions)
+        created_at = GATEWAY_EXPIRES_AT - timedelta(hours=1) + timedelta(seconds=number)
+        total = self._total(order_id)
+        self.store.payment_transactions[token] = PaymentTransaction(
+            token, order_id, total.amount, total.currency, created_at
+        )
         return token
 
-    def reject(self, token: str, order_id: str, payment_ref: str | None = None) -> str:
-        self.payments[token] = GatewayPayment(payment_ref or f"ref-{token}", False, order_id)
-        return token
+    def _total(self, order_id: str) -> Money:
+        order = self.store.orders.get(OrderId.parse(order_id))
+        return Money.of(0, "CLP") if order is None else order.total
+
+    def approve(
+        self,
+        token: str,
+        order_id: str,
+        payment_ref: str | None = None,
+        charged: Money | None = None,
+    ) -> str:
+        """Aprobado por ``charged``; sin él, por el total de la orden."""
+        charged = self._total(order_id) if charged is None else charged
+        self.payments[token] = GatewayPayment(
+            payment_ref or f"ref-{token}", True, order_id, charged
+        )
+        return self.register(token, order_id)
+
+    def reject(self, token: str, order_id: str) -> str:
+        nothing = Money.of(0, self._total(order_id).currency)
+        self.payments[token] = GatewayPayment(f"ref-{token}", False, order_id, nothing)
+        return self.register(token, order_id)
+
+    def create(self, order_id: str, amount: Money) -> GatewayTransaction:
+        self.created.append((order_id, amount))
+        token = f"tbk-{len(self.created)}"
+        return GatewayTransaction(token, "/pagar", self.expires_at)
 
     def commit(self, token: str) -> GatewayPayment:
         self.committed.append(token)
         payment = self.payments.get(token)
         if payment is None:
-            raise InvalidPaymentTokenError(f"La pasarela no reconoce el token {token!r}")
+            raise PaymentNotCompletedError("La transacción terminó sin cobrarse")
         return payment
 
 
@@ -300,11 +415,15 @@ class InMemoryUnitOfWork:
         self._start()
 
     def _start(self) -> None:
+        self.tenants = InMemoryTenantRepository(self.store.tenants)
         self.products = InMemoryProductRepository(self.store.products)
         self.orders = InMemoryOrderRepository(self.store.orders)
         self.carts = InMemoryCartRepository(self.store.carts)
         self.idempotency_keys = InMemoryIdempotencyKeyRepository(self.store.idempotency_keys)
         self.payments = InMemoryPaymentRepository(self.store.payments)
+        self.payment_transactions = InMemoryPaymentTransactionRepository(
+            self.store.payment_transactions, self.store.orders
+        )
 
     def __enter__(self) -> Self:
         self._start()
@@ -320,11 +439,13 @@ class InMemoryUnitOfWork:
 
     def commit(self) -> None:
         try:
+            self.tenants.validate()
             products = self.products.validate()
             orders = self.orders.validate()
             carts = self.carts.validate()
             self.idempotency_keys.validate()
             self.payments.validate()
+            self.payment_transactions.validate()
         except DuplicateAggregateError:
             self.rollback()
             raise
@@ -336,11 +457,13 @@ class InMemoryUnitOfWork:
         events = collect_events(aggregates)
         correlation_id = self._correlation_id()
         self.store.outbox.extend(outbox_values(event, correlation_id) for event in events)
+        self.tenants.save()
         self.products.save(products)
         self.orders.save(orders)
         self.carts.save(carts)
         self.idempotency_keys.save()
         self.payments.save()
+        self.payment_transactions.save()
         self.commits += 1
         self._start()
 

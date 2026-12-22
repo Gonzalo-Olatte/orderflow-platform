@@ -1,5 +1,7 @@
 """Seed de datos de ejemplo sobre la unidad de trabajo en memoria."""
 
+import pytest
+
 from orders_inventory.application.use_cases.products import (
     AdjustStock,
     ChangePrice,
@@ -7,11 +9,12 @@ from orders_inventory.application.use_cases.products import (
     change_price,
     get_product,
 )
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure import seed as module
-from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from orders_inventory.infrastructure.seed import CATALOG, SeedReport, seed
-from tests.unit.application.fakes import InMemoryStore, InMemoryUnitOfWork
+from tests.unit.application.fakes import InMemoryStore, InMemoryUnitOfWork, open_store
 
+TENANT = Tenant("CLP")
 SKUS = tuple(product.sku for product in CATALOG)
 
 
@@ -26,7 +29,7 @@ def test_the_catalog_is_valid_and_has_edge_cases():
 def test_the_first_run_creates_every_product_with_its_stock():
     store = InMemoryStore()
 
-    report = seed(lambda: InMemoryUnitOfWork(store))
+    report = seed(lambda: InMemoryUnitOfWork(store), TENANT)
 
     assert report == SeedReport(created=SKUS, existing=())
     for product in CATALOG:
@@ -44,10 +47,10 @@ def test_the_first_run_creates_every_product_with_its_stock():
 
 def test_running_it_again_changes_nothing():
     store = InMemoryStore()
-    seed(lambda: InMemoryUnitOfWork(store))
+    seed(lambda: InMemoryUnitOfWork(store), TENANT)
     events = len(store.outbox)
 
-    report = seed(lambda: InMemoryUnitOfWork(store))
+    report = seed(lambda: InMemoryUnitOfWork(store), TENANT)
 
     assert report == SeedReport(created=(), existing=SKUS)
     assert len(store.outbox) == events
@@ -55,11 +58,11 @@ def test_running_it_again_changes_nothing():
 
 def test_existing_products_are_not_overwritten():
     store = InMemoryStore()
-    seed(lambda: InMemoryUnitOfWork(store), CATALOG[:1])
+    seed(lambda: InMemoryUnitOfWork(store), TENANT, CATALOG[:1])
     adjust_stock(InMemoryUnitOfWork(store), AdjustStock(sku="TSH-001", change=-5))
     change_price(InMemoryUnitOfWork(store), ChangePrice(sku="TSH-001", price="8990"))
 
-    report = seed(lambda: InMemoryUnitOfWork(store))
+    report = seed(lambda: InMemoryUnitOfWork(store), TENANT)
 
     assert report.existing == ("TSH-001",)
     assert report.created == SKUS[1:]
@@ -69,20 +72,20 @@ def test_existing_products_are_not_overwritten():
 
 def test_a_product_created_meanwhile_by_another_process_counts_as_existing(monkeypatch, json_logs):
     store = InMemoryStore()
-    seed(lambda: InMemoryUnitOfWork(store), CATALOG[:1])
+    seed(lambda: InMemoryUnitOfWork(store), TENANT, CATALOG[:1])
     monkeypatch.setattr(module, "_exists", lambda new_uow, sku: False)
 
-    report = seed(lambda: InMemoryUnitOfWork(store), CATALOG[:1])
+    report = seed(lambda: InMemoryUnitOfWork(store), TENANT, CATALOG[:1])
 
     assert report == SeedReport(created=(), existing=("TSH-001",))
 
 
 def test_a_second_run_leaves_no_warnings(json_logs):
     store = InMemoryStore()
-    seed(lambda: InMemoryUnitOfWork(store))
+    seed(lambda: InMemoryUnitOfWork(store), TENANT)
     json_logs()
 
-    seed(lambda: InMemoryUnitOfWork(store))
+    seed(lambda: InMemoryUnitOfWork(store), TENANT)
 
     assert [line for line in json_logs() if line["level"] != "INFO"] == []
 
@@ -94,24 +97,57 @@ class FakeEngine:
         self.disposed = True
 
 
-def test_main_seeds_postgres_and_prints_a_summary(monkeypatch, capsys):
+@pytest.fixture
+def engine(monkeypatch) -> FakeEngine:
     engine = FakeEngine()
-    used: list[object] = []
     monkeypatch.setattr(module, "configure_logging", lambda: None)
     monkeypatch.setattr(module, "create_database_engine", lambda: engine)
+    return engine
 
-    def fake_seed(new_uow):
-        used.append(new_uow())
-        return SeedReport(created=("TSH-001",), existing=("MUG-003",))
 
-    monkeypatch.setattr(module, "seed", fake_seed)
+def use_store(monkeypatch, store: InMemoryStore) -> None:
+    monkeypatch.setattr(module, "SqlAlchemyUnitOfWork", lambda _: InMemoryUnitOfWork(store))
+
+
+def test_main_seeds_the_store_and_prints_a_summary(monkeypatch, capsys, engine):
+    store = open_store()
+    use_store(monkeypatch, store)
+    seed(lambda: InMemoryUnitOfWork(store), TENANT, CATALOG[1:])
 
     module.main()
 
-    assert isinstance(used[0], SqlAlchemyUnitOfWork)
     assert engine.disposed
     assert capsys.readouterr().out.splitlines() == [
-        "Seed: 1 productos creados, 1 ya existían (sin cambios).",
+        "Seed: 1 productos creados, 9 ya existían (sin cambios).",
         "  + TSH-001",
-        "  = MUG-003",
+        *(f"  = {sku}" for sku in SKUS[1:]),
     ]
+
+
+def test_main_explains_that_the_catalog_needs_a_clp_store(monkeypatch, engine):
+    store = open_store(currency="USD")
+    use_store(monkeypatch, store)
+
+    with pytest.raises(SystemExit) as stop:
+        module.main()
+
+    assert stop.value.code == (
+        "Seed: los productos de ejemplo están en CLP. "
+        "La tienda vende solo en USD: no admite precios en CLP."
+    )
+    assert store.products == {}
+    assert engine.disposed
+
+
+def test_main_explains_that_the_tenant_must_be_created_first(monkeypatch, engine):
+    store = InMemoryStore()
+    use_store(monkeypatch, store)
+
+    with pytest.raises(SystemExit) as stop:
+        module.main()
+
+    assert stop.value.code == (
+        "Seed: No existe el tenant default. Créelo con orders-inventory-tenant."
+    )
+    assert store.products == {}
+    assert engine.disposed

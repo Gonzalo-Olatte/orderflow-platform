@@ -16,7 +16,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, CheckConstraint, Connection, Engine, create_engine, inspect, text
+from sqlalchemy import URL, Connection, Engine, create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 from orders_inventory.infrastructure.persistence.database import database_url
@@ -24,12 +24,15 @@ from orders_inventory.infrastructure.persistence.models import metadata
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
 TABLES = {
+    "tenants",
     "products",
     "orders",
     "order_lines",
     "carts",
     "cart_items",
     "payments",
+    "payment_transactions",
+    "simulated_webpay_transactions",
     "idempotency_keys",
     "outbox",
 }
@@ -87,7 +90,7 @@ def test_upgrade_leaves_the_database_at_head(migrated):
     head = ScriptDirectory.from_config(alembic_config()).get_current_head()
     with migrated.connect() as connection:
         current = MigrationContext.configure(connection).get_current_revision()
-    assert current == head == "0001"
+    assert current == head == "0005"
 
 
 def test_upgrade_twice_is_a_no_op(migrated):
@@ -107,14 +110,18 @@ def test_migrated_schema_matches_the_model(migrated):
 
 @pytest.mark.parametrize("table", sorted(TABLES))
 def test_check_constraints_match_the_model(migrated, table):
-    """``compare_metadata`` no compara CHECK: se verifican por nombre."""
-    in_database = {check["name"] for check in inspect(migrated).get_check_constraints(table)}
-    in_model = {
-        constraint.name
-        for constraint in metadata.tables[table].constraints
-        if isinstance(constraint, CheckConstraint)
-    }
-    assert in_database == in_model
+    """``compare_metadata`` no compara CHECK: se comparan aquí, con la condición que entendió
+    PostgreSQL al crear el modelo en otro esquema."""
+    with migrated.begin() as connection:
+        connection.execute(text("CREATE SCHEMA modelo"))
+        metadata.create_all(connection.execution_options(schema_translate_map={None: "modelo"}))
+    inspector = inspect(migrated)
+
+    def checks(schema: str | None) -> dict[str | None, str]:
+        found = inspector.get_check_constraints(table, schema=schema)
+        return {check["name"]: check["sqltext"] for check in found}
+
+    assert checks(None) == checks("modelo")
 
 
 def test_downgrade_reverts_cleanly_and_upgrade_applies_again(migrated):
@@ -235,6 +242,43 @@ def test_a_payment_reference_is_recorded_only_once(migrated):
     assert violates(migrated, duplicate_payment) == "uq_payments_payment_ref"
 
 
+def test_only_an_order_waiting_for_payment_can_have_one_in_progress(migrated):
+    name = violates(
+        migrated,
+        lambda c: insert_order(
+            c, status="AWAITING_DISPATCH", payment_ref="WP-1", payment_token="tbk-1"
+        ),
+    )
+    assert name == "ck_orders_payment_in_progress_only_when_pending"
+
+
+def test_a_payment_transaction_belongs_to_an_order(migrated):
+    name = violates(
+        migrated,
+        lambda c: c.execute(
+            text(
+                "INSERT INTO payment_transactions (token, order_id, amount, currency, "
+                "created_at) VALUES ('tbk-1', :order_id, 9990, 'CLP', now())"
+            ),
+            {"order_id": uuid.uuid4()},
+        ),
+    )
+    assert name == "fk_payment_transactions_order_id_orders"
+
+
+def test_the_gateway_only_charges_an_answered_transaction(migrated):
+    name = violates(
+        migrated,
+        lambda c: c.execute(
+            text(
+                "INSERT INTO simulated_webpay_transactions (token, buy_order, amount, currency, "
+                "expires_at, committed_at) VALUES ('tbk-1', 'o-1', 9990, 'CLP', now(), now())"
+            )
+        ),
+    )
+    assert name == "ck_simulated_webpay_transactions_committed_has_answer"
+
+
 def test_an_idempotency_key_is_stored_only_once(migrated):
     def duplicate_key(connection):
         for _ in range(2):
@@ -276,3 +320,96 @@ def test_outbox_numbers_events_in_insertion_order(migrated):
             text("SELECT event_type FROM outbox WHERE published_at IS NULL ORDER BY position")
         ).scalars()
         assert list(rows) == ["OrderCreated", "OrderPaid"]
+
+
+def test_a_return_saved_before_failed_deliveries_existed_stays_valid(migrated):
+    command.downgrade(alembic_config(), "0004")
+    with migrated.begin() as connection:
+        insert_order(
+            connection,
+            status="RETURNED",
+            payment_ref="WP-1",
+            courier="Starken",
+            tracking_number="ST-1",
+            retract_until="2026-12-31T00:00:00+00:00",
+        )
+
+    command.upgrade(alembic_config(), "head")
+
+    with migrated.connect() as connection:
+        saved = connection.execute(text("SELECT status, delivery_failure_reason FROM orders"))
+        assert saved.one() == ("RETURNED", None)
+
+
+@pytest.mark.parametrize(
+    ("status", "constraint"),
+    [
+        ("DELIVERY_FAILED", "ck_orders_valid_status"),
+        ("RETURNED", "ck_orders_delivered_has_retract_until"),
+    ],
+)
+def test_downgrading_after_a_failed_delivery_changes_nothing(migrated, status, constraint):
+    """La versión anterior no conoce ese estado ni una devolución sin plazo de retracto."""
+    with migrated.begin() as connection:
+        insert_order(
+            connection,
+            status=status,
+            payment_ref="WP-1",
+            courier="Starken",
+            tracking_number="ST-1",
+            delivery_failure_reason="REFUSED",
+        )
+
+    with pytest.raises(IntegrityError, match=constraint):
+        command.downgrade(alembic_config(), "0004")
+
+    with migrated.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0005"
+        reason = connection.scalar(text("SELECT delivery_failure_reason FROM orders"))
+    assert reason == "REFUSED"
+
+
+@pytest.mark.parametrize(
+    ("extra", "constraint"),
+    [
+        ({"status": "DELIVERY_FAILED"}, "failed_delivery_has_reason"),
+        (
+            {"status": "IN_DISPATCH", "delivery_failure_reason": "LOST"},
+            "delivery_failure_reason_only_when_failed",
+        ),
+        ({"status": "RETURNED"}, "returned_has_one_origin"),
+        (
+            {
+                "status": "RETURNED",
+                "delivery_failure_reason": "LOST",
+                "retract_until": "2026-12-31T00:00:00+00:00",
+            },
+            "returned_has_one_origin",
+        ),
+    ],
+)
+def test_a_failed_delivery_and_its_return_keep_their_origin(migrated, extra, constraint):
+    shipped = {"payment_ref": "WP-1", "courier": "Starken", "tracking_number": "ST-1"}
+    name = violates(migrated, lambda c: insert_order(c, **shipped, **extra))
+    assert name == f"ck_orders_{constraint}"
+
+
+def test_downgrading_with_a_pending_return_changes_nothing(migrated):
+    """La versión anterior daría su stock por devuelto: primero hay que recibirla."""
+    command.downgrade(alembic_config(), "0004")
+    with migrated.begin() as connection:
+        insert_order(
+            connection,
+            status="RETURN_PENDING",
+            payment_ref="WP-1",
+            courier="Starken",
+            tracking_number="ST-1",
+            retract_until="2026-12-31T00:00:00+00:00",
+        )
+
+    with pytest.raises(IntegrityError, match="ck_orders_valid_status"):
+        command.downgrade(alembic_config(), "0003")
+
+    with migrated.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0004"
+        assert connection.scalar(text("SELECT status FROM orders")) == "RETURN_PENDING"

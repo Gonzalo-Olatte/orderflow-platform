@@ -3,7 +3,7 @@
 from fastapi import APIRouter, status
 
 from orders_inventory.application.use_cases import products
-from orders_inventory.infrastructure.api.dependencies import Uow
+from orders_inventory.infrastructure.api.dependencies import CurrentTenant, Uow
 from orders_inventory.infrastructure.api.errors import error_responses
 from orders_inventory.infrastructure.api.schemas import (
     PriceIn,
@@ -19,11 +19,13 @@ router = APIRouter(prefix="/products", tags=["productos"])
     "",
     status_code=status.HTTP_201_CREATED,
     response_model=ProductOut,
-    responses=error_responses(409, 422),
+    responses=error_responses(409, 422, 503),
 )
-def create_product(body: ProductIn, uow: Uow) -> products.ProductView:
-    """Da de alta un producto; 409 si el SKU ya existe."""
-    return products.create_product(uow, products.CreateProduct(**body.model_dump()))
+def create_product(body: ProductIn, uow: Uow, tenant: CurrentTenant) -> products.ProductView:
+    """Da de alta un producto; 409 si el SKU ya existe y 422 si el precio no está en la moneda
+    de la tienda, que es una sola."""
+    command = products.CreateProduct(**body.model_dump())
+    return products.create_product(uow, command, tenant)
 
 
 @router.get("", response_model=list[ProductOut])
@@ -49,5 +51,5 @@ def adjust_stock(sku: str, body: StockAdjustmentIn, uow: Uow) -> products.Produc
 
 @router.put("/{sku}/price", response_model=ProductOut, responses=error_responses(404, 422))
 def change_price(sku: str, body: PriceIn, uow: Uow) -> products.ProductView:
-    """Cambia el precio, manteniendo la moneda del producto."""
+    """Cambia el precio; la moneda del producto no cambia nunca."""
     return products.change_price(uow, products.ChangePrice(sku=sku, price=body.price))

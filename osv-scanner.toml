@@ -1,0 +1,6 @@
+# Vulnerabilidades de dependencias aceptadas (docs/security.md, "Excepciones"). Ejemplo:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-03-31
+# reason = "Motivo y responsable"

@@ -7,7 +7,6 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
-from orders_inventory.domain.order import OrderPolicy
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from tests.integration.test_sql_unit_of_work import read_outbox
@@ -17,9 +16,7 @@ ONE_SHIRT = {"items": [{"sku": "TSH-001", "quantity": 1}]}
 
 
 def api(engine: Engine) -> TestClient:
-    return TestClient(
-        create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine), policy=OrderPolicy())
-    )
+    return TestClient(create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine)))
 
 
 def with_stock(engine: Engine, units: int) -> TestClient:

@@ -1,0 +1,575 @@
+# Especificación de UI · panel de OrderFlow
+
+Esta especificación define qué muestra el panel Angular del Sprint 4, de dónde saca cada dato, cómo
+se comporta ante errores y cómo cambia su aspecto según el tenant. Las tareas 4.1 a 4.4 y 4.9 se
+construyen contra este documento; cualquier cambio de pantalla o de texto se hace primero aquí.
+
+- **Pantallas en Figma:** [OrderFlow · panel](https://www.figma.com/design/55s61JcvMu65g6bxtjv26M): 14 pantallas en claro y 14 en oscuro, con los colores como variables. La pantalla de ejemplo del tenant Tienda Andes se agrega cuando se reinicie el límite del plan gratuito de Figma.
+- **Maqueta navegable:** [`docs/ui/wireframe.html`](ui/wireframe.html), abrir en el navegador; los
+  selectores de arriba cambian de tenant, de estado de conexión y de estado de la vista.
+- **Tokens de marca de ejemplo:** [`docs/ui/brand-tokens.example.json`](ui/brand-tokens.example.json).
+
+## 1. Stack del panel
+
+Versiones vigentes al 16-12-2026; la 4.1 fija las exactas en `package.json`.
+
+| Pieza | Decisión |
+|---|---|
+| Framework | Angular 22 (estable 22.3), TypeScript 6 en modo estricto |
+| Componentes | Standalone, sin NgModules; detección de cambios sin zone.js, con `OnPush` (por defecto desde la 22) |
+| Estado | Signals; `resource`/`httpResource` para lecturas; servicios por dominio |
+| Formularios | Signal Forms (estables desde la 22) |
+| Plantillas | Control de flujo `@if`, `@for`, `@defer` para cargar vistas bajo demanda |
+| HTTP | `HttpClient` con Fetch, interceptores para `Idempotency-Key` y errores `{error, detail}` |
+| Tiempo real | WebSocket nativo envuelto en un servicio con signals (estados de §6) |
+| Pruebas | Vitest para `ng test` (cobertura 100 %), Playwright para recorridos |
+| Workspace | Workspace del CLI de Angular con un solo `package.json`; Nx queda como opción que la 4.1 evalúa (su ventaja es construir solo lo que cambió) |
+| Estilos | Tailwind CSS v4: los tokens (§3.1 y §3.2) son variables CSS declaradas en `@theme`, así la marca del tenant cambia en ejecución sin recompilar; íconos SVG en línea |
+| Componentes accesibles | En `libs/ui`, sobre Angular CDK (foco, diálogos, menús), compartidos por el shell y los remotos |
+
+### 1.1 Arquitectura: micro frontends con Native Federation
+
+**Decisión (Gonzalo, 16-12-2026):** el panel se construye como micro frontends. Debe demostrar
+despliegue independiente y aislamiento de fallos por dominio, y servir de base para seguir
+creciendo. La alternativa evaluada, una sola app modular, cuesta menos en CI, pero no demuestra
+ninguna de las dos cosas.
+
+**Herramienta:** `@angular-architects/native-federation` sobre el builder ESBuild de Angular, con
+módulos ES nativos y *import maps*. Se descarta Module Federation de webpack porque el builder de
+webpack está deprecado en Angular 22. La versión de Native Federation para Angular 22 (la 22.x,
+que anuncia un orquestador nuevo en su v4) y su API exacta se confirman en la 4.1 antes de crear el
+workspace.
+
+**Piezas** (un workspace Angular en `frontend/`):
+
+| Proyecto | Tipo | Contenido | Puerto local |
+|---|---|---|---|
+| `shell` | host | Barra lateral, barra de búsqueda, marca del tenant, conexión en vivo, sesión (4.11), rutas de primer nivel, página de error por remoto | 4200 |
+| `mf-catalogo` | remoto | Catálogo y stock (§5.1) | 4201 |
+| `mf-carrito` | remoto | Carrito (§5.2) | 4202 |
+| `mf-ordenes` | remoto | Lista, creación y detalle de órdenes (§5.3 a §5.5) | 4203 |
+| `mf-auditoria` | remoto | Línea de tiempo (§5.6) | 4204 |
+| `libs/ui` | librería | Tokens de marca como variables CSS, componentes base (botón, insignia, tabla, estados vacío/error, toast) | — |
+| `libs/api` | librería | Clientes tipados de orders-inventory y audit-catalog, interceptores de `Idempotency-Key` y de errores `{error, detail}` | — |
+| `libs/live` | librería | Servicio WebSocket con signals (estados de §6) y suscripciones por canal | — |
+
+**Contrato entre el shell y los remotos:**
+
+- Cada remoto expone una sola entrada, `./routes`, con sus rutas hijas. El shell monta
+  `/catalogo`, `/carrito`, `/auditoria`, `/ordenes/:id/auditoria` y `/ordenes` con
+  `loadRemoteModule`. Las dos rutas de auditoría se declaran **antes** que `/ordenes`, para que la
+  auditoría cargue solo `mf-auditoria` y siga funcionando con `mf-ordenes` caído.
+- Las URLs de los remotos salen de `federation.manifest.json`, que se sirve aparte por entorno
+  (local, CI, nube). Cambiar un remoto de versión no exige recompilar el shell.
+- Angular, RxJS, `libs/ui`, `libs/api` y `libs/live` se comparten como *singleton*. El workspace
+  tiene un solo `package.json`, así que un mismo build siempre usa las mismas versiones. El riesgo
+  real es desplegar un remoto viejo junto a un shell nuevo. Por eso cada build publica en su
+  `remoteEntry.json` la versión del workspace, y el paso de despliegue compara cada remoto contra el
+  manifiesto del entorno y se niega a mezclar versiones mayores distintas. Un cambio incompatible en
+  `libs/*` sube la versión mayor y obliga a desplegar el shell y todos los remotos juntos.
+- `federation.manifest.json` y cada `remoteEntry.json` se sirven con `Cache-Control: no-cache`; los
+  bundles con hash en el nombre se pueden guardar en caché sin límite.
+- Los remotos no se importan entre sí ni se comunican directamente. Lo compartido pasa por
+  servicios de las librerías: la marca y la sesión (las provee el shell), la conexión en vivo (una
+  sola por pestaña, la abre el shell) y el carrito activo (`CartStore` en `libs/api`: id del carrito
+  y cantidad de productos). El shell lo usa para la insignia de la barra lateral; `mf-catalogo` lo
+  usa para "Agregar al carrito" y `mf-carrito` para mostrarlo. Así la insignia y el botón de agregar
+  funcionan aunque `mf-carrito` esté caído.
+- Navegar de un dominio a otro se hace con rutas (por ejemplo, "Ver auditoría" navega a
+  `/ordenes/:id/auditoria`), nunca cargando componentes de otro remoto.
+
+**Aislamiento de fallos:**
+
+- El arranque del shell no depende de los remotos: `initFederation` se llama con el manifiesto y un
+  `remoteEntry.json` inalcanzable se registra y se ignora (se reintenta al entrar a su ruta), nunca
+  detiene el arranque.
+- Si un remoto no carga (imagen caída, manifiesto apuntando mal, error al iniciar), el shell muestra
+  en el área de contenido el estado de error de §4 con "Reintentar". La barra lateral, la marca, la
+  conexión en vivo y los demás remotos siguen funcionando.
+- Un error al cargar el remoto se captura en la ruta del shell (`loadRemoteModule` con manejo de
+  error). Un error en ejecución dentro de un remoto lo registra el `ErrorHandler` global y muestra
+  un toast, sin desmontar la barra lateral ni los demás remotos.
+- Prueba obligatoria (Playwright, en CI): con `mf-carrito` caído, el catálogo, las órdenes y la
+  auditoría funcionan y el carrito muestra su error.
+
+**Desarrollo, CI y despliegue:**
+
+- `npm run dev` levanta el shell y los cuatro remotos a la vez; `make up` los incluye en Docker
+  Compose (4.5).
+- CI construye y prueba cada proyecto por separado (`ng test` con cobertura 100 % por remoto y por
+  librería) y luego corre los recorridos Playwright sobre el shell con los remotos reales.
+- Cada remoto y el shell son una imagen propia (servidor estático); el manifiesto de cada entorno
+  apunta a ellas. Un remoto se puede desplegar solo, sin tocar los demás.
+- Las reglas de límites se verifican en CI: un remoto solo importa de `libs/*`.
+
+**Impacto en el backlog:** la 4.1 crea el workspace, el shell, los cuatro remotos vacíos, las tres
+librerías, el manifiesto y la prueba de aislamiento. Las 4.2 a 4.4 y la 4.9 construyen cada una su
+remoto. La 4.5 agrega una imagen por remoto y el manifiesto por entorno. La 4.6 suma un ADR de micro
+frontends.
+
+**Criterios de diseño fijo** (decisión de Gonzalo, 17-12-2026): no abren tareas nuevas, se suman a
+los criterios de aceptación de tareas que ya existen.
+
+| Tarea | Criterio que se suma |
+|---|---|
+| 4.2 Catálogo y stock | Tabla densa; el estado del stock se lee por color, texto e ícono a la vez, nunca solo por color |
+| 4.3 Órdenes | `Idempotency-Key` visible bajo el número de orden y copiable; cancelar pide confirmación y la tabla muestra el stock liberado |
+| 4.4 Auditoría | Cada evento en dos capas: la frase para el operador y debajo el evento técnico con hora exacta; al expandir, el JSON completo |
+| 4.9 Tiempo real | Línea de eventos de 40 px con los contadores del día y los últimos eventos; simulador "Dos compradores, una chaqueta" con el log de la transacción (bloqueo, espera, 409 y reintento con la misma clave que devuelve la misma orden) |
+
+## 2. Alcance
+
+| Vista | Ruta | Tarea | Fuente de datos |
+|---|---|---|---|
+| Catálogo y stock | `/catalogo` | 4.2 | orders-inventory `/products` (precio, stock) + audit-catalog `/catalog/products` (atributos) |
+| Carrito | `/carrito` | 4.9 | orders-inventory `/carts` |
+| Órdenes: lista, creación y detalle | `/ordenes`, `/ordenes/nueva`, `/ordenes/:id` | 4.3 | orders-inventory `/orders` |
+| Línea de tiempo de auditoría | `/auditoria` (buscar una orden) y `/ordenes/:id/auditoria` | 4.4 | audit-catalog `/orders/{id}/timeline` |
+
+Fuera de alcance: inicio de sesión (4.11), administración de tenants y edición de la marca (la marca
+se lee, no se edita desde el panel).
+
+### Reglas de origen de datos
+
+- **Precio y stock vienen solo de orders-inventory.** El catálogo de audit-catalog aporta atributos
+  dinámicos y nunca es fuente de precio ni de stock, aunque un atributo tenga un nombre parecido.
+- Cada vista combina las dos APIs por `sku`. Si audit-catalog no responde, la vista se muestra igual
+  sin atributos y con un aviso en la columna (ver §8); si orders-inventory no responde, la vista
+  entera queda en estado de error, porque sin precio ni stock no hay nada confiable que mostrar.
+- Las órdenes se modifican solo por REST con `Idempotency-Key` cuando el endpoint la pide. La
+  conexión en vivo (§6) solo informa; nunca cambia datos.
+
+## 3. Tenant: marca y políticas
+
+Un tenant es un cliente de la plataforma con su propia marca y sus propias políticas. El panel
+siempre trabaja dentro de un tenant. Al iniciar lee sus políticas y su moneda de orders-inventory con
+`GET /tenants/{id}`: `currency`, `policies` (`timezone`, `locale`, `payment_window_minutes`,
+`retract_days`, `cart_ttl_minutes`, `max_order_lines`, `couriers`, `low_stock_threshold`) y
+`effective_max_order_lines`.
+
+- **Una sola moneda por tenant.** Todos los montos de la interfaz se muestran en esa moneda; el panel
+  no ofrece selector de moneda ni convierte montos.
+- **Zona horaria del tenant.** Todas las fechas y plazos (pagar antes de, retracto, vencimiento del
+  carrito, línea de tiempo) se muestran en la zona horaria del tenant. La API entrega UTC; la
+  conversión ocurre solo al mostrar. El tenant de demostración es chileno (`America/Santiago`): el
+  criterio de la 4.3 "hora de Chile" se cumple como caso particular de esta regla.
+- **Formatos según el `locale` del tenant.** Montos con los decimales de la moneda (CLP sin
+  decimales: `$10.000` en `es-CL`; USD con 2: `$10.00` en `en-US`), fechas `16-12-2026 18:40`. El
+  `locale` es una política del tenant, con `es-CL` por defecto.
+- **Plazos, envío y máximo de líneas por orden** son políticas del tenant; el panel los lee y no los
+  fija en el código. También el umbral de "pocas unidades" del catálogo (`low_stock_threshold`, por
+  defecto 5). El máximo que se muestra es siempre `effective_max_order_lines`: `max_order_lines` es
+  `null` si el tenant no define uno propio.
+- **Envío:** `couriers` es la lista de couriers con los que despacha la tienda. Con una lista, el
+  formulario de despacho ofrece solo esos; vacía, el courier es texto libre. La API rechaza con 422
+  uno que no esté en la lista. No hay costo de envío.
+- **Roles:** hasta la 4.11 el panel muestra juntas las acciones de tienda (ajustar stock, despachar,
+  marcar entregada, registrar entrega fallida, recibir devolución) y las de cliente (carrito, pagar,
+  retracto). Con la 4.11 cada acción se muestra solo al rol que la puede hacer.
+- **Cómo se resuelve el tenant actual queda abierto** hasta la 4.11 (autenticación). Hasta entonces
+  el panel usa el tenant por defecto que también usa audit-catalog.
+
+### 3.1 Tokens de marca (contrato para la 3.12)
+
+La marca es un documento por tenant que audit-catalog guarda en MongoDB. El panel la lee al iniciar
+con `GET /tenants/{id}/brand` de audit-catalog, que siempre responde todos los tokens, y la aplica
+como variables CSS (`--of-color-primary`, etc.). Se reemplaza con `PUT` en la misma ruta, que acepta
+solo los tokens propios. Estos son sus nombres y tipos:
+
+| Token | Tipo | Uso en la interfaz |
+|---|---|---|
+| `tenant_id` | texto | Identificador del tenant |
+| `display_name` | texto | Nombre en la barra lateral y en el título de la pestaña |
+| `colors.primary` | color `#RRGGBB` | Barra lateral, botón principal, enlaces |
+| `colors.on_primary` | color | Texto e íconos sobre `primary` |
+| `colors.accent` | color | Indicadores activos, foco, resaltado de cambios en vivo |
+| `colors.background` | color | Fondo de la página |
+| `colors.surface` | color | Tarjetas, tablas y diálogos |
+| `colors.text` | color | Texto principal |
+| `colors.text_muted` | color | Texto secundario |
+| `colors.border` | color | Bordes y divisores |
+| `colors.success` / `warning` / `danger` / `info` | color | Estados, avisos y errores (§8) |
+| `colors.on_status` | color | Texto de las insignias sobre `success`/`warning`/`danger`/`info` |
+| `colors.focus_on_primary` | color | Contorno de foco y punto de conexión sobre la barra lateral (`primary`) |
+| `icons.logo` | URL de imagen (SVG o PNG) | Logo de la barra lateral, alto 38 px |
+| `icons.favicon` | URL de imagen | Ícono de la pestaña |
+| `icons.set` | `outlined` \| `rounded` \| `sharp` | Estilo del juego de íconos de la interfaz |
+| `images.empty_catalog` | URL de imagen | Ilustración del catálogo vacío |
+| `images.empty_orders` | URL de imagen | Ilustración de "aún no hay órdenes" |
+| `images.empty_cart` | URL de imagen | Ilustración del carrito vacío |
+| `images.empty_timeline` | URL de imagen | Ilustración de "aún no hay eventos" |
+| `images.error` | URL de imagen | Ilustración de los estados de error de página |
+| `typography.font_family` | texto | Fuente del texto; se cae a la fuente del sistema |
+| `typography.heading_family` | texto | Fuente de los títulos; por defecto la misma que `font_family` |
+| `radius` | `none` \| `small` \| `medium` \| `large` | Redondeo de botones y tarjetas: 0, 4, 8 y 14 px |
+| `scheme` | `light` \| `dark` \| `system` | Esquema claro, oscuro o el que prefiera el usuario (§3.2); por defecto `system` |
+
+Reglas del contrato:
+
+- Todos los tokens son opcionales; el que falte toma el valor de la **marca por defecto de
+  OrderFlow**. Si la API de marca no responde, el panel arranca con la marca por defecto, sin error
+  visible para el usuario (se registra en consola).
+- Contraste mínimo WCAG AA. Texto, ≥ 4,5:1: `text` y `text_muted` sobre `background` y `surface`,
+  `on_primary` sobre `primary`, `on_status` sobre `success`/`warning`/`danger`/`info`, y esos cuatro
+  colores sobre `surface` cuando se usan como texto. Elementos que no son texto, ≥ 3:1: `accent`
+  sobre `surface` (foco y resaltados) y `focus_on_primary` sobre `primary` (foco en la barra
+  lateral). Los puntos de conexión de la barra no dependen de los colores de estado: se dibujan con
+  `focus_on_primary` (relleno, contorno o vacío) y llevan texto. La API rechaza al guardar una marca
+  que no lo cumpla, medida con los valores por defecto puestos; el panel no recalcula colores.
+- Las imágenes son URLs `https` (o rutas del propio panel); no se acepta `data:`. La API no descarga
+  las imágenes, así que no revisa su contenido: el panel las muestra siempre con `<img>` (o
+  `<link rel="icon">`), que no ejecuta los scripts de un SVG, y nunca las incrusta en la página. Toda
+  imagen lleva texto alternativo genérico (`"Logo de {display_name}"`).
+- La moneda, la zona horaria y los plazos **no** son tokens de marca: los entrega orders-inventory
+  (§3). La moneda es la de venta, se fija al crear el tenant y no se edita; las demás son políticas
+  que el tenant puede cambiar.
+
+### 3.2 Tema visual del Sprint 4 (recorte)
+
+Decisión de Gonzalo (17-12-2026): el panel debe demostrar el núcleo (sin sobreventa, sin duplicados,
+con trazabilidad), no una personalización amplia. Por eso el Sprint 4 implementa un tema mínimo:
+
+- **Un solo preset** bien terminado, en claro y oscuro. Cuál de las tres direcciones evaluadas
+  (Neo-Logistics, Bento Retail o Editorial) se decide en la planning del Sprint 4.
+- **Esquema** del tenant: `light`, `dark` o `system` (sigue la preferencia del usuario). Es un token
+  nuevo, `scheme`, que se guarda junto a la marca.
+- **Marca:** el panel aplica `colors.primary` con `colors.on_primary`, `icons.logo`, `icons.favicon`,
+  `display_name` y las imágenes de §3.1. La marca aparece en cuatro lugares: botón principal,
+  navegación activa, contorno de foco e isotipo. **Nunca indica un estado.**
+- **Colores de estado fijos** del preset (éxito, advertencia, peligro, información), con contraste AA
+  en claro y en oscuro. No dependen del tenant.
+- Los demás tokens de §3.1 (`accent`, `background`, `surface`, `text`, bordes, `radius`,
+  `typography`) los define el preset en este sprint. Siguen en el contrato para cuando el tenant
+  pueda personalizarlos.
+- La API de marca validará el contraste de `primary` contra el fondo claro y el oscuro del preset
+  cuando el preset esté elegido (§10). Un valor fuera de rango o una propiedad desconocida se rechaza
+  con 422 y un mensaje por campo.
+- Agregar otro preset más adelante es agregar un archivo de tokens, sin tocar componentes.
+
+Queda en el Product Backlog: los otros dos presets, forma y densidad, recetas de layout por tenant,
+cambios de apariencia en vivo, matriz de pruebas visuales y el editor de apariencia para el
+administrador del tenant (depende de los roles de la 4.11).
+
+## 4. Estructura común
+
+- **Barra lateral** en color `primary`: logo y nombre del tenant con su moneda, navegación con
+  íconos (Catálogo y stock, Carrito con la cantidad de productos, Órdenes, Auditoría) e indicador de
+  conexión en vivo abajo (§6). En pantallas de menos de 760 px pasa a una barra horizontal arriba.
+- **Barra superior:** búsqueda por SKU, producto u orden; zona horaria del tenant y usuario.
+- **Indicadores** arriba de cada lista: el catálogo muestra unidades disponibles, reservadas,
+  productos con pocas unidades y sin stock.
+- **Contenido:** ancho máximo 1200 px; en pantallas de menos de 760 px las tablas pasan a tarjetas
+  apiladas.
+- **Avisos breves (toast):** abajo a la derecha, 5 s, para confirmaciones ("Stock ajustado") y
+  errores que no bloquean la vista.
+- **Diálogos:** para confirmar acciones irreversibles (cancelar, retracto) y para formularios cortos
+  (ajustar stock, despachar).
+- Cada pantalla tiene cuatro estados: **cargando** (esqueleto de la tabla, nunca pantalla en
+  blanco), **con datos**, **vacío** (ilustración del tenant, texto y acción sugerida) y **error**
+  (ilustración, `detail` traducido según §8 y botón "Reintentar").
+
+## 5. Pantallas
+
+### 5.1 Catálogo y stock (`/catalogo`)
+
+Arriba, cuatro indicadores calculados con las filas: unidades disponibles (sobre el total en
+bodega), reservadas, productos con pocas unidades (umbral del tenant) y productos sin stock.
+
+Tabla con una fila por producto, ordenada por SKU:
+
+| Columna | Dato |
+|---|---|
+| Producto | Miniatura, `name` y debajo `sku` |
+| Precio | `price` con formato de la moneda del tenant |
+| Stock | Barra con lo disponible y lo reservado sobre lo que hay en bodega, y debajo "`available` disponibles · `reserved` reservadas · `on_hand` en bodega". `available` va en negrita: rojo si es 0, ámbar si es igual o menor al umbral del tenant. `reserved` son órdenes pendientes de pago o pagadas por despachar |
+| Atributos | etiquetas `nombre: valor` de audit-catalog (hasta 3; si hay más, 2 y "+N"); la fila se expande para verlos todos |
+| Acciones | "Agregar" (con cantidad) y "Ajustar stock" |
+
+Las dos APIs se combinan así: `/products` (sin paginar) da las filas; los atributos se piden a
+`/catalog/products` página a página (`limit=100`, `next_after`) y se unen por `sku`. Un producto sin
+documento en el catálogo muestra "Sin atributos". Si audit-catalog responde 503, la columna entera
+muestra "Atributos no disponibles" y un aviso sobre la tabla con "Reintentar"; el resto de la tabla
+se mantiene.
+
+- **Ajustar stock:** diálogo con el stock actual, un campo de cambio positivo o negativo (no se
+  acepta 0) y la vista previa "En bodega pasará de 12 a 9". Llama a
+  `POST /products/{sku}/stock-adjustments`. Si se intenta retirar más de lo disponible (dejar en
+  bodega menos de lo reservado), la API responde 409 `InsufficientStockError`: el diálogo queda
+  abierto con el mensaje de esta pantalla en §8 y el campo marcado. La vista previa ya advierte antes
+  de enviar cuando el cambio supera lo disponible.
+- **En vivo:** un `StockAdjusted`, una reserva o una liberación actualizan la fila sin recargar; la
+  celda cambiada se resalta con `accent` durante 2 s. Un `ProductPriceChanged` actualiza el precio de
+  la misma forma.
+- **Vacío:** "Todavía no hay productos en el catálogo" con `images.empty_catalog`.
+- **Agregar al carrito:** botón por fila; al pulsarlo pide la cantidad (1 por defecto, hasta
+  `available`). Deshabilitado si `available` es 0 ("Sin stock").
+
+### 5.2 Carrito (`/carrito`)
+
+- Muestra productos, cantidades, subtotales, total y la cuenta regresiva del carrito
+  ("Tu carrito vence en 1 h 42 min"), contada en el navegador desde `seconds_left` (lo calcula el
+  servidor en cada respuesta del carrito) con el reloj monótono `performance.now()`, nunca con la
+  hora del equipo. Se retoma con cada respuesta de la API, al recargar y al volver a la pestaña
+  (`visibilitychange`), releyendo el carrito. Bajo 10 minutos la cuenta pasa a `warning`.
+- **Cambio de precio** (`price_change` del ítem): aviso sobre el producto con el precio anterior y el
+  nuevo, con estos textos exactos:
+  - Subida: _"El precio de Polera subió de $10.000 a $12.000 desde que la agregaste. Acéptalo para
+    continuar con la compra."_ y botón "Aceptar nuevo precio"
+    (`POST /carts/{id}/items/{sku}/price-acceptance`).
+  - Bajada: _"¡Buenas noticias! El precio de Polera bajó de $12.000 a $10.000."_ y botón "Aplicar
+    precio nuevo" (mismo endpoint: la API exige aceptar también las bajadas antes de comprar).
+  - Mientras no se acepta, el subtotal y el total usan el precio que el cliente vio (`unit_price`); el
+    precio actual aparece solo en el aviso. Agregar más unidades del producto no lo acepta: el aviso
+    sigue hasta usar el botón.
+  - `price_change` solo vale `UP`, `DOWN` o `null`: un producto nunca cambia de moneda.
+- **Comprar** queda deshabilitado mientras `price_changes` sea `true`, con el texto de ayuda "Acepta
+  los precios nuevos para continuar".
+- **409 al comprar por cambio de precio:** la vista se queda en el carrito, marca los productos de
+  `changes` con su aviso y muestra un toast "Algunos precios cambiaron. Revísalos antes de comprar".
+- **410 carrito vencido:** la vista reemplaza el contenido por "Tu carrito venció por inactividad" y
+  el botón "Armar un carrito nuevo". El 410 no devuelve los ítems, así que el panel guarda en el
+  navegador una copia de los SKU y cantidades del último carrito leído y con ella crea el carrito
+  nuevo, con los precios actuales.
+- **Stock insuficiente al comprar (409 `InsufficientStockError`):** la respuesta no trae campos por
+  producto, así que el panel vuelve a leer `GET /products/{sku}` de los productos del carrito y marca
+  los que no alcanzan con "Solo queda 1 unidad" o "Solo quedan N unidades" y un botón para ajustar la
+  cantidad. Si no queda ninguna: "Sin stock: pediste M y no quedan unidades." con el botón "Quitar".
+- **409 `InvalidCartStateError`** (el carrito ya se compró, por ejemplo desde otra pestaña): "Este
+  carrito ya se compró" con enlace a la orden (`order_id` de `GET /carts/{id}`).
+- **En vivo (3.9):** con el carrito abierto, el panel se suscribe al canal `cart` con sus SKU y
+  vuelve a enviar la lista al agregar o quitar productos (`unsubscribe` al vaciarlo o comprarlo).
+  `price_changed` muestra el aviso sin recargar y `stock_changed` avisa "Quedan N unidades; pediste
+  M" (o "Queda 1 unidad", o el texto de "Sin stock" si llega a 0) si `available` ya no alcanza para
+  la cantidad del carrito. Las reservas de otras órdenes no generan aviso (solo los ajustes de
+  bodega y los despachos): el 409 del checkout sigue siendo necesario.
+- **Vacío:** "Tu carrito está vacío" con `images.empty_cart` y enlace al catálogo.
+
+### 5.3 Órdenes: lista (`/ordenes`)
+
+- Tabla: número corto de orden (8 primeros caracteres, el completo al pasar el cursor y con botón
+  copiar), fecha de creación, estado (insignia de color, §5.5), total y una columna "Plazo o motivo":
+  "Pagar antes de" en Pendiente de pago, courier y seguimiento en En despacho, "Retracto hasta" en
+  Entregada y el motivo en Cancelada.
+- Filtro por estado y paginación de 20.
+- **Dependencia pendiente:** orders-inventory todavía no expone `GET /orders`. Hace falta una lista
+  paginada con filtro por estado antes de construir esta pantalla (derivado a planificación).
+- **Vacío:** "Aún no hay órdenes" con `images.empty_orders` y botón "Crear orden".
+
+### 5.4 Órdenes: creación (`/ordenes/nueva`)
+
+- Formulario de líneas: producto (buscador por SKU o nombre que muestra el disponible), cantidad y
+  subtotal estimado; botón "Agregar línea" hasta `effective_max_order_lines` (por defecto 150,
+  el tope de la plataforma). Total estimado abajo.
+- **Idempotencia:** ver §7.1. El formulario queda bloqueado mientras el resultado de un envío no se
+  conozca.
+- **409 de stock insuficiente:** el formulario queda con los datos, se muestra el `detail` de la API
+  ("Stock insuficiente para MUG-002: pedido 3, disponible 1") y el panel vuelve a leer
+  `GET /products/{sku}` de cada línea para marcar en rojo las que no alcanzan y ofrecer "Usar N" con el
+  disponible actual. El panel no interpreta el texto de `detail`.
+- Éxito (201): navega al detalle con el toast "Orden creada. Tienes hasta las 18:40 para pagar".
+
+### 5.5 Órdenes: detalle (`/ordenes/:id`)
+
+- Cabecera: número de orden, insignia de estado, total, y según el estado "Pagar antes de" (la hora
+  de `pay_until` en hora del tenant, con la cuenta regresiva contada desde `seconds_left` como en
+  §5.2; al llegar a 0 muestra "Venciendo…" hasta que llega `OrderCancelled` o la relectura) o
+  "Retracto hasta", en hora del tenant. `retract_until` es la
+  medianoche que cierra el último día del plazo: se muestra como ese último día ("Retracto hasta el
+  22-12-2026, 23:59"), nunca como "23-12-2026 00:00".
+- Líneas con precio unitario congelado y subtotal; datos de pago (`payment_ref`), de despacho
+  (`courier`, `tracking_number`) y motivo de cancelación cuando existan.
+- **Avance:** indicador de pasos con las mismas etiquetas que las insignias: Pendiente de pago →
+  Pagada, por despachar → En despacho → Entregada. El paso actual se marca (`aria-current="step"`);
+  Cancelada, No entregada, Devolución en camino y Devuelta reemplazan el indicador por su insignia y
+  la fecha.
+- Enlace "Ver auditoría" a la línea de tiempo.
+- **Acciones según el estado:** solo se muestran las válidas.
+
+| Estado | Insignia | Acciones visibles |
+|---|---|---|
+| `PENDING_PAYMENT` | "Pendiente de pago", `warning` | Pagar (solo mientras `seconds_left > 0`), Cancelar |
+| `PENDING_PAYMENT` con `payment_in_progress` | "Confirmando pago", `info` | — (no vence: se oculta la cuenta regresiva y se relee la orden cada 5 segundos) |
+| `AWAITING_DISPATCH` | "Pagada, por despachar", `info` | Despachar, Cancelar |
+| `IN_DISPATCH` | "En despacho", `info` | Marcar entregada, Registrar entrega fallida |
+| `DELIVERY_FAILED` | "No entregada", `danger` | Recibir devolución, Registrar pérdida (solo si el motivo no es `LOST`) |
+| `DELIVERED` | "Entregada", `success` | Retracto (solo mientras `now < retract_until`) |
+| `RETURN_PENDING` | "Devolución en camino", `info` | Recibir devolución |
+| `RETURNED` | "Devuelta", neutra | — |
+| `CANCELLED` | "Cancelada", `danger` | — |
+
+- **Pagar:** crea la transacción (`POST /orders/{id}/payment-transactions`) y abre la pasarela
+  simulada: diálogo "Pasarela de pago de prueba" con el monto que entregó esa respuesta, "Aprobar
+  pago" y "Rechazar pago". La elección se envía a la `url` de la transacción (`{token, approve}`) y
+  después se confirma con `POST /orders/{id}/payment` (`{token}`). Cerrar el diálogo sin elegir no
+  cobra nada y "Pagar" crea otra transacción. Resultado `ACCEPTED` (200): toast "Pago aprobado".
+  `REJECTED` (200): la orden pasa a Cancelada con "Pago rechazado".
+- **Cancelar:** diálogo de confirmación con motivo (Cliente / Tienda). Si estaba pagada: "Se
+  solicitará el reembolso del pago".
+- **Despachar:** diálogo con courier y número de seguimiento (máximo 80 caracteres cada uno).
+- **Registrar entrega fallida** (`POST /orders/{id}/fail-delivery`): diálogo con el motivo, `LOST`
+  "El courier perdió el paquete", `REFUSED` "El cliente lo rechazó" o `UNREACHABLE` "No se encontró al
+  cliente", y el aviso "Úsalo solo si el courier ya no hará más intentos". Con `LOST` agrega "Se
+  solicitará el reembolso"; con los demás, "El reembolso se solicita cuando el paquete vuelva a la
+  bodega". La orden muestra después ese motivo.
+- **Registrar pérdida:** el paquete se perdió en el viaje de vuelta. Misma ruta con `LOST` y
+  confirmación "Se solicitará el reembolso".
+- **Retracto:** confirmación "El cliente debe devolver el producto. El reembolso se solicita cuando la
+  bodega lo reciba y lo revise".
+- **Recibir devolución** (`POST /orders/{id}/receive-return`): confirmación "La orden se marcará como
+  devuelta, sus unidades vuelven al stock y se solicitará el reembolso". Si el motivo es `LOST`, omite
+  el reembolso, que ya se solicitó.
+- Motivos de cancelación mostrados: `PAYMENT_REJECTED` "Pago rechazado", `PAYMENT_EXPIRED` "No se
+  pagó a tiempo", `CUSTOMER` "Cancelada por el cliente", `STORE` "Cancelada por la tienda".
+- **En vivo:** suscrito al canal de la orden; un cambio de estado (por ejemplo, vencimiento por falta
+  de pago) actualiza la cabecera y las acciones sin recargar y muestra un toast.
+- **409 `InvalidOrderTransitionError`** (otra pestaña ya la canceló): toast "La orden cambió
+  mientras la veías" y recarga del detalle.
+  Si pasó al pagar, no se cobró nada: "Se acabó el tiempo para pagar. No se te cobró nada" cuando el
+  plazo terminó y "La orden ya no se puede pagar. No se te cobró nada" en los demás casos.
+- **409 `PaymentInProgressError`** (al pagar o cancelar mientras otro pago de la orden espera la
+  respuesta de la pasarela): toast "Estamos confirmando un pago de esta orden. Espera unos segundos"
+  y recarga del detalle. Mientras tanto la orden no vence.
+- **409 `PaymentConflictError`** (la transacción es de otra orden o ya se aprobó o rechazó): "Este
+  pago no corresponde a la orden o ya fue registrado" y recarga del detalle.
+- **409 `PaymentNotCompletedError`** (la transacción venció antes de confirmarse, o el cliente no
+  eligió en la pasarela): "No se completó el pago y no se cobró nada. Vuelve a pagar" y cierre del
+  diálogo.
+- **503 `PaymentGatewayUnavailableError`**: "La pasarela no responde. Intenta de nuevo en unos
+  segundos"; el diálogo queda abierto y "Reintentar" repite el mismo paso, que es seguro.
+
+### 5.6 Línea de tiempo de auditoría (`/auditoria` y `/ordenes/:id/auditoria`)
+
+- `/auditoria` (entrada "Auditoría" de la barra lateral) muestra un buscador por número de orden y
+  las últimas órdenes vistas en esta sesión; elegir una navega a `/ordenes/:id/auditoria`.
+
+- Lista vertical en orden cronológico (por `position`), un evento por nodo: ícono y nombre legible,
+  fecha y hora del tenant, resumen del payload y botón "Ver detalle" que despliega el JSON completo,
+  `event_id` y `correlation_id`.
+- Nombres: `OrderCreated` "Orden creada", `OrderPaid` "Pago aprobado", `OrderDispatched`
+  "Despachada", `OrderDelivered` "Entregada", `OrderRetracted` "Retracto aceptado",
+  `OrderDeliveryFailed` "No se pudo entregar", `OrderReturned` "Devolución recibida",
+  `OrderCancelled` "Cancelada", `RefundRequested` "Reembolso solicitado".
+- **En vivo:** los eventos nuevos se agregan al final con una animación breve, sin recargar.
+- **404:** `images.empty_timeline` y "Aún no hay eventos de esta orden. Si la acabas de crear, aparecerán en unos segundos" (la
+  auditoría no distingue una orden inexistente de una cuyos eventos no llegan). La suscripción en
+  vivo a esa orden responde `order_not_found` por el mismo motivo: el panel la reintenta a los 1, 2
+  y 4 s y, cuando recibe `subscribed`, vuelve a leer la línea de tiempo por REST (el evento que hizo
+  existir a la orden ya pasó y no llega por la conexión en vivo). Si el tercer reintento también
+  falla, la vista queda en este estado con "Reintentar", que vuelve a leer y a suscribirse.
+- **503:** "La auditoría no está disponible en este momento" con "Reintentar"; el detalle de la orden
+  sigue funcionando.
+
+## 6. Conexión en vivo
+
+El panel mantiene una conexión WebSocket con audit-catalog (`/ws`; protocolo en
+[`docs/live-protocol.md`](live-protocol.md): protocolo en la 3.8, reanudación y carrito en la 3.9). Cada vista se
+suscribe a lo que muestra: el catálogo al canal de stock, el detalle y la auditoría al canal de la
+orden, el carrito a los SKU de sus productos (3.9).
+
+| Estado | Indicador en la barra lateral | Comportamiento |
+|---|---|---|
+| **Conectado** | punto relleno y "En vivo" | Los cambios llegan solos. |
+| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Los datos visibles se mantienen. Al volver, el panel envía `resume` con el último `event_id` recibido, el canal por el que llegó y sus suscripciones (sin `event_id`, se suscribe y lee por REST), y recupera lo perdido sin recargar. Si la respuesta trae `complete: false`, cada vista recarga su dato por REST (ya suscrita). |
+| **Sin conexión** | punto tachado y "Sin conexión"; el banner usa `danger` | Tras 6 intentos fallidos o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". |
+
+- El indicador es un botón: al pulsarlo muestra la hora del último evento recibido y, en
+  "Sin conexión", reintenta.
+- Sin conexión en vivo el panel sigue funcionando por REST; cada acción del usuario vuelve a leer
+  el dato que muestra.
+- Al volver a "Conectado" desde "Sin conexión", la vista recarga su dato por REST además de
+  reanudar, para no depender de que el servidor conserve todos los eventos perdidos.
+- El heartbeat (`ping` cada 15 s, `pong`) es transparente para el usuario; solo un `pong`
+  faltante pasa a "Reconectando". El servidor cierra con 4408 una conexión que no envía nada en
+  45 s, y con 4429 a un cliente que no lee sus eventos; ambos cierres se tratan como una caída.
+
+## 7. Flujos
+
+### 7.1 Crear orden sin duplicados
+
+1. Al abrir `/ordenes/nueva` el panel genera una `Idempotency-Key` (UUID v4).
+2. "Crear orden" envía `POST /orders` con esa clave y deshabilita el botón ("Creando…").
+3. Si el resultado no se conoce (corte de red, timeout de 15 s o 5xx), el panel reintenta hasta 3
+   veces con **la misma clave y el mismo cuerpo**; la API devuelve la orden ya creada si el primer
+   intento sí llegó, con su estado actual y `Idempotent-Replayed: true`. El usuario ve una sola
+   orden.
+4. Si tras los reintentos el resultado sigue sin conocerse, el formulario **queda bloqueado** con
+   "No sabemos si la orden se creó" y el único botón "Reintentar" (misma clave y mismo cuerpo). La
+   clave y el cuerpo se guardan en el navegador para reintentar aunque se recargue la página.
+5. Solo una respuesta 4xx definitiva (400, 409, 422 de validación) libera el formulario: la API no
+   guarda nada de un intento rechazado, así que al editar se genera una clave nueva.
+6. 422 `IdempotencyKeyReusedError` significa que **ya existe** una orden con esa clave y otro
+   cuerpo: no se reintenta ni se genera otra clave. Se avisa "Ya se creó una orden con este envío;
+   revisa tus órdenes antes de crear otra" con enlace a la lista, y se registra en consola.
+
+### 7.2 Del carrito a la orden
+
+Catálogo → agregar al carrito → carrito (aceptar precios si cambiaron) → "Comprar" envía
+`POST /carts/{id}/checkout` con `Idempotency-Key` (mismas reglas que §7.1; la pantalla del carrito
+queda bloqueada mientras el resultado no se conozca) → detalle de la orden
+creada en "Pendiente de pago" → Pagar.
+
+### 7.3 Ciclo de vida de la orden
+
+Pendiente de pago → (pago) Pagada, por despachar → (despacho) En despacho → (entrega) Entregada →
+(retracto dentro del plazo) Devolución en camino → (llega a la bodega) Devuelta. Si el courier no logra
+entregarla: En despacho → No entregada → (si el paquete vuelve) Devuelta. Desde Pendiente de pago y
+Pagada, por despachar se puede cancelar; sin pago dentro del plazo la orden se cancela sola ("No se pagó a tiempo").
+
+## 8. Errores y mensajes
+
+Todas las respuestas de error traen `{error, detail}`. El panel decide el mensaje por el código
+HTTP, el campo `error` y la pantalla. Muestra `detail` solo donde la tabla lo indica y nunca
+interpreta su texto. Los `detail` del dominio vienen en español, pero no todos: los 422 de
+validación del esquema traen mensajes en inglés y algunos `detail` llevan fechas ISO en UTC
+(`CartExpiredError`, `RetractPeriodExpiredError`). En esos casos el panel usa su propio mensaje y
+formatea las fechas en la zona del tenant con los datos que ya tiene.
+
+| Código | `error` | Dónde | Mensaje al usuario |
+|---|---|---|---|
+| 400 | `InvalidIdempotencyKeyError` | Crear orden, comprar | Error del panel (la clave la genera el panel): se registra en consola y se muestra "No pudimos enviar la orden"; la API no guardó nada, así que se genera una clave nueva |
+| 404 | `ProductNotFoundError`, `OrderNotFoundError`, `CartNotFoundError` | Detalles | "No encontramos {producto/orden/carrito}" con enlace a la lista |
+| 404 | (timeline) | Auditoría | Ver §5.6 |
+| 409 | `InsufficientStockError` | Crear orden, comprar | `detail` + relectura de stock y botón "Usar N" (§5.4, §5.2) |
+| 409 | `InsufficientStockError` | Ajustar stock | "No puedes retirar más unidades de las disponibles; el resto está reservado por órdenes" |
+| 409 | `InvalidStockOperationError` | Ajustar stock | "No se pudo aplicar el ajuste" y recarga del producto |
+| 409 | `InvalidCartStateError` | Carrito | "Este carrito ya se compró" (§5.2) |
+| 422 | `InvalidCartError` | Comprar | "Tu carrito está vacío" |
+| 409 | `CartPriceChangedError` | Comprar | Ver §5.2; usa `changes` |
+| 409 | `InvalidOrderTransitionError` | Acciones de orden | "La orden cambió mientras la veías" y recarga |
+| 409 | `PaymentInProgressError` | Pagar, cancelar | "Estamos confirmando un pago de esta orden. Espera unos segundos" |
+| 409 | `PaymentConflictError` | Pagar | "Este pago no corresponde a la orden o ya fue registrado" |
+| 502 | `PaymentMismatchError` | Pagar | "No pudimos confirmar tu pago. Lo estamos revisando; no vuelvas a pagar" |
+| 409 | `PaymentNotCompletedError` | Pagar | "No se completó el pago y no se cobró nada. Vuelve a pagar" |
+| 503 | `PaymentGatewayUnavailableError` | Pagar | "La pasarela no responde. Intenta de nuevo en unos segundos" |
+| 409 | `RetractPeriodExpiredError` | Retracto | "El plazo de retracto venció el {último día}" (fecha desde `retract_until`, §5.5) |
+| 409 | `ProductAlreadyExistsError` | (alta de producto, fuera del panel) | — |
+| 410 | `CartExpiredError` | Carrito | Ver §5.2 |
+| 422 | `IdempotencyKeyReusedError` | Crear orden, comprar | Ver §7.1 paso 6 |
+| 422 | otros del dominio | Formularios | `detail` bajo el campo o arriba del formulario |
+| 422 | `InvalidRequestError` | Formularios | "Revisa los datos ingresados" (el panel valida antes de enviar) |
+| 500 | — | orders-inventory | "No pudimos completar la operación. Intenta de nuevo en unos segundos." |
+| 503 | `ServiceUnavailable` | orders-inventory | La tienda aún no está configurada (falta crear el tenant): "La tienda todavía no está disponible." |
+| 503 | — | audit-catalog | Atributos: "Atributos no disponibles" en la columna; auditoría: §5.6 |
+| sin respuesta | — | cualquiera | "No hay conexión con el servidor" + Reintentar |
+
+Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuesta.
+
+## 9. Accesibilidad
+
+- Contraste AA (§3.1); el foco de teclado es siempre visible (contorno de 2 px: `accent` sobre
+  superficies, `focus_on_primary` en la barra lateral).
+- El estado nunca se comunica solo por color: insignias y el indicador de conexión llevan texto.
+- Los cambios en vivo y los toasts se anuncian con `aria-live="polite"`; los errores de formulario
+  con `aria-live="assertive"` y quedan asociados a su campo.
+- Las cuentas regresivas no se anuncian cada segundo: solo al cruzar 10 min y 1 min.
+- Todo es operable con teclado; los diálogos atrapan el foco y se cierran con Escape.
+
+## 10. Pendientes
+
+| Pendiente | Dónde se resuelve |
+|---|---|
+| `GET /orders` con paginación y filtro por estado | Derivado a planificación |
+| Protocolo `/ws`, reanudación y avisos del carrito | 3.8 y 3.9 |
+| Resolución del tenant actual | 4.11 |
+| Roles (cliente, operador, administrador del tenant, administrador de plataforma con selector de tenant) y tienda para clientes con el tenant por dominio | Propuesta en revisión con Gonzalo; la tienda va a planificación |
+| Contraste de `primary` contra los fondos del preset en audit-catalog, y preset en `libs/ui` | Tareas nuevas del Sprint 4 (T1 y T2) |

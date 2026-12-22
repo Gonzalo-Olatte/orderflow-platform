@@ -15,8 +15,10 @@ dependencies = [
 
 [project.scripts]
 orders-inventory-relay = "orders_inventory.infrastructure.messaging.relay:main"
+orders-inventory-tenant = "orders_inventory.infrastructure.create_tenant:main"
 orders-inventory-seed = "orders_inventory.infrastructure.seed:main"
 orders-inventory-expirer = "orders_inventory.infrastructure.expiration:main"
+orders-inventory-reconciler = "orders_inventory.infrastructure.reconciliation:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

@@ -12,9 +12,11 @@ from orders_inventory.domain.events import (
     OrderCancelled,
     OrderCreated,
     OrderDelivered,
+    OrderDeliveryFailed,
     OrderDispatched,
     OrderLineSnapshot,
     OrderPaid,
+    OrderRetracted,
     OrderReturned,
     ProductPriceChanged,
     RefundRequested,
@@ -35,6 +37,8 @@ EXAMPLES: list[DomainEvent] = [
     OrderCancelled(order_id="o-1", reason="STORE", released=LINE, currency="CLP"),
     OrderDispatched(order_id="o-1", courier="Starken", tracking_number="ST-1"),
     OrderDelivered(order_id="o-1", delivered_at=AT, retract_until=AT),
+    OrderDeliveryFailed(order_id="o-1", reason="LOST"),
+    OrderRetracted(order_id="o-1"),
     OrderReturned(order_id="o-1", returned=LINE, currency="CLP"),
     RefundRequested(
         order_id="o-1", payment_ref="WP-1", amount="9990", currency="CLP", reason="RETRACT"

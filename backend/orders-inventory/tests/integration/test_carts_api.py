@@ -10,7 +10,6 @@ from sqlalchemy import Engine
 
 from orders_inventory.application.use_cases.orders import utc_now
 from orders_inventory.domain.cart import Cart, CartId
-from orders_inventory.domain.order import OrderPolicy
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from tests.integration.test_sql_unit_of_work import read_outbox
@@ -22,9 +21,7 @@ BUYERS = 6
 
 def shop(engine: Engine) -> TestClient:
     """Una sola aplicación compartida por todos los hilos (un proceso), con catálogo cargado."""
-    client = TestClient(
-        create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine), policy=OrderPolicy())
-    )
+    client = TestClient(create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine)))
     for product, units in ((TSHIRT, 10), (MUG, 5)):
         assert client.post("/products", json={**product, "initial_stock": units}).status_code == 201
     return client

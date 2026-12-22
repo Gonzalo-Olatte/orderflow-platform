@@ -3,8 +3,11 @@
 Cada línea trae ``timestamp`` (UTC), ``level``, ``logger``, ``message`` y ``request_id``
 (``null`` fuera de una petición), más los campos que el código pase en ``extra``.
 El nivel mínimo se lee de la variable de entorno ``LOG_LEVEL`` (``INFO`` por defecto).
+Las líneas salen siempre en UTF-8, también en Windows con la salida redirigida a un archivo.
 """
 
+import codecs
+import io
 import json
 import logging
 import os
@@ -42,14 +45,28 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
+def ensure_utf8(stream: TextIO) -> TextIO:
+    """Deja el flujo de texto escribiendo en UTF-8 y lo devuelve.
+
+    En Windows, si la salida estándar se redirige a un archivo o a una tubería, Python la abre
+    con la página de códigos del sistema (cp1252): las tildes quedan ilegibles para cualquier
+    lector UTF-8 y un carácter fuera de esa página rompe la línea. Solo se reconfigura un
+    ``TextIOWrapper`` con otra codificación; los flujos en memoria se dejan como están.
+    """
+    if isinstance(stream, io.TextIOWrapper) and codecs.lookup(stream.encoding).name != "utf-8":
+        stream.reconfigure(encoding="utf-8")
+    return stream
+
+
 class JsonStreamHandler(logging.StreamHandler):  # type: ignore[type-arg]
     """Handler con formato JSON; escribe a la salida estándar salvo que se indique otro flujo.
 
-    Su tipo propio permite reemplazarlo sin tocar los handlers de terceros.
+    La salida estándar se pasa a UTF-8 (ver ``ensure_utf8``). Su tipo propio permite
+    reemplazarlo sin tocar los handlers de terceros.
     """
 
     def __init__(self, stream: TextIO | None = None) -> None:
-        super().__init__(stream if stream is not None else sys.stdout)
+        super().__init__(stream if stream is not None else ensure_utf8(sys.stdout))
         self.setFormatter(JsonFormatter())
 
 
