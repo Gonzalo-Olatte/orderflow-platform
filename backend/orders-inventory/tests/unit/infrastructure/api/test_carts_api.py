@@ -7,9 +7,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from orders_inventory.domain.cart import CartId
-from orders_inventory.domain.order import OrderPolicy
-from orders_inventory.infrastructure.api.app import create_app
-from tests.unit.application.fakes import InMemoryUnitOfWork
 
 TSHIRT = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
 MUG = {"sku": "MUG-002", "name": "Taza", "price": "4990", "currency": "CLP"}
@@ -164,6 +161,7 @@ def test_repeating_the_checkout_returns_the_same_order(client):
 
     assert second.status_code == 201
     assert second.json() == first.json()
+    assert second.headers["Idempotent-Replayed"] == "true"
 
 
 def test_checkout_requires_the_idempotency_key(client):
@@ -222,6 +220,7 @@ def test_openapi_documents_the_cart_routes(client):
 
     checkout_responses = spec["paths"]["/carts/{cart_id}/checkout"]["post"]["responses"]
     assert {"201", "400", "404", "409", "410", "422"} <= set(checkout_responses)
+    assert "Idempotent-Replayed" in checkout_responses["201"]["headers"]
     assert "PriceChangedResponse" in spec["components"]["schemas"]
     assert set(spec["paths"]) >= {
         "/carts",
@@ -230,10 +229,3 @@ def test_openapi_documents_the_cart_routes(client):
         "/carts/{cart_id}/items/{sku}",
         "/carts/{cart_id}/items/{sku}/price-acceptance",
     }
-
-
-def test_the_cart_policy_comes_from_the_environment(monkeypatch, store):
-    monkeypatch.setenv("CART_TTL_MINUTES", "7")
-    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store), policy=OrderPolicy())
-
-    assert app.state.cart_policy.ttl == timedelta(minutes=7)

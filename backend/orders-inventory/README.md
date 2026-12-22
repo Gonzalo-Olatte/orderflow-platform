@@ -24,7 +24,7 @@ dominio no conoce estas clases: los repositorios traducen entre filas y agregado
 
 ```bash
 make up        # PostgreSQL local con docker compose (desde la raíz)
-make migrate   # alembic upgrade head contra la base de .env
+make migrate   # migraciones y tenant por defecto en la base de .env
 ```
 
 La conexión se arma con `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`,
@@ -33,19 +33,23 @@ para una base administrada en la nube. Volver a aplicar `make migrate` no cambia
 ya está al día. Sin `make`, o para revertir, desde esta carpeta:
 
 ```bash
-uv run --env-file ../../.env alembic upgrade head     # lo mismo que make migrate
+uv run --env-file ../../.env alembic upgrade head     # make migrate, paso 1: esquema
+uv run --env-file ../../.env orders-inventory-tenant  # make migrate, paso 2: tenant, repetible
 uv run --env-file ../../.env alembic downgrade base   # borra todas las tablas
 uv run --env-file ../../.env orders-inventory-seed    # make seed: productos de ejemplo, repetible
 ```
 
 | Tabla              | Contenido                                                                     |
 |--------------------|-------------------------------------------------------------------------------|
+| `tenants`          | Moneda (fija) y políticas de venta de cada tenant.                            |
 | `products`         | SKU, nombre, precio, existencias y reservas (CHECK `reserved <= on_hand`).    |
-| `orders`           | Estado, `pay_until`, referencia de pago, courier y seguimiento, `retract_until` y motivo de cancelación. |
+| `orders`           | Estado, `pay_until`, pago en curso (`payment_token`), referencia de pago, courier y seguimiento, `retract_until` y motivo de cancelación. |
 | `order_lines`      | Líneas en orden (`position`), un SKU por orden, precio unitario congelado.    |
 | `carts`            | Estado, vencimiento y la orden que generó al comprarse.                       |
 | `cart_items`       | Ítems en orden, con el precio y la moneda que vio el cliente.                 |
 | `payments`         | Cada confirmación de pago recibida; `payment_ref` única evita aplicarla dos veces. |
+| `payment_transactions` | Transacciones creadas en la pasarela y la referencia de su pago registrado. |
+| `simulated_webpay_transactions` | Estado de la pasarela simulada; la tienda no la lee.             |
 | `idempotency_keys` | `Idempotency-Key` única, SHA-256 del cuerpo y respuesta guardada.             |
 | `outbox`           | Eventos de dominio por publicar, en orden (`position`), con `correlation_id`. |
 
@@ -101,13 +105,149 @@ moneda y existencias), así la API no conoce los agregados:
 
 | Caso de uso      | Qué hace                                                   | Eventos al outbox     |
 |------------------|------------------------------------------------------------|-----------------------|
-| `create_product` | Alta con stock inicial opcional; un SKU repetido da `ProductAlreadyExistsError`. | `StockAdjusted` si hay stock inicial |
+| `create_product` | Alta con stock inicial opcional, en la moneda del tenant; un SKU repetido da `ProductAlreadyExistsError`. | `StockAdjusted` si hay stock inicial |
 | `adjust_stock`   | Ingreso (`change` > 0) o retiro (< 0) con el producto bloqueado; nunca retira lo reservado. | `StockAdjusted` |
 | `change_price`   | Precio nuevo en la moneda del producto; repetir el precio no hace nada. | `ProductPriceChanged` (precio y moneda anteriores y nuevos) |
 | `get_product`, `list_products` | Consultas sin bloqueo, ordenadas por SKU. | — |
 
+### Una sola moneda por tenant
+
+Cada tenant (la tienda) vende en una sola moneda, que se elige al crearlo y no se puede cambiar
+después, y un producto nunca cambia de moneda. Los precios se muestran en esa misma moneda: no hay
+conversión. La regla se exige en cada lugar donde podría romperse, con `CurrencyMismatchError`
+(422) y sin cambiar nada:
+
+| Dónde | Qué impide |
+|---|---|
+| `Tenant` | Es inmutable, y la API de políticas no acepta una moneda. |
+| `tenants_currency_is_fixed` | Cambiar la moneda con un `UPDATE` directo: lo rechaza un trigger de PostgreSQL. |
+| `Tenant.require_currency_of_catalog` | Crear el tenant en otra moneda si ya hay productos guardados. |
+| `Product.create(tenant, ...)` | Dar de alta un producto en una moneda que no es la del tenant. |
+| `Product.change_price` | Pasar un producto a otra moneda. |
+| `Cart.add_item` y `Cart.accept_price` | Que un producto ya agregado cambie de moneda dentro del carrito. |
+
+Un carrito o una orden con productos de dos monedas también se rechaza (422), con
+`InvalidCartError` o `InvalidOrderError`.
+
+Una base anterior a esta regla podría tener ya productos en dos monedas: hay que corregirla a mano,
+porque el tenant no se puede crear con ninguna. Se revisa con
+`SELECT currency, count(*) FROM products GROUP BY currency`.
+
+Los productos de ejemplo de `make seed` están en CLP: en una tienda con otra moneda no carga
+ninguno y lo avisa (si ya estaban cargados, solo informa que existen). El constructor de `Product`
+no comprueba la moneda del tenant, para que todo producto guardado se pueda leer.
+
 Las pruebas (`tests/unit/application/test_product_use_cases.py`) usan la unidad de trabajo en
 memoria, que cumple el mismo contrato que la de PostgreSQL.
+
+## Tenant y sus políticas
+
+El tenant se guarda en la tabla `tenants` con su moneda y sus políticas de venta. Lo crea
+`orders-inventory-tenant`, que `make migrate` corre después de las migraciones: es repetible y, si
+el tenant ya existe, no cambia nada. Mientras no exista, la API responde 503 a todo lo que necesite
+sus políticas (carritos, crear una orden, despachar, entregar y dar de alta productos) y el seed no
+carga nada.
+
+| Ruta | Qué hace |
+|---|---|
+| `GET /tenants/{id}` | Moneda, políticas y `effective_max_order_lines`, el máximo que rige. |
+| `PUT /tenants/{id}/policies` | Reemplaza todas las políticas. Todos los campos son obligatorios; uno desconocido, como `currency`, da 422. |
+
+| Política | Por defecto | Admite | Valor inicial |
+|---|---|---|---|
+| `timezone` | `UTC` | Zona IANA; cuenta el retracto y es la del panel (`America/Santiago` en Chile) | `ORDER_LEGAL_TIMEZONE` |
+| `locale` | `es-CL` | Idioma y país (`es-CL`, `en-US`); formato de montos y fechas en el panel | — |
+| `payment_window_minutes` | 20 | 1 a 43200 (30 días); minutos con el stock reservado esperando el pago | `ORDER_PAYMENT_WINDOW_MINUTES` |
+| `retract_days` | 30 | 1 a 365; días corridos desde la entrega (la ley chilena exige al menos 10) | `ORDER_RETRACT_DAYS` |
+| `cart_ttl_minutes` | 120 | 1 a 43200; vigencia del carrito desde su último cambio | `CART_TTL_MINUTES` |
+| `max_order_lines` | `null` | `null` (sin máximo propio: rige el tope de la plataforma) o 1 a 150 | — |
+| `couriers` | `[]` | Hasta 20 nombres con los que se puede despachar; vacía admite cualquiera | — |
+| `low_stock_threshold` | 5 | 0 a 10000; desde cuántas unidades el panel avisa que quedan pocas | — |
+
+- **Las variables de entorno son solo los valores iniciales.** Se leen una vez, al crear el tenant,
+  junto con `TENANT_CURRENCY` (CLP si falta). Un valor inválido impide crearlo, con el motivo.
+- **Un cambio rige desde la petición siguiente**, en todas las instancias de la API y sin reiniciar:
+  las políticas se leen de la base en cada petición y no se guardan en memoria.
+- **Lo ya creado conserva su plazo.** `pay_until`, `retract_until` y el vencimiento del carrito se
+  guardan al fijarlos; el del carrito se vuelve a calcular con su próximo cambio.
+- **Bajar `max_order_lines`** no toca las órdenes existentes. Un carrito que ya lo supera se puede
+  ver y reducir, pero no comprar (422) hasta que cumpla el máximo.
+- **El tope de 150 no se puede superar:** lo comprueban el dominio y un CHECK de PostgreSQL.
+- **Sin PostgreSQL** la petición falla: nunca se vende con políticas supuestas.
+
+La plataforma todavía no identifica al tenant de una petición, así que se vende siempre con
+`default`. Lo resuelve una sola dependencia (`current_tenant` en
+`infrastructure/api/dependencies.py`). Tampoco hay roles: hasta que existan, quien llega a la API
+puede cambiar las políticas, igual que los precios y el stock.
+
+**Actualizar una instalación anterior:** correr `make migrate`. Crea el tenant con los valores que
+tenga `.env` en ese momento, los mismos con los que se venía vendiendo. Si alguno supera los máximos
+de la tabla, que antes no existían, el comando lo indica y hay que ajustarlo para crear el tenant.
+
+### Cómo verificar las políticas
+
+En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`.
+
+**Terminal 1**, la API en el puerto 8000:
+
+```powershell
+docker compose up -d --wait postgres
+cd backend/orders-inventory
+uv run --env-file ../../.env alembic upgrade head
+uv run --env-file ../../.env orders-inventory-tenant
+uv run --env-file ../../.env orders-inventory-seed
+uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory
+```
+
+**Terminal 2**, funciones para cambiar políticas, comprar y ver el motivo de un rechazo:
+
+```powershell
+$tenant = "http://localhost:8000/tenants/default"
+function Set-Policy($changes) {
+    $policies = (Invoke-RestMethod $tenant).policies
+    foreach ($name in $changes.Keys) { $policies.$name = $changes[$name] }
+    Invoke-RestMethod "$tenant/policies" -Method Put -ContentType "application/json" -Body ($policies | ConvertTo-Json)
+}
+function Buy($skus) {
+    $items = @($skus | ForEach-Object { @{ sku = $_; quantity = 1 } })
+    $body = @{ items = $items } | ConvertTo-Json -Depth 3
+    $key = @{ "Idempotency-Key" = [guid]::NewGuid().ToString() }
+    Invoke-RestMethod "http://localhost:8000/orders" -Method Post -ContentType "application/json" -Headers $key -Body $body
+}
+function Show-Error([scriptblock]$call) {
+    try { & $call } catch {
+        $stream = $_.Exception.Response.GetResponseStream()
+        $stream.Position = 0
+        $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+        "$([int]$_.Exception.Response.StatusCode) $($reader.ReadToEnd())"
+    }
+}
+```
+
+1. **Máximo de líneas.** Con un máximo de 1, la orden de dos productos responde 422 ("La orden
+   admite hasta 1 líneas: tiene 2"); sin máximo propio rige 150 y se crea.
+
+   ```powershell
+   (Set-Policy @{ max_order_lines = 1 }).effective_max_order_lines
+   Show-Error { Buy "MUG-003", "TSH-001" }
+   (Set-Policy @{ max_order_lines = $null }).effective_max_order_lines
+   (Buy "MUG-003", "TSH-001").status
+   ```
+
+2. **Tope de la plataforma y moneda.** Los dos cambios responden 422 y no cambian nada.
+
+   ```powershell
+   Show-Error { Set-Policy @{ max_order_lines = 151 } }
+   $withCurrency = (Invoke-RestMethod $tenant).policies | Select-Object *, @{ Name = "currency"; Expression = { "USD" } }
+   Show-Error { Invoke-RestMethod "$tenant/policies" -Method Put -ContentType "application/json" -Body ($withCurrency | ConvertTo-Json) }
+   (Invoke-RestMethod $tenant).currency
+   ```
+
+3. **La base también protege la moneda:** el trigger rechaza el cambio directo.
+
+   ```powershell
+   docker compose exec postgres psql -U orderflow -d orders_inventory -c "UPDATE tenants SET currency = 'USD'"
+   ```
 
 ## Crear una orden (reserva bloqueante)
 
@@ -127,15 +267,8 @@ memoria, que cumple el mismo contrato que la de PostgreSQL.
    `pay_until = ahora + payment_window`, reserva el stock y deja `OrderCreated` en el outbox, todo
    en el mismo commit.
 
-La `OrderPolicy` sale de la configuración con `infrastructure.config.order_policy()`:
-
-| Variable                       | Por defecto | Uso                                           |
-|--------------------------------|-------------|-----------------------------------------------|
-| `ORDER_PAYMENT_WINDOW_MINUTES` | `20`        | Minutos que la orden mantiene el stock reservado esperando el pago. |
-| `ORDER_RETRACT_DAYS`           | `10`        | Días de derecho a retracto tras la entrega.   |
-| `ORDER_LEGAL_TIMEZONE`         | `UTC`       | Zona horaria de los plazos legales (`America/Santiago` en Chile). |
-
-Un valor inválido detiene el arranque con `OrderPolicyConfigError`. Las pruebas de integración
+La `OrderPolicy` sale de las políticas del tenant (`TenantPolicies.order_policy`, ver
+[Tenant y sus políticas](#tenant-y-sus-políticas)). Las pruebas de integración
 (`tests/integration/test_create_order.py`) lanzan compradores simultáneos contra PostgreSQL real:
 de seis por la última unidad solo uno la reserva, y ocho órdenes con los mismos SKU en orden
 inverso terminan todas sin interbloquearse.
@@ -146,8 +279,11 @@ Cada creación lleva una clave del cliente (`CreateOrder.idempotency_key`; la AP
 toma del header `Idempotency-Key`). Debe tener de 1 a 255 caracteres ASCII visibles, sin espacios;
 si no, `InvalidIdempotencyKeyError`.
 
-- **Misma clave y mismo cuerpo:** devuelve la respuesta guardada, idéntica, sin bloquear productos
-  ni crear otra orden. Sirve para reintentar sin miedo cuando se cortó la red.
+- **Misma clave y mismo cuerpo:** devuelve la misma orden con su estado actual (pendiente con el
+  tiempo que le queda, pagada, cancelada…) y el header `Idempotent-Replayed: true`, sin bloquear
+  productos ni crear otra orden. Sirve para reintentar sin miedo cuando se cortó la red, y el
+  cliente nunca ve como pendiente una orden que ya no lo está. Responde 201 como la primera vez: el
+  header distingue el reintento de una orden nueva.
 - **Misma clave con otro cuerpo:** `IdempotencyKeyReusedError` (422 en la 2.7) y nada cambia. El
   cuerpo se compara por su SHA-256 canónico: el orden de los campos no importa, el de las líneas sí.
 - **Un intento que falló** (por ejemplo, sin stock) no guarda la clave: repetirlo lo vuelve a intentar.
@@ -158,7 +294,7 @@ mismo commit que la orden, su reserva y `OrderCreated`. Antes de bloquear produc
 petición esperan al primero y luego leen su respuesta (con READ COMMITTED cada sentencia ve lo ya
 confirmado), en vez de competir por el stock. La clave primaria de la tabla es el respaldo final:
 si aun así llegara un duplicado, el commit falla con `DuplicateAggregateError` y el caso de uso
-devuelve la respuesta guardada.
+responde con la orden de la otra petición, como en un reintento.
 
 ## Cancelar una orden
 
@@ -188,6 +324,13 @@ Es un proceso aparte de la API. Cada pasada lee los eventos pendientes en orden 
 publica en el exchange `orderflow.events` y marca cada uno solo cuando RabbitMQ confirmó que quedó
 en una cola. La entrega es *al menos una vez*: el consumidor descarta repetidos por `event_id`.
 
+El cuerpo del mensaje lleva `event_id`, `event_type`, `event_version`, `aggregate_id`,
+`occurred_at`, `position` y `payload`. `position` es la del outbox: los eventos de una orden se
+guardan con la orden bloqueada, así que su `position` sigue el orden en que ocurrieron, aun cuando
+`occurred_at` empata (al cancelar una orden pagada, `OrderCancelled` y `RefundRequested` pueden
+quedar con el mismo instante). audit-catalog ordena con ella la línea de tiempo de cada orden. Al
+desplegar, el consumidor de audit-catalog va antes que este relay (ver su README).
+
 | Falla                                   | Qué hace el relay                                        |
 |-----------------------------------------|----------------------------------------------------------|
 | RabbitMQ no responde, o ninguna cola está enlazada | `outbox.event.publish_failed`; el evento queda pendiente y se reintenta. |
@@ -216,6 +359,49 @@ siguiente.
 | `ORDER_EXPIRATION_INTERVAL_SECONDS` | `30`        | Espera entre pasadas; a lo más 86400 (un día).  |
 | `ORDER_EXPIRATION_BATCH_SIZE`       | `100`       | Órdenes por pasada; a lo más 10000.             |
 
+## Conciliar los pagos (job)
+
+```bash
+make reconcile                                             # desde la raíz
+uv run --env-file ../../.env orders-inventory-reconciler   # lo mismo, desde esta carpeta
+```
+
+Antes de cobrar, la tienda deja la orden con ese pago en curso. Si falla antes de registrar el
+resultado (se cae la base, el proceso o la pasarela) y el cliente no reintenta, la orden queda así:
+no vence, no se cancela y no admite otro pago. Cada pasada termina esos pagos repitiendo la
+confirmación en la pasarela, que no cobra dos veces la misma transacción:
+
+| La pasarela responde  | Qué hace la pasada                                                       |
+|-----------------------|--------------------------------------------------------------------------|
+| Cobró                 | Registra el pago: la orden pasa a `AWAITING_DISPATCH`, aunque su plazo ya haya terminado (el pago se tomó a tiempo). |
+| Rechazado             | Cancela la orden (`PAYMENT_REJECTED`) y libera su reserva.               |
+| No se cobró ni se cobrará | Suelta el pago: la orden se puede volver a pagar, cancelar o vencer. |
+
+Se pueden correr varios procesos a la vez, y a la vez que la API: cada pago se registra una sola
+vez. Una transacción que el cliente nunca confirmó no se cobra, así que no hay nada que conciliar.
+
+| Falla                                              | Qué hace el proceso                           |
+|----------------------------------------------------|-----------------------------------------------|
+| La pasarela no responde                            | Deja `payments.reconciliation.failed` con la orden, sigue con las demás y reintenta en la pasada siguiente. |
+| La pasarela responde por otra orden u otro monto   | Deja `payments.reconciliation.mismatch` (ERROR) con el detalle y sigue con las demás. |
+| PostgreSQL no responde o corta la conexión         | Corta la pasada, deja `payments.reconciliation.database_unavailable` y reintenta en la siguiente. |
+
+El segundo caso no puede salir de la tienda, porque la transacción nace con la orden y su total: es
+una falla de la pasarela. La orden queda con el pago en curso, sin vencer ni admitir otro cobro,
+hasta que alguien lo revise. `payment_transactions` tiene lo que se pidió cobrar y el log, lo que
+informó la pasarela; al corregirse allá, la pasada siguiente termina el pago.
+
+Bajar la migración 0003 borra los pagos en curso: antes hay que detener la API y correr la
+conciliación hasta que `in_progress_count` sea 0, o un cobro sin registrar se pierde.
+
+`PAYMENT_RECONCILIATION_INTERVAL_SECONDS` (60 por defecto, a lo más 86400) es la espera entre
+pasadas.
+
+`tests/integration/test_payment_reconciliation.py` corta la conexión al registrar un cobro y
+comprueba que la pasada siguiente lo termina una vez: con cuatro conciliaciones a la vez, con el
+plazo de la orden ya terminado, compitiendo con el cliente y con PostgreSQL, la pasarela o RabbitMQ
+caídos.
+
 ## API y logs estructurados
 
 ```bash
@@ -235,7 +421,7 @@ Límites, para que nada que se acepte deje de caber en la base:
 |---------------------------------------|-------------------------------------------------------------|
 | Cantidades y stock                    | Hasta 2147483647, también como resultado de una suma.       |
 | Importes                              | Menores que 10^15, también el subtotal y el total. Una orden cuyo total no cabe se rechaza al crearla, antes de cualquier pago. |
-| Líneas de una orden y productos de un carrito | Hasta 150 (`PLATFORM_MAX_ORDER_LINES`), tope de la plataforma. |
+| Líneas de una orden y productos de un carrito | El máximo del tenant (`max_order_lines`), hasta 150 (`PLATFORM_MAX_ORDER_LINES`), tope de la plataforma. |
 | Nombre, courier y número de seguimiento | Sin caracteres de control ni Unicode inválido.            |
 
 `tests/integration/test_hostile_input.py` recorre cada campo del cuerpo y de la ruta con valores
@@ -243,7 +429,13 @@ fuera de esos límites, `NaN`, infinitos y NUL: ninguno provoca un 500.
 
 Todos los logs salen a la salida estándar en JSON, un objeto por línea, con `timestamp` (UTC),
 `level`, `logger`, `message` y `request_id`. El nivel mínimo se elige con `LOG_LEVEL` (`INFO` por
-defecto; un valor desconocido detiene el arranque).
+defecto; un valor desconocido detiene el arranque). Las líneas se escriben siempre en UTF-8, también
+en Windows cuando la salida se redirige a un archivo o tubería (`make api > api.log`), donde Python
+usaría cp1252 y dejaría las tildes ilegibles.
+
+En Windows PowerShell 5.1, `>` vuelve a codificar la salida con la página de códigos de la consola.
+Antes de redirigir, ejecutar `[Console]::OutputEncoding = [Text.Encoding]::UTF8`, o redirigir con
+`cmd /c "... > api.log"`, que guarda los bytes tal cual.
 
 - **Peticiones HTTP** (`orders_inventory.http`): `http.request.started` con `method` y `path`, y
   `http.request.completed` con además `status_code` y `duration_ms`. La ruta va sin query string
@@ -267,16 +459,18 @@ defecto; un valor desconocido detiene el arranque).
 
 El carrito (`Cart`) es el paso previo a la orden y **no reserva stock**: la reserva ocurre al
 crear la orden. Está `ACTIVE` hasta que se compra (`CHECKED_OUT`, guarda la orden que generó) o
-vence (`EXPIRED`). Dura 2 horas desde el último cambio del cliente; la capa de aplicación
-elige la `CartPolicy` que aplica.
+vence (`EXPIRED`). Dura 2 horas desde el último cambio del cliente, salvo que el tenant
+defina otra vigencia (`cart_ttl_minutes`).
 
-Cada ítem guarda el precio que vio el cliente. `checkout_cart` es todo o nada y sigue este orden:
+Cada ítem guarda el precio que vio el cliente. Agregar más unidades de un producto que ya estaba no
+lo cambia: si el precio cambió, el aviso sigue hasta que el cliente lo acepte.
+
+`checkout_cart` es todo o nada y sigue este orden:
 
 1. Exige un carrito activo, vigente y con ítems.
 2. Si algún precio cambió, lanza `CartPriceChangedError` con los cambios y no toca nada; el
-   cliente acepta el precio nuevo (`accept_price`) y vuelve a intentar. Si el producto cambió
-   de moneda, el precio nuevo se acepta solo cuando el carrito sigue teniendo una sola moneda;
-   si no, el cliente quita ese producto.
+   cliente acepta el precio nuevo (`accept_price`) y vuelve a intentar. El precio nuevo está
+   siempre en la misma moneda: un producto nunca la cambia.
 3. Crea la orden y reserva el stock de todas las líneas (`place_order`).
 4. Marca el carrito como comprado, previa comprobación de que la orden tiene exactamente sus
    ítems, cantidades y precios; así no se puede comprar dos veces ni con precios desactualizados.
@@ -284,74 +478,265 @@ Cada ítem guarda el precio que vio el cliente. `checkout_cart` es todo o nada y
 Un carrito vencido responde siempre `CartExpiredError`, tanto si sigue `ACTIVE` con el plazo
 cumplido como si ya se cerró como `EXPIRED`.
 
+### Tiempo restante (`seconds_left`)
+
+Toda respuesta con un carrito o una orden trae `seconds_left`: los segundos enteros que faltan
+para que venza el carrito (`null` si ya se compró) o el plazo de pago de la orden (`null` si ya no
+está en `PENDING_PAYMENT`), calculados al responder y nunca negativos. También el reintento con
+la misma `Idempotency-Key`, que responde con el estado actual de la orden. Es la única fuente de
+la cuenta regresiva: la conexión en vivo no la envía. El panel cuenta hacia atrás desde ahí con un
+reloj monótono y, al recargar o volver a la pestaña, lo vuelve a pedir: la hora del equipo del
+cliente no interviene. El vencimiento real lo sigue decidiendo el
+servidor (carrito vencido: 410; orden impaga: el job de vencimiento).
+
 ## Ciclo de vida de la orden
 
 Pensado para una tienda online en Chile. Los plazos viven en `OrderPolicy` (configurable por
-cliente) y el instante actual llega como parámetro, siempre con zona horaria.
+tenant) y el instante actual llega como parámetro, siempre con zona horaria.
 
 | Estado              | Significado                                  | Stock                |
 |---------------------|----------------------------------------------|----------------------|
 | `PENDING_PAYMENT`   | Creada; espera el pago (20 minutos)          | Reservado            |
 | `AWAITING_DISPATCH` | Pagada; espera el despacho                   | Reservado            |
 | `IN_DISPATCH`       | Entregada al courier                         | Descontado           |
+| `DELIVERY_FAILED`   | El courier no logró entregarla; el producto puede volver o no | Descontado |
 | `DELIVERED`         | Recibida; corre el plazo de retracto         | Descontado           |
-| `RETURNED`          | Devuelta por derecho a retracto              | Reingresado          |
+| `RETURN_PENDING`    | Retracto aceptado; el cliente debe devolver el producto | Descontado |
+| `RETURNED`          | El producto volvió a la bodega               | Reingresado          |
 | `CANCELLED`         | Pago rechazado o vencido, cliente o tienda   | Liberado             |
 
-- **Pago:** se acepta mientras la orden espera el pago y antes de `pay_until`. Un pago que llega
-  tarde, o un segundo pago sobre una orden ya pagada, no cambia el estado y pide su reembolso
-  (`RefundRequested`). Repetir la confirmación del pago ya aplicado no hace nada; descartar
-  reintentos de un pago devuelto le corresponde a la capa de aplicación (por referencia de pago).
-- **Cancelación:** desde `PENDING_PAYMENT` o `AWAITING_DISPATCH`; si la orden estaba pagada,
+- **Pago:** antes de cobrar, la orden toma el pago (`begin_payment`): solo si espera el pago, antes
+  de `pay_until` y sin otro pago en curso. Mientras está en curso no vence, no se cancela y no
+  admite otro pago, así que un cobro siempre encuentra a la orden esperándolo y no hace falta
+  devolverlo. Termina con la orden pagada, con la orden cancelada si la pasarela rechazó el pago, o
+  libre otra vez si no se cobró. El monto es el total con que se creó la transacción, que no
+  cambia: si la pasarela informa otro, es una falla suya y no se registra (`PaymentMismatchError`).
+  `payment_in_progress` lo muestra en toda respuesta con la orden.
+- **Cancelación:** desde `PENDING_PAYMENT` (sin un pago en curso) o `AWAITING_DISPATCH`; si la orden estaba pagada,
   también pide el reembolso.
-- **Retracto:** 10 días corridos por defecto (Ley 19.496, art. 3 bis), contados como los plazos
+- **Retracto:** 30 días corridos por defecto, como en los grandes marketplaces; la ley chilena exige
+  al menos 10 (Ley 19.496, art. 3 bis). Se cuentan como los plazos
   legales chilenos (Código Civil, arts. 48 y 50): desde el día siguiente a la entrega, según la
-  fecha local, hasta la medianoche del último día. `OrderPolicy` define los días (por ejemplo 90
-  cuando no se envió la confirmación escrita del art. 12 A) y la zona horaria legal del cliente;
+  fecha local, hasta la medianoche del último día. `OrderPolicy` define los días (90
+  cuando no se envió la confirmación escrita del art. 12 A) y la zona horaria legal del tenant;
   para empresas chilenas es `America/Santiago`, incluidos sus cambios de horario. El retracto se
   acepta mientras `now < retract_until`, que se guarda en UTC.
+- **Entrega fallida:** solo cuando el courier la da por definitiva; mientras hace nuevos intentos, la
+  orden sigue en `IN_DISPATCH`. Guarda el motivo en `delivery_failure_reason`: `LOST` (el courier lo
+  perdió), `REFUSED` (el cliente lo rechazó) o `UNREACHABLE` (dirección incorrecta o nadie que lo
+  reciba). No se reenvía: si el cliente todavía quiere el producto, crea otra orden.
+- **En camino no se cancela:** el cliente puede rechazar el paquete al recibirlo (`REFUSED`) o pedir el
+  retracto después.
+- **Devolución y reembolso:** con el producto fuera de la bodega no se devuelve el dinero ni cambia el
+  stock. Las dos cosas ocurren juntas y una sola vez, cuando la bodega registra que lo recibió y lo
+  revisó (`receive-return`), tanto por un retracto (`RETURN_PENDING`) como por una entrega fallida. Si
+  alguna unidad no se puede volver a vender, se descuenta con un ajuste de stock.
+- **Paquete perdido:** se reembolsa cuando el courier confirma la pérdida (`LOST`), también si ocurre en
+  el viaje de vuelta de una entrega ya fallida. Si aparece después, se puede recibir: vuelve al stock
+  sin otro reembolso. Si se pierde la devolución de un retracto, se registra la recepción y se
+  descuentan las unidades con un ajuste de stock.
+- **Plazo legal del reembolso:** en un retracto, la ley chilena da menos de 45 días desde que el cliente
+  lo comunica. La tienda debe registrar la recepción antes; el sistema no avisa cuando se acerca.
 
 ### Rutas del ciclo de vida y pasarela simulada
 
 | Ruta                               | Qué hace                                                       |
 |------------------------------------|----------------------------------------------------------------|
-| `POST /orders/{id}/payment`        | `{"token"}`: confirma el pago con la pasarela y lo aplica      |
-| `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`         |
+| `POST /orders/{id}/payment-transactions` | Crea la transacción por el total de la orden: `token`, `url`, `amount`, `currency` y `expires_at` (hasta cuándo se puede confirmar); 409 si no espera pago o ya tiene uno en curso |
+| `POST /simulated-webpay/payments`  | `{"token", "approve"}`: el cliente aprueba o rechaza en la pasarela simulada |
+| `POST /orders/{id}/payment`        | `{"token"}`: toma el pago, lo cobra y registra el resultado |
+| `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`; 422 si el tenant no usa ese courier |
 | `POST /orders/{id}/deliver`        | Pasa a `DELIVERED` y fija `retract_until` según `OrderPolicy`  |
-| `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURNED`); fuera de plazo, 409    |
+| `POST /orders/{id}/fail-delivery`  | `{"reason"}`: el courier no logró entregarla (`DELIVERY_FAILED`); reembolsa solo si se perdió (`LOST`); 409 si no está en despacho ni esperando ese paquete |
+| `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURN_PENDING`), sin reembolso todavía; fuera de plazo, 409 |
+| `POST /orders/{id}/receive-return` | El producto volvió por un retracto o una entrega fallida (`RETURNED`): reingresa las unidades y pide el reembolso; 409 si no se esperaba |
 
-El pago pasa por el puerto `PaymentGateway` (`application/ports.py`). En desarrollo lo implementa
-`SimulatedWebpay` (`infrastructure/payments.py`), con la forma del *commit* de Webpay: el cliente
-vuelve de la pasarela con un token y la tienda pregunta si se aprobó y para qué orden era. La
-simulación no guarda estado. El token es el id de la orden, opcionalmente con `-sufijo` para
-distinguir transacciones; con el prefijo `RECHAZO-` es un pago rechazado. La referencia del pago
-se deriva del token, así el mismo token da siempre la misma referencia. Es solo para desarrollo y
-demostración: quien conozca el id de una orden puede marcarla pagada o rechazada.
+El pago pasa por el puerto `PaymentGateway` (`application/ports.py`), con los pasos *create* y
+*commit* de Webpay. En desarrollo lo implementa `SimulatedWebpay`
+(`infrastructure/payments.py`):
 
-`confirm_payment` comprueba que la orden exista antes de pedirle a la pasarela que cobre. Después
-toma la referencia (bloqueo de asesoría, como la `Idempotency-Key`), bloquea la orden y registra
-la confirmación en `payments`:
+```mermaid
+sequenceDiagram
+    actor C as Cliente
+    participant T as orders-inventory
+    participant P as Pasarela simulada
+    C->>T: POST /orders/{id}/payment-transactions
+    T->>P: create(orden, total)
+    P-->>T: token, url, vencimiento
+    T->>T: guarda la transacción
+    T-->>C: token, url, monto
+    C->>P: POST /simulated-webpay/payments (aprueba)
+    C->>T: POST /orders/{id}/payment (token)
+    alt la orden no se puede pagar
+        T-->>C: 409, sin cobrar
+    else se puede pagar
+        T->>T: deja la orden con el pago en curso
+        T->>P: commit(token): aquí se cobra
+        P-->>T: referencia, orden y monto cobrado
+        T->>T: registra el pago
+        T-->>C: ACCEPTED o REJECTED
+    end
+```
 
-- aprobado a tiempo: 200 `ACCEPTED`, la orden queda `AWAITING_DISPATCH` (`OrderPaid`);
-- aprobado tarde, o sobre una orden ya pagada con otra referencia: 202 `REFUND_REQUESTED`, la
-  orden no cambia y se registra `RefundRequested`;
-- rechazado: 200 `REJECTED`, registrado con monto 0. Si la orden esperaba el pago, se cancela y
-  libera su reserva (`PAYMENT_REJECTED`, o `PAYMENT_EXPIRED` si el plazo ya había pasado); otro
-  intento de pago requiere una orden nueva;
-- la misma referencia otra vez devuelve lo registrado (mismo estado HTTP) sin aplicar nada ni
-  pedir otro reembolso;
-- un pago creado para otra orden, o una referencia ya registrada para otra: 409
-  `PaymentConflictError`, sin registrar nada.
+La simulación guarda su estado en `simulated_webpay_transactions` con transacciones propias, como
+si fuera la base de otra empresa: un cobro queda hecho aunque la tienda falle al registrarlo. Una
+transacción sin confirmar vence en una hora y desde entonces no se puede cobrar; confirmarla antes
+de que el cliente responda también la vence. El plazo es de la simulación, no de Webpay. Es solo
+para desarrollo y demostración: quien tenga el token puede aprobar el pago sin pagar. Con otra
+pasarela esa ruta no existe.
 
-Límite conocido: si la pasarela cobra y después falla la escritura en la base (o el pago era de
-otra orden), el pago no queda registrado en `payments`; conciliarlo con la pasarela queda fuera
-de esta tarea.
+`confirm_payment` trabaja en tres transacciones cortas: toma el pago con la orden bloqueada, cobra
+sin mantenerla bloqueada y registra el resultado en `payments`:
 
-`tests/integration/test_order_lifecycle_api.py` lanza seis pagos distintos a la vez sobre una
-orden (uno se aplica, cinco piden reembolso), seis veces la misma confirmación (un solo pago), un
-pago que espera una cancelación en curso y un pago contra el job de vencimiento, que termina en
-orden pagada o cancelada, nunca en una mezcla.
+- aprobado: 200 `ACCEPTED`, la orden queda `AWAITING_DISPATCH` (`OrderPaid`);
+- rechazado: 200 `REJECTED`, registrado con monto 0; la orden se cancela y libera su reserva
+  (`PAYMENT_REJECTED`). Otro intento de pago requiere una orden nueva;
+- la misma confirmación otra vez devuelve lo registrado sin cobrar ni cambiar nada;
+- la orden está cancelada, ya pagada o su plazo terminó: 409 `InvalidOrderTransitionError`; tiene
+  otro pago en curso: 409 `PaymentInProgressError`. No se cobra;
+- un token que la tienda no creó: 422 `InvalidPaymentTokenError`; uno de otra orden: 409
+  `PaymentConflictError`. No se cobra;
+- el cliente no respondió en la pasarela o la transacción venció: 409 `PaymentNotCompletedError`,
+  sin cobro, y la orden queda libre para pagar con otra transacción;
+- la pasarela informa otro monto u otra orden: 502 `PaymentMismatchError`; no se registra y la
+  orden sigue con el pago en curso hasta revisarlo;
+- la pasarela no responde: 503 `PaymentGatewayUnavailableError`. No se sabe si cobró, así que el
+  pago sigue en curso hasta que el cliente repita la petición, que es seguro, o lo termine el
+  [job de conciliación](#conciliar-los-pagos-job). Lo mismo pasa si falla la escritura en la base
+  después del cobro.
+
+`tests/integration/test_order_lifecycle_api.py` lanza seis pagos distintos a la vez sobre una orden
+(se cobra uno solo, los otros cinco reciben 409), seis veces la misma confirmación (un solo pago),
+un pago que espera una cancelación en curso (no se cobra), el vencimiento y la cancelación mientras
+la pasarela está cobrando (gana el pago ya tomado) y un pago contra el job de vencimiento, que
+termina en orden pagada o cancelada sin cobro, nunca en una mezcla.
+
+### Cómo verificar el pago, el plazo y la conciliación
+
+En PowerShell, desde la raíz del repositorio, con `.env` copiado de `.env.example`. El plazo de pago
+baja a 1 minuto en la terminal 2. Los jobs de vencimiento y de conciliación **no** deben estar
+corriendo hasta que un paso lo pida.
+
+**Terminal 1**, la API en el puerto 8000:
+
+```powershell
+docker compose up -d --wait postgres rabbitmq
+cd backend/orders-inventory
+uv run --env-file ../../.env alembic upgrade head
+uv run --env-file ../../.env orders-inventory-tenant
+uv run --env-file ../../.env orders-inventory-seed
+uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory
+```
+
+**Terminal 2**, el plazo de 1 minuto y funciones para crear una orden, pagarla y leer sus eventos
+del outbox:
+
+```powershell
+$api = "http://localhost:8000"
+function Set-PaymentWindow($minutes) {
+    $policies = (Invoke-RestMethod "$api/tenants/default").policies
+    $policies.payment_window_minutes = $minutes
+    (Invoke-RestMethod "$api/tenants/default/policies" -Method Put -ContentType "application/json" -Body ($policies | ConvertTo-Json)).policies.payment_window_minutes
+}
+Set-PaymentWindow 1
+function New-Order {
+    $body = @{ items = @(@{ sku = "MUG-003"; quantity = 2 }) } | ConvertTo-Json -Depth 3
+    (Invoke-RestMethod "$api/orders" -Method Post -ContentType "application/json" -Headers @{ "Idempotency-Key" = [guid]::NewGuid() } -Body $body).order_id
+}
+function Send-Json($path, $body) {
+    Invoke-RestMethod "$api$path" -Method Post -ContentType "application/json" -Body ($body | ConvertTo-Json)
+}
+function New-Transaction($id) {
+    $transaction = Invoke-RestMethod "$api/orders/$id/payment-transactions" -Method Post
+    Send-Json $transaction.url @{ token = $transaction.token; approve = $true } | Out-Null
+    $transaction.token
+}
+function Confirm-Payment($id, $token) { Send-Json "/orders/$id/payment" @{ token = $token } }
+function Show-Error($call) {
+    try { & $call | Out-Null; "sin error" } catch { ($_.ErrorDetails.Message | ConvertFrom-Json).error }
+}
+function Show-Charge($token) {
+    docker compose exec postgres psql -U orderflow -d orders_inventory -c "SELECT approved, committed_at IS NOT NULL AS cobrada FROM simulated_webpay_transactions WHERE token = '$token'"
+}
+function Show-Events($id) {
+    docker compose exec postgres psql -U orderflow -d orders_inventory -c "SELECT position, event_type, payload->>'reason' AS reason, payload->>'amount' AS amount FROM outbox WHERE aggregate_id = '$id' ORDER BY position"
+}
+```
+
+1. **El cliente confirma después del plazo.** Responde `InvalidOrderTransitionError` y la pasarela
+   no cobró (`cobrada` es `f`): no hay nada que devolver.
+
+   ```powershell
+   $late = New-Order
+   $token = New-Transaction $late
+   Start-Sleep 65
+   Show-Error { Confirm-Payment $late $token }
+   Show-Charge $token
+   ```
+
+2. **El cliente confirma el pago de una orden cancelada.** Tampoco se cobra; el outbox muestra solo
+   `OrderCreated` y `OrderCancelled`. El plazo vuelve antes a 20 minutos (queda guardado en el
+   tenant).
+
+   ```powershell
+   Set-PaymentWindow 20
+   $cancelled = New-Order
+   $token = New-Transaction $cancelled
+   (Send-Json "/orders/$cancelled/cancellation" @{ reason = "CUSTOMER" }).status
+   Show-Error { Confirm-Payment $cancelled $token }
+   Show-Charge $token
+   Show-Events $cancelled
+   ```
+
+3. **Dos transacciones aprobadas para la misma orden.** Se cobra la primera (`ACCEPTED`); la segunda
+   responde `InvalidOrderTransitionError` y no se cobra. Repetir la primera devuelve lo mismo.
+
+   ```powershell
+   $paid = New-Order
+   $first = New-Transaction $paid
+   $second = New-Transaction $paid
+   (Confirm-Payment $paid $first).result
+   Show-Error { Confirm-Payment $paid $second }
+   Show-Charge $second
+   (Confirm-Payment $paid $first).result
+   Show-Events $paid
+   ```
+
+4. **La tienda se cae justo después de cobrar.** Los `UPDATE` dejan la base como queda en ese caso:
+   el pago en curso y la transacción cobrada en la pasarela, con el plazo de la orden ya terminado.
+   La orden no se puede cancelar: responde `PaymentInProgressError`.
+
+   ```powershell
+   $lost = New-Order
+   $token = New-Transaction $lost
+   docker compose exec postgres psql -U orderflow -d orders_inventory -c "UPDATE orders SET payment_token = '$token', pay_until = now() WHERE id = '$lost'" -c "UPDATE simulated_webpay_transactions SET committed_at = now() WHERE token = '$token'"
+   Show-Error { Send-Json "/orders/$lost/cancellation" @{ reason = "CUSTOMER" } }
+   (Invoke-RestMethod "$api/orders/$lost").status
+   ```
+
+   En una **terminal 3**, el job de vencimiento: el log `orders.expiration.run` incluye la orden del
+   paso 1, pero no esta. Se detiene con Ctrl+C.
+
+   ```powershell
+   cd backend/orders-inventory
+   uv run --env-file ../../.env orders-inventory-expirer
+   ```
+
+   En la misma terminal, la conciliación: el log `payments.reconciliation.run` muestra la orden en
+   `registered` con `ACCEPTED`. Se detiene con Ctrl+C.
+
+   ```powershell
+   uv run --env-file ../../.env orders-inventory-reconciler
+   ```
+
+   De vuelta en la terminal 2, la orden quedó `AWAITING_DISPATCH` con un solo `OrderPaid`:
+
+   ```powershell
+   (Invoke-RestMethod "$api/orders/$lost").status
+   Show-Events $lost
+   ```
 
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,
-`OrderDelivered`, `OrderReturned`, `RefundRequested` y `StockAdjusted` (cada cambio de existencias:
-ingreso, retiro, despacho y reingreso por retracto).
+`OrderDelivered`, `OrderDeliveryFailed`, `OrderRetracted`, `OrderReturned`, `RefundRequested` y
+`StockAdjusted` (cada cambio de existencias: ingreso, retiro, despacho y reingreso por devolución). audit-catalog aparta en
+`.dead` los tipos que no conoce: su consumidor se despliega antes que el relay.

@@ -3,7 +3,6 @@
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
-from orders_inventory.domain.order import OrderPolicy
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
 from tests.integration.test_sql_unit_of_work import read_outbox
@@ -12,9 +11,7 @@ TSHIRT = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"
 
 
 def api(engine: Engine) -> TestClient:
-    return TestClient(
-        create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine), policy=OrderPolicy())
-    )
+    return TestClient(create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(engine)))
 
 
 def test_the_catalog_and_stock_persist_between_requests(clean_engine):

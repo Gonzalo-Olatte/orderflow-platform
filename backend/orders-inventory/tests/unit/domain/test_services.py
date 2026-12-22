@@ -19,7 +19,6 @@ from orders_inventory.domain.errors import (
     InvalidOrderTransitionError,
     InvalidStockOperationError,
     ProductNotFoundError,
-    RetractPeriodExpiredError,
 )
 from orders_inventory.domain.events import StockAdjusted
 from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderStatus
@@ -30,8 +29,8 @@ from orders_inventory.domain.services import (
     dispatch_order,
     expire_order,
     place_order,
+    receive_return,
     reject_payment,
-    retract_order,
 )
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from tests.unit.domain.helpers import (
@@ -89,7 +88,7 @@ def placed(status: OrderStatus, products: dict[Sku, Product]) -> Order:
     order = place(products, (TSHIRT, 4), (MUG, 2))
     if status is OrderStatus.IN_DISPATCH:
         advance(order, OrderStatus.AWAITING_DISPATCH)
-        dispatch_order(order, products, SHIPMENT)
+        dispatch_order(order, products, SHIPMENT, POLICY)
         order.pull_events()
         for product in products.values():
             product.pull_events()
@@ -154,10 +153,16 @@ class TestPlaceOrder:
         assert products[TSHIRT].stock.reserved == Quantity(0)
 
 
+def rejected_by_the_gateway(order: Order, products: dict[Sku, Product]) -> None:
+    if order.status is OrderStatus.PENDING_PAYMENT:
+        order.begin_payment("tbk-1", NOW)
+    reject_payment(order, products)
+
+
 RELEASES = {
     "cliente": lambda order, products: cancel_order(order, products, CancelReason.CUSTOMER),
     "tienda": lambda order, products: cancel_order(order, products, CancelReason.STORE),
-    "pago rechazado": reject_payment,
+    "pago rechazado": rejected_by_the_gateway,
     "plazo vencido": lambda order, products: expire_order(order, products, PAY_UNTIL),
 }
 
@@ -191,7 +196,9 @@ class TestReleasingServices:
         order = placed(OrderStatus.PENDING_PAYMENT, products)
         other = place(products, (TSHIRT, 1))
         release(order, products)
-        with pytest.raises(InvalidOrderTransitionError, match=r"^La orden \S+ (está|no puede)"):
+        with pytest.raises(
+            InvalidOrderTransitionError, match=r"^La orden \S+ (está|no puede|no tiene un pago)"
+        ):
             release(order, products)
         assert other.holds_stock
         assert stock(products) == {"TSH-001": (10, 1), "MUG-002": (5, 0)}
@@ -231,7 +238,7 @@ class TestDispatchOrder:
     def test_consumes_the_reservation(self):
         products = catalog()
         order = placed(OrderStatus.AWAITING_DISPATCH, products)
-        dispatch_order(order, products, SHIPMENT)
+        dispatch_order(order, products, SHIPMENT, POLICY)
 
         assert order.status is OrderStatus.IN_DISPATCH
         assert stock(products) == {"TSH-001": (6, 0), "MUG-002": (3, 0)}
@@ -243,7 +250,7 @@ class TestDispatchOrder:
         products = catalog()
         order = placed(OrderStatus.PENDING_PAYMENT, products)
         with pytest.raises(InvalidOrderTransitionError):
-            dispatch_order(order, products, SHIPMENT)
+            dispatch_order(order, products, SHIPMENT, POLICY)
         assert stock(products) == {"TSH-001": (10, 4), "MUG-002": (5, 2)}
 
     def test_dispatching_twice_does_not_consume_twice(self):
@@ -251,7 +258,7 @@ class TestDispatchOrder:
         order = placed(OrderStatus.IN_DISPATCH, products)
         message = f"La orden {order.id} no puede pasar de IN_DISPATCH a IN_DISPATCH"
         with raises_exactly(InvalidOrderTransitionError, message):
-            dispatch_order(order, products, SHIPMENT)
+            dispatch_order(order, products, SHIPMENT, POLICY)
         assert stock(products) == {"TSH-001": (6, 0), "MUG-002": (3, 0)}
 
     def test_missing_product_leaves_everything_untouched(self):
@@ -259,7 +266,7 @@ class TestDispatchOrder:
         order = placed(OrderStatus.AWAITING_DISPATCH, products)
         del products[MUG]
         with raises_exactly(ProductNotFoundError, "No existe el producto MUG-002"):
-            dispatch_order(order, products, SHIPMENT)
+            dispatch_order(order, products, SHIPMENT, POLICY)
         assert order.status is OrderStatus.AWAITING_DISPATCH
         assert products[TSHIRT].stock == Stock(Quantity(10), Quantity(4))
 
@@ -270,18 +277,19 @@ class TestDispatchOrder:
         with raises_exactly(
             InvalidStockOperationError, "No se pueden despachar 2 unidades: reservadas 1"
         ):
-            dispatch_order(order, products, SHIPMENT)
+            dispatch_order(order, products, SHIPMENT, POLICY)
         assert order.status is OrderStatus.AWAITING_DISPATCH
         assert stock(products) == {"TSH-001": (10, 4), "MUG-002": (5, 1)}
         assert all(product.pull_events() == [] for product in products.values())
 
 
-class TestRetractOrder:
+class TestReceiveReturn:
     def test_returns_the_units_to_the_warehouse(self):
         products = catalog()
         order = placed(OrderStatus.IN_DISPATCH, products)
         order.deliver(DELIVERED_AT, POLICY)
-        retract_order(order, products, DELIVERED_AT)
+        order.retract(DELIVERED_AT)
+        receive_return(order, products)
 
         assert order.status is OrderStatus.RETURNED
         assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
@@ -289,18 +297,19 @@ class TestRetractOrder:
         assert isinstance(mug_event, StockAdjusted)
         assert (mug_event.change, mug_event.on_hand) == (2, 5)
 
-    def test_expired_retract_returns_nothing(self):
+    @pytest.mark.parametrize("status", [OrderStatus.DELIVERED, OrderStatus.RETURNED])
+    def test_a_return_nobody_expects_changes_no_stock(self, status):
         products = catalog()
-        order = order_in(OrderStatus.DELIVERED, order_line("MUG-002", 2, "7.50"))
-        with pytest.raises(RetractPeriodExpiredError):
-            retract_order(order, products, DELIVERED_AT + timedelta(days=11))
+        order = order_in(status, order_line("MUG-002", 2, "7.50"))
+        with pytest.raises(InvalidOrderTransitionError):
+            receive_return(order, products)
         assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
 
     def test_missing_product_leaves_the_order_untouched(self):
-        order = order_in(OrderStatus.DELIVERED, order_line("GONE-1"))
+        order = order_in(OrderStatus.RETURN_PENDING, order_line("GONE-1"))
         with raises_exactly(ProductNotFoundError, "No existe el producto GONE-1"):
-            retract_order(order, catalog(), DELIVERED_AT)
-        assert order.status is OrderStatus.DELIVERED
+            receive_return(order, catalog())
+        assert order.status is OrderStatus.RETURN_PENDING
 
 
 CART_EXPIRES_AT = NOW + timedelta(hours=2)
@@ -361,31 +370,6 @@ class TestCheckoutCart:
         assert error.value.changes == (PriceChange(TSHIRT, seen=usd("19.99"), current=usd("21")),)
         assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
         assert_untouched(the_cart)
-
-    def test_a_price_in_another_currency_stops_the_purchase(self):
-        products = catalog()
-        products[TSHIRT].change_price(Money.of("20000", "CLP"))
-        the_cart = cart()
-        with raises_exactly(
-            CartPriceChangedError,
-            f"Cambió el precio en el carrito {CART_ID}: TSH-001 de 19.99 USD a 20000 CLP",
-        ):
-            checkout(the_cart, products)
-        assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
-        assert_untouched(the_cart)
-
-    def test_a_single_product_cart_buys_after_accepting_the_new_currency(self):
-        products = catalog()
-        clp = Money.of("20000", "CLP")
-        products[TSHIRT].change_price(clp)
-        the_cart = cart((TSHIRT, 2, "19.99"))
-        with pytest.raises(CartPriceChangedError):
-            checkout(the_cart, products)
-
-        the_cart.accept_price(TSHIRT, clp, NOW, CartPolicy())
-        order = checkout(the_cart, products)
-        assert order.total == Money.of("40000", "CLP")
-        assert stock(products) == {"TSH-001": (10, 2), "MUG-002": (5, 0)}
 
     def test_buys_one_microsecond_before_the_cart_expires(self):
         products = catalog()

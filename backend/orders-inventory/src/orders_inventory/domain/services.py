@@ -7,7 +7,9 @@ Efecto de cada paso del ciclo de vida en el stock:
 - crear la orden reserva las unidades de todas sus líneas (todo o nada);
 - cancelarla (cliente, tienda, pago rechazado o plazo de pago vencido) libera la reserva;
 - despacharla consume la reserva: las unidades salen de la bodega;
-- el retracto reingresa las unidades devueltas.
+- aceptar un retracto o registrar una entrega fallida no lo cambia: el producto está fuera de
+  la bodega;
+- recibir la devolución reingresa las unidades.
 
 Todos siguen el mismo orden: resuelven los productos de cada línea, comprueban que la
 operación sobre la reserva sea posible, aplican la transición de la orden (donde están las
@@ -139,18 +141,20 @@ def expire_order(order: Order, products: Mapping[Sku, Product], now: datetime) -
     _release_after(order, products, lambda: order.expire(now))
 
 
-def dispatch_order(order: Order, products: Mapping[Sku, Product], shipment: Shipment) -> None:
+def dispatch_order(
+    order: Order, products: Mapping[Sku, Product], shipment: Shipment, policy: OrderPolicy
+) -> None:
     """Entrega la orden al courier: las unidades reservadas salen de la bodega."""
     moves = _stock_moves(order, products)
     _check_reservation(order, moves, Stock.consume)
-    order.dispatch(shipment)
+    order.dispatch(shipment, policy)
     for product, quantity in moves:
         product.consume_reservation(quantity)
 
 
-def retract_order(order: Order, products: Mapping[Sku, Product], now: datetime) -> None:
-    """Acepta la devolución por derecho a retracto y reingresa las unidades a la bodega."""
+def receive_return(order: Order, products: Mapping[Sku, Product]) -> None:
+    """El producto volvió a la bodega: sus unidades vuelven al stock."""
     moves = _stock_moves(order, products)
-    order.retract(now)
+    order.receive_return()
     for product, quantity in moves:
         product.increase_stock(quantity)

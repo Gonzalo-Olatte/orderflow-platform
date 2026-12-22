@@ -12,11 +12,17 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from orders_inventory.application.ports import IdempotencyRecord, PaymentRecord, PaymentResult
+from orders_inventory.application.ports import (
+    IdempotencyRecord,
+    PaymentRecord,
+    PaymentResult,
+    PaymentTransaction,
+)
 from orders_inventory.domain.cart import Cart, CartId, CartItem, CartStatus
 from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import (
     CancelReason,
+    DeliveryFailureReason,
     Order,
     OrderId,
     OrderLine,
@@ -24,6 +30,7 @@ from orders_inventory.domain.order import (
     Shipment,
 )
 from orders_inventory.domain.product import Product, Stock
+from orders_inventory.domain.tenant import Tenant, TenantPolicies
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 Values = dict[str, Any]
@@ -36,6 +43,47 @@ class AggregateValues:
 
     root: Values
     children: tuple[Values, ...] = ()
+
+
+# Tenants
+
+
+def tenant_policy_values(policies: TenantPolicies) -> Values:
+    return {
+        "timezone": policies.timezone,
+        "locale": policies.locale,
+        "payment_window_minutes": policies.payment_window_minutes,
+        "retract_days": policies.retract_days,
+        "cart_ttl_minutes": policies.cart_ttl_minutes,
+        "max_order_lines": policies.max_order_lines,
+        "couriers": list(policies.couriers),
+        "low_stock_threshold": policies.low_stock_threshold,
+    }
+
+
+def tenant_values(tenant: Tenant) -> Values:
+    return {
+        "id": tenant.id,
+        "currency": tenant.currency,
+        **tenant_policy_values(tenant.policies),
+    }
+
+
+def tenant_from_row(row: Row) -> Tenant:
+    return Tenant(
+        row["currency"],
+        row["id"],
+        TenantPolicies(
+            timezone=row["timezone"],
+            locale=row["locale"],
+            payment_window_minutes=row["payment_window_minutes"],
+            retract_days=row["retract_days"],
+            cart_ttl_minutes=row["cart_ttl_minutes"],
+            max_order_lines=row["max_order_lines"],
+            couriers=tuple(row["couriers"]),
+            low_stock_threshold=row["low_stock_threshold"],
+        ),
+    )
 
 
 # Productos
@@ -68,17 +116,20 @@ def product_from_row(row: Row) -> Product:
 
 def order_values(order: Order) -> AggregateValues:
     shipment = order.shipment
+    failure = order.delivery_failure_reason
     return AggregateValues(
         {
             "id": order.id.value,
             "status": order.status.value,
             "currency": order.currency,
             "pay_until": order.pay_until,
+            "payment_token": order.payment_token,
             "payment_ref": order.payment_ref,
             "courier": shipment.courier if shipment else None,
             "tracking_number": shipment.tracking_number if shipment else None,
             "retract_until": order.retract_until,
             "cancel_reason": order.cancel_reason.value if order.cancel_reason else None,
+            "delivery_failure_reason": failure.value if failure else None,
         },
         tuple(
             {
@@ -97,7 +148,7 @@ def order_from_rows(row: Row, lines: Sequence[Row]) -> Order:
     """Reconstruye la orden; ``lines`` deben venir ordenadas por ``position``."""
     currency = row["currency"]
     courier, tracking_number = row["courier"], row["tracking_number"]
-    reason = row["cancel_reason"]
+    reason, failure = row["cancel_reason"], row["delivery_failure_reason"]
     return Order(
         OrderId(row["id"]),
         [
@@ -110,10 +161,12 @@ def order_from_rows(row: Row, lines: Sequence[Row]) -> Order:
         ],
         pay_until=row["pay_until"],
         status=OrderStatus(row["status"]),
+        payment_token=row["payment_token"],
         payment_ref=row["payment_ref"],
         shipment=Shipment(courier, tracking_number) if courier is not None else None,
         retract_until=row["retract_until"],
         cancel_reason=CancelReason(reason) if reason is not None else None,
+        delivery_failure_reason=DeliveryFailureReason(failure) if failure is not None else None,
     )
 
 
@@ -257,4 +310,26 @@ def payment_record_from_row(row: Row) -> PaymentRecord:
         currency=row["currency"],
         result=PaymentResult(row["outcome"]),
         received_at=row["received_at"],
+    )
+
+
+def payment_transaction_values(transaction: PaymentTransaction) -> Values:
+    return {
+        "token": transaction.token,
+        "order_id": uuid.UUID(transaction.order_id),
+        "amount": transaction.amount,
+        "currency": transaction.currency,
+        "payment_ref": transaction.payment_ref,
+        "created_at": transaction.created_at,
+    }
+
+
+def payment_transaction_from_row(row: Row) -> PaymentTransaction:
+    return PaymentTransaction(
+        token=row["token"],
+        order_id=str(row["order_id"]),
+        amount=row["amount"],
+        currency=row["currency"],
+        created_at=row["created_at"],
+        payment_ref=row["payment_ref"],
     )

@@ -27,7 +27,7 @@ from orders_inventory.application.use_cases.products import (
     adjust_stock,
     create_product,
 )
-from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.domain.tenant import Tenant
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.messaging import relay
 from orders_inventory.infrastructure.messaging.publisher import RabbitMqPublisher
@@ -112,6 +112,7 @@ def stock_changes(engine: Engine, *changes: int) -> None:
     create_product(
         SqlAlchemyUnitOfWork(engine),
         CreateProduct(sku="TSH-001", name="Polera", price="9990", currency="CLP", initial_stock=10),
+        Tenant("CLP"),
     )
     for change in changes:
         adjust_stock(SqlAlchemyUnitOfWork(engine), AdjustStock(sku="TSH-001", change=change))
@@ -167,14 +168,13 @@ def test_the_message_follows_the_contract(clean_engine, broker, publisher):
         "event_version": 1,
         "aggregate_id": "TSH-001",
         "occurred_at": row["occurred_at"].isoformat(),
+        "position": row["position"],
         "payload": row["payload"],
     }
 
 
 def test_the_correlation_id_of_the_request_travels_with_the_event(clean_engine, broker, publisher):
-    api = TestClient(
-        create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(clean_engine), policy=OrderPolicy())
-    )
+    api = TestClient(create_app(unit_of_work=lambda: SqlAlchemyUnitOfWork(clean_engine)))
     product = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
     response = api.post(
         "/products", json={**product, "initial_stock": 5}, headers={"X-Request-ID": "req-2-8"}

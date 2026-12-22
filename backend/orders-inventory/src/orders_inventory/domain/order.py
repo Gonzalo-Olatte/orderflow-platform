@@ -1,8 +1,10 @@
 """Agregado Order: líneas, total y ciclo de vida de una compra online.
 
-PENDING_PAYMENT -> AWAITING_DISPATCH -> IN_DISPATCH -> DELIVERED -> RETURNED, y CANCELLED
-desde los dos primeros estados. Los plazos (pago y retracto) vienen de ``OrderPolicy`` y el
-instante actual llega como parámetro, para que el dominio no dependa del reloj del sistema.
+PENDING_PAYMENT -> AWAITING_DISPATCH -> IN_DISPATCH -> DELIVERED -> RETURN_PENDING -> RETURNED,
+y CANCELLED desde los dos primeros estados. Si el courier no logra entregarla,
+IN_DISPATCH -> DELIVERY_FAILED -> RETURNED. Los plazos (pago y retracto) vienen de
+``OrderPolicy`` y el instante actual llega como parámetro, para que el dominio no dependa del
+reloj del sistema.
 """
 
 import uuid
@@ -15,15 +17,19 @@ from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.errors import (
     InvalidOrderError,
     InvalidOrderTransitionError,
+    PaymentInProgressError,
+    PaymentMismatchError,
     RetractPeriodExpiredError,
 )
 from orders_inventory.domain.events import (
     OrderCancelled,
     OrderCreated,
     OrderDelivered,
+    OrderDeliveryFailed,
     OrderDispatched,
     OrderLineSnapshot,
     OrderPaid,
+    OrderRetracted,
     OrderReturned,
     RefundRequested,
 )
@@ -79,20 +85,32 @@ def _required_text(value: object, message: str) -> str:
     return value.strip()
 
 
+# Tope de la plataforma, igual para todo tenant; cada uno puede fijar uno menor
+# (``OrderPolicy.max_lines``). Se exige al crear la orden y no al leerla, así que cambiarlo no deja
+# ilegible ninguna orden guardada.
+PLATFORM_MAX_ORDER_LINES = 150
+
+
 @dataclass(frozen=True, slots=True)
 class OrderPolicy:
-    """Plazos del ciclo de vida, configurables por cliente.
+    """Reglas del ciclo de vida que elige cada tenant (``TenantPolicies``).
 
-    Por defecto: 20 minutos para pagar y 10 días de derecho a retracto (Ley 19.496, art. 3 bis,
-    para compras a distancia en Chile). El retracto se cuenta como los plazos legales chilenos
+    Por defecto: 20 minutos para pagar y 30 días para devolver el producto, como en los grandes
+    marketplaces. El derecho a retracto chileno exige al menos 10 en las compras a distancia
+    (Ley 19.496, art. 3 bis). El plazo se cuenta como los plazos legales chilenos
     (Código Civil, arts. 48 y 50): días corridos desde el día siguiente a la entrega, según la
     fecha en ``legal_timezone``, que vencen a la medianoche del último día. Para una empresa
     chilena, ``legal_timezone`` es ``ZoneInfo("America/Santiago")``.
+
+    ``max_lines`` es el máximo de líneas de una orden nueva, nunca mayor que el de la plataforma.
+    ``couriers`` son las empresas con las que se despacha; vacío admite cualquiera.
     """
 
     payment_window: timedelta = timedelta(minutes=20)
-    retract_days: int = 10
+    retract_days: int = 30
     legal_timezone: tzinfo = UTC
+    max_lines: int = PLATFORM_MAX_ORDER_LINES
+    couriers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.payment_window <= timedelta(0):
@@ -107,6 +125,19 @@ class OrderPolicy:
             )
         if not isinstance(self.legal_timezone, tzinfo):
             raise InvalidOrderError(f"La zona horaria legal no es válida: {self.legal_timezone!r}")
+        if not 1 <= self.max_lines <= PLATFORM_MAX_ORDER_LINES:
+            raise InvalidOrderError(
+                f"El máximo de líneas debe estar entre 1 y {PLATFORM_MAX_ORDER_LINES}: "
+                f"{self.max_lines}"
+            )
+
+    def require_courier(self, courier: str) -> None:
+        """Exige una empresa de envío admitida, sin distinguir mayúsculas."""
+        allowed = {name.casefold() for name in self.couriers}
+        if allowed and courier.casefold() not in allowed:
+            raise InvalidOrderError(
+                f"La tienda no despacha con {courier}: use {', '.join(self.couriers)}"
+            )
 
     def retract_deadline(self, delivered_at: datetime) -> datetime:
         """Instante (en UTC) en que termina el último día del plazo de retracto."""
@@ -139,7 +170,9 @@ class OrderStatus(StrEnum):
     PENDING_PAYMENT = "PENDING_PAYMENT"
     AWAITING_DISPATCH = "AWAITING_DISPATCH"
     IN_DISPATCH = "IN_DISPATCH"
+    DELIVERY_FAILED = "DELIVERY_FAILED"
     DELIVERED = "DELIVERED"
+    RETURN_PENDING = "RETURN_PENDING"
     RETURNED = "RETURNED"
     CANCELLED = "CANCELLED"
 
@@ -151,43 +184,33 @@ class CancelReason(StrEnum):
     STORE = "STORE"
 
 
-class PaymentOutcome(StrEnum):
-    """Qué pasó con una confirmación de pago recibida desde la pasarela.
+class DeliveryFailureReason(StrEnum):
+    """Por qué el courier dio la entrega por fallida."""
 
-    ACCEPTED: la orden quedó pagada. ALREADY_APPLIED: la misma confirmación llegó otra vez y
-    no cambia nada. REFUND_REQUESTED: el pago no se puede aplicar (llegó tarde o la orden ya
-    estaba pagada con otro) y se pide devolverlo.
-    """
-
-    ACCEPTED = "ACCEPTED"
-    ALREADY_APPLIED = "ALREADY_APPLIED"
-    REFUND_REQUESTED = "REFUND_REQUESTED"
+    LOST = "LOST"
+    REFUSED = "REFUSED"
+    UNREACHABLE = "UNREACHABLE"
 
 
 _ALLOWED_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.PENDING_PAYMENT: frozenset({OrderStatus.AWAITING_DISPATCH, OrderStatus.CANCELLED}),
     OrderStatus.AWAITING_DISPATCH: frozenset({OrderStatus.IN_DISPATCH, OrderStatus.CANCELLED}),
-    OrderStatus.IN_DISPATCH: frozenset({OrderStatus.DELIVERED}),
-    OrderStatus.DELIVERED: frozenset({OrderStatus.RETURNED}),
+    OrderStatus.IN_DISPATCH: frozenset({OrderStatus.DELIVERED, OrderStatus.DELIVERY_FAILED}),
+    OrderStatus.DELIVERY_FAILED: frozenset({OrderStatus.RETURNED}),
+    OrderStatus.DELIVERED: frozenset({OrderStatus.RETURN_PENDING}),
+    OrderStatus.RETURN_PENDING: frozenset({OrderStatus.RETURNED}),
     OrderStatus.RETURNED: frozenset(),
     OrderStatus.CANCELLED: frozenset(),
 }
 
-# Tope de la plataforma, igual para toda instalación. Se exige al crear la orden y no al leerla,
-# así que cambiarlo no deja ilegible ninguna orden guardada.
-PLATFORM_MAX_ORDER_LINES = 150
-
 _RESERVING = frozenset({OrderStatus.PENDING_PAYMENT, OrderStatus.AWAITING_DISPATCH})
-_PAID = frozenset(
-    {
-        OrderStatus.AWAITING_DISPATCH,
-        OrderStatus.IN_DISPATCH,
-        OrderStatus.DELIVERED,
-        OrderStatus.RETURNED,
-    }
-)
-_SHIPPED = frozenset({OrderStatus.IN_DISPATCH, OrderStatus.DELIVERED, OrderStatus.RETURNED})
-_DELIVERED = frozenset({OrderStatus.DELIVERED, OrderStatus.RETURNED})
+_DELIVERED = frozenset({OrderStatus.DELIVERED, OrderStatus.RETURN_PENDING})
+_SHIPPED = _DELIVERED | {
+    OrderStatus.IN_DISPATCH,
+    OrderStatus.DELIVERY_FAILED,
+    OrderStatus.RETURNED,
+}
+_PAID = _SHIPPED | {OrderStatus.AWAITING_DISPATCH}
 _MANUAL_CANCEL_REASONS = frozenset({CancelReason.CUSTOMER, CancelReason.STORE})
 
 
@@ -196,7 +219,15 @@ class Order(AggregateRoot):
 
     Reglas: al menos una línea, un SKU por línea y una sola moneda; solo las transiciones de
     ``_ALLOWED_TRANSITIONS``. Mientras está pendiente de pago o de despacho, la orden mantiene
-    reservadas sus unidades. Toda orden pagada que se cancela o se devuelve pide el reembolso.
+    reservadas sus unidades.
+
+    El reembolso se pide una sola vez y nunca con el producto en camino: al cancelar una orden
+    pagada (el producto no salió), al recibir el producto de vuelta o cuando el courier confirma
+    que lo perdió.
+
+    Antes de cobrar, la orden toma el pago (``begin_payment``): comprueba que se pueda pagar y
+    queda con ``payment_token``, el pago en curso. Hasta conocer su resultado no admite otro
+    pago, no se cancela y no vence. Así todo cobro cae en una orden que lo espera.
 
     El constructor reconstruye una orden existente (por ejemplo, desde la base de datos)
     sin emitir eventos y exige los datos propios de su estado; ``Order.create`` crea una orden
@@ -205,10 +236,12 @@ class Order(AggregateRoot):
 
     __slots__ = (
         "_cancel_reason",
+        "_delivery_failure_reason",
         "_id",
         "_lines",
         "_pay_until",
         "_payment_ref",
+        "_payment_token",
         "_retract_until",
         "_shipment",
         "_status",
@@ -221,10 +254,12 @@ class Order(AggregateRoot):
         *,
         pay_until: datetime,
         status: OrderStatus = OrderStatus.PENDING_PAYMENT,
+        payment_token: str | None = None,
         payment_ref: str | None = None,
         shipment: Shipment | None = None,
         retract_until: datetime | None = None,
         cancel_reason: CancelReason | None = None,
+        delivery_failure_reason: DeliveryFailureReason | None = None,
     ) -> None:
         super().__init__()
         _require_aware(pay_until)
@@ -234,10 +269,12 @@ class Order(AggregateRoot):
         self._lines = self._validate_lines(tuple(lines))
         self._pay_until = pay_until
         self._status = status
+        self._payment_token = payment_token
         self._payment_ref = payment_ref
         self._shipment = shipment
         self._retract_until = retract_until
         self._cancel_reason = cancel_reason
+        self._delivery_failure_reason = delivery_failure_reason
         self._validate_state_data()
 
     @classmethod
@@ -246,9 +283,9 @@ class Order(AggregateRoot):
     ) -> "Order":
         _require_aware(now)
         order = cls(order_id, lines, pay_until=now + policy.payment_window)
-        if len(order.lines) > PLATFORM_MAX_ORDER_LINES:
+        if len(order.lines) > policy.max_lines:
             raise InvalidOrderError(
-                f"La orden admite hasta {PLATFORM_MAX_ORDER_LINES} líneas: tiene {len(order.lines)}"
+                f"La orden admite hasta {policy.max_lines} líneas: tiene {len(order.lines)}"
             )
         order._record(
             OrderCreated(
@@ -281,6 +318,16 @@ class Order(AggregateRoot):
             ("el despacho", self._shipment, _SHIPPED),
             ("el plazo de retracto", self._retract_until, _DELIVERED),
             ("el motivo de cancelación", self._cancel_reason, {OrderStatus.CANCELLED}),
+            (
+                "el motivo de la entrega fallida",
+                self._delivery_failure_reason,
+                {OrderStatus.DELIVERY_FAILED},
+            ),
+            (
+                "el plazo de retracto o el motivo de la entrega fallida",
+                self._retract_until or self._delivery_failure_reason,
+                {OrderStatus.RETURNED},
+            ),
         )
         missing = [
             label
@@ -290,6 +337,14 @@ class Order(AggregateRoot):
         if missing:
             raise InvalidOrderError(
                 f"La orden {self._id} en estado {self._status} requiere {', '.join(missing)}"
+            )
+        if self._delivery_failure_reason is not None and (
+            self._status not in {OrderStatus.DELIVERY_FAILED, OrderStatus.RETURNED}
+            or self._retract_until is not None
+        ):
+            raise InvalidOrderError(
+                f"La orden {self._id} en estado {self._status} no puede tener el motivo de la "
+                "entrega fallida: se entregó o sigue en camino"
             )
 
     @property
@@ -309,6 +364,11 @@ class Order(AggregateRoot):
         return self._pay_until
 
     @property
+    def payment_token(self) -> str | None:
+        """El token de la transacción que se está cobrando, o ``None``."""
+        return self._payment_token
+
+    @property
     def payment_ref(self) -> str | None:
         return self._payment_ref
 
@@ -323,6 +383,10 @@ class Order(AggregateRoot):
     @property
     def cancel_reason(self) -> CancelReason | None:
         return self._cancel_reason
+
+    @property
+    def delivery_failure_reason(self) -> DeliveryFailureReason | None:
+        return self._delivery_failure_reason
 
     @property
     def currency(self) -> str:
@@ -344,41 +408,66 @@ class Order(AggregateRoot):
         _require_aware(now)
         return now >= self._pay_until
 
-    def confirm_payment(self, payment_ref: str, now: datetime) -> PaymentOutcome:
-        """Aplica un pago aprobado por la pasarela.
-
-        Solo se acepta mientras la orden está pendiente de pago y dentro de su plazo. Un pago
-        que llega tarde, o un segundo pago distinto sobre una orden ya pagada, no cambia el
-        estado: se pide su reembolso. Repetir la confirmación del pago ya aplicado no hace
-        nada; descartar reintentos de un pago devuelto le corresponde a la capa de aplicación.
-        """
-        _require_aware(now)
-        ref = _required_text(payment_ref, "La referencia de pago no puede estar vacía")
-        if ref == self._payment_ref:
-            return PaymentOutcome.ALREADY_APPLIED
-        if self._status is OrderStatus.PENDING_PAYMENT and not self.payment_expired(now):
-            self._transition_to(OrderStatus.AWAITING_DISPATCH)
-            self._payment_ref = ref
-            self._record(
-                OrderPaid(
-                    order_id=str(self._id),
-                    payment_ref=ref,
-                    total=str(self.total.amount),
-                    currency=self.currency,
-                )
+    def require_payable(self, now: datetime) -> None:
+        """Exige que la orden espere su pago, dentro del plazo y sin otro pago en curso."""
+        self._require_status(OrderStatus.PENDING_PAYMENT, "iniciar su pago")
+        self._require_no_payment_in_progress()
+        if self.payment_expired(now):
+            raise InvalidOrderTransitionError(
+                f"El plazo de pago de la orden {self._id} terminó el {self._pay_until.isoformat()}"
             )
-            return PaymentOutcome.ACCEPTED
-        reason = "LATE_PAYMENT" if self._payment_ref is None else "DUPLICATE_PAYMENT"
-        self._request_refund(ref, reason)
-        return PaymentOutcome.REFUND_REQUESTED
+
+    def begin_payment(self, token: str, now: datetime) -> None:
+        """Toma el pago ``token`` antes de cobrarlo: aquí se decide si la orden se puede pagar.
+
+        Tomar otra vez el mismo pago no cambia nada, aunque el plazo ya haya pasado: se decidió
+        la primera vez.
+        """
+        if token != self._payment_token:
+            self.require_payable(now)
+            self._payment_token = token
+
+    def release_payment(self, token: str) -> None:
+        """El pago ``token`` terminó sin cobrarse: la orden vuelve a esperar uno.
+
+        Si ya no es el pago en curso no cambia nada (otra petición lo soltó antes).
+        """
+        if token == self._payment_token:
+            self._payment_token = None
+
+    def confirm_payment(self, payment_ref: str, charged: Money) -> None:
+        """Registra que la pasarela cobró ``charged`` por el pago en curso.
+
+        La transacción se creó por el total de la orden, que no cambia: otro monto u otra moneda
+        es una falla de la pasarela (``PaymentMismatchError``) y la orden queda como estaba.
+        """
+        ref = _required_text(payment_ref, "La referencia de pago no puede estar vacía")
+        if charged != self.total:
+            raise PaymentMismatchError(
+                f"El pago {ref} cobró {charged.amount} {charged.currency} por la orden {self._id}, "
+                f"que vale {self.total.amount} {self.currency}"
+            )
+        self._finish_payment()
+        self._transition_to(OrderStatus.AWAITING_DISPATCH)
+        self._payment_ref = ref
+        self._record(
+            OrderPaid(
+                order_id=str(self._id),
+                payment_ref=ref,
+                total=str(self.total.amount),
+                currency=self.currency,
+            )
+        )
 
     def reject_payment(self) -> None:
-        self._require_status(OrderStatus.PENDING_PAYMENT, "rechazar su pago")
+        """La pasarela rechazó el pago en curso: la orden se cancela."""
+        self._finish_payment()
         self._cancel(CancelReason.PAYMENT_REJECTED)
 
     def expire(self, now: datetime) -> None:
         """Cancela por falta de pago; solo procede una vez vencido ``pay_until``."""
         self._require_status(OrderStatus.PENDING_PAYMENT, "vencer su plazo de pago")
+        self._require_no_payment_in_progress()
         if not self.payment_expired(now):
             raise InvalidOrderTransitionError(
                 f"La orden {self._id} tiene plazo de pago hasta {self._pay_until.isoformat()}"
@@ -389,11 +478,13 @@ class Order(AggregateRoot):
         """Cancelación pedida por el cliente o por la tienda."""
         if not isinstance(reason, CancelReason) or reason not in _MANUAL_CANCEL_REASONS:
             raise InvalidOrderError(f"Motivo de cancelación no permitido: {reason}")
+        self._require_no_payment_in_progress()
         self._cancel(reason)
 
-    def dispatch(self, shipment: Shipment) -> None:
+    def dispatch(self, shipment: Shipment, policy: OrderPolicy) -> None:
         if not isinstance(shipment, Shipment):
             raise InvalidOrderError(f"El despacho debe ser un Shipment: {shipment!r}")
+        policy.require_courier(shipment.courier)
         self._transition_to(OrderStatus.IN_DISPATCH)
         self._shipment = shipment
         self._record(
@@ -414,22 +505,58 @@ class Order(AggregateRoot):
             )
         )
 
+    def fail_delivery(self, reason: DeliveryFailureReason) -> None:
+        """El courier dio la entrega por fallida, sin más intentos. El stock no cambia.
+
+        Un paquete que vuelve se reembolsa y se reingresa al recibirlo (``receive_return``). Uno
+        perdido se reembolsa ahora, también si se perdió en el viaje de vuelta de una entrega ya
+        fallida; si aparece después, solo se reingresa.
+        """
+        if not isinstance(reason, DeliveryFailureReason):
+            raise InvalidOrderError(f"Motivo de entrega fallida no permitido: {reason}")
+        lost = reason is DeliveryFailureReason.LOST
+        lost_on_the_way_back = (
+            lost
+            and self._status is OrderStatus.DELIVERY_FAILED
+            and self._delivery_failure_reason is not DeliveryFailureReason.LOST
+        )
+        if not lost_on_the_way_back:
+            self._transition_to(OrderStatus.DELIVERY_FAILED)
+        self._delivery_failure_reason = reason
+        self._record(OrderDeliveryFailed(order_id=str(self._id), reason=reason.value))
+        if lost:
+            self._request_refund("DELIVERY_FAILED")
+
     def retract(self, now: datetime) -> None:
-        """Devolución por derecho a retracto, aceptada mientras ``now < retract_until``."""
+        """Acepta el retracto mientras ``now < retract_until``.
+
+        El cliente todavía tiene el producto: el reembolso y el stock esperan a que la bodega lo
+        reciba (``receive_return``).
+        """
         _require_aware(now)
         self._require_status(OrderStatus.DELIVERED, "aceptar un retracto")
         assert self._retract_until is not None  # exigido al reconstruir una orden entregada
-        assert self._payment_ref is not None  # exigido al reconstruir una orden pagada
         if now >= self._retract_until:
             raise RetractPeriodExpiredError(
                 f"El plazo de retracto de la orden {self._id} terminó el "
                 f"{self._retract_until.isoformat()}"
             )
+        self._transition_to(OrderStatus.RETURN_PENDING)
+        self._record(OrderRetracted(order_id=str(self._id)))
+
+    def receive_return(self) -> None:
+        """La bodega recibió y revisó el producto, por un retracto o por una entrega fallida.
+
+        Pide el reembolso, salvo que el paquete se hubiera dado por perdido: ese ya se reembolsó.
+        """
         self._transition_to(OrderStatus.RETURNED)
         self._record(
             OrderReturned(order_id=str(self._id), returned=self._snapshot(), currency=self.currency)
         )
-        self._request_refund(self._payment_ref, "RETRACT")
+        if self._delivery_failure_reason is None:
+            self._request_refund("RETRACT")
+        elif self._delivery_failure_reason is not DeliveryFailureReason.LOST:
+            self._request_refund("DELIVERY_FAILED")
 
     def _cancel(self, reason: CancelReason) -> None:
         self._transition_to(OrderStatus.CANCELLED)
@@ -443,13 +570,14 @@ class Order(AggregateRoot):
             )
         )
         if self._payment_ref is not None:
-            self._request_refund(self._payment_ref, f"CANCELLED_{reason.value}")
+            self._request_refund(f"CANCELLED_{reason.value}")
 
-    def _request_refund(self, payment_ref: str, reason: str) -> None:
+    def _request_refund(self, reason: str) -> None:
+        assert self._payment_ref is not None  # exigido al reconstruir una orden pagada
         self._record(
             RefundRequested(
                 order_id=str(self._id),
-                payment_ref=payment_ref,
+                payment_ref=self._payment_ref,
                 amount=str(self.total.amount),
                 currency=self.currency,
                 reason=reason,
@@ -471,6 +599,17 @@ class Order(AggregateRoot):
             raise InvalidOrderTransitionError(
                 f"La orden {self._id} está {self._status}: no se puede {action}"
             )
+
+    def _require_no_payment_in_progress(self) -> None:
+        if self._payment_token is not None:
+            raise PaymentInProgressError(
+                f"La orden {self._id} tiene un pago en curso: hay que esperar su resultado"
+            )
+
+    def _finish_payment(self) -> None:
+        if self._payment_token is None:
+            raise InvalidOrderTransitionError(f"La orden {self._id} no tiene un pago en curso")
+        self._payment_token = None
 
     def _transition_to(self, target: OrderStatus) -> None:
         if target not in _ALLOWED_TRANSITIONS[self._status]:

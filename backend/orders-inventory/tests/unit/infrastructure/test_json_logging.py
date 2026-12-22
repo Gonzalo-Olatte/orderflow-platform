@@ -1,3 +1,4 @@
+import io
 import json
 import logging
 import sys
@@ -9,6 +10,7 @@ from orders_inventory.infrastructure.observability.json_logging import (
     JsonFormatter,
     JsonStreamHandler,
     configure_logging,
+    ensure_utf8,
     resolve_log_level,
 )
 
@@ -69,6 +71,35 @@ def test_non_ascii_text_is_kept_readable():
 
 def test_handler_writes_to_standard_output():
     assert JsonStreamHandler().stream is sys.stdout
+
+
+def test_redirected_windows_output_is_written_in_utf8(monkeypatch):
+    """En Windows, la salida redirigida a un archivo se abre en cp1252."""
+    raw = io.BytesIO()
+    stdout = io.TextIOWrapper(raw, encoding="cp1252", write_through=True)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    configure_logging("INFO")
+    try:
+        logger.info("orden creada → ✓")
+    finally:
+        root = logging.getLogger()
+        for handler in [h for h in root.handlers if isinstance(h, JsonStreamHandler)]:
+            root.removeHandler(handler)
+
+    line = json.loads(raw.getvalue().decode("utf-8"))
+    assert line["message"] == "orden creada → ✓"
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "UTF8", "utf_8"])
+def test_output_already_in_utf8_is_left_untouched(encoding):
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
+    assert ensure_utf8(stdout) is stdout
+    assert stdout.encoding == encoding
+
+
+def test_in_memory_streams_are_left_untouched():
+    stream = io.StringIO()
+    assert ensure_utf8(stream) is stream
 
 
 @pytest.mark.parametrize(

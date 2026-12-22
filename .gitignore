@@ -29,3 +29,6 @@ coverage/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Resultado de las pruebas de seguridad (semilla y fallas)
+security-report/

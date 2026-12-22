@@ -45,8 +45,8 @@ def at(moment: datetime = NOW):
     return lambda: moment
 
 
-def clp(amount: str, currency: str = "CLP") -> Money:
-    return Money.of(amount, currency)
+def clp(amount: str) -> Money:
+    return Money.of(amount, "CLP")
 
 
 @pytest.fixture
@@ -63,10 +63,10 @@ def uow(store: InMemoryStore) -> InMemoryUnitOfWork:
     return InMemoryUnitOfWork(store)
 
 
-def reprice(store: InMemoryStore, sku: Sku, amount: str, currency: str = "CLP") -> None:
+def reprice(store: InMemoryStore, sku: Sku, amount: str) -> None:
     """El catálogo cambia el precio del producto, conservando su stock."""
     product = store.products[sku]
-    store.products[sku] = Product(sku, product.name, clp(amount, currency), product.stock)
+    store.products[sku] = Product(sku, product.name, clp(amount), product.stock)
 
 
 def stock(store: InMemoryStore) -> dict[str, tuple[int, int]]:
@@ -112,7 +112,6 @@ def saved(store: InMemoryStore, cart_id: str) -> Cart:
         (clp("100"), clp("120"), "UP"),
         (clp("100"), clp("80"), "DOWN"),
         (clp("100"), clp("100"), None),
-        (clp("100"), clp("100", "USD"), "CURRENCY"),
     ],
 )
 def test_price_change_says_whether_it_went_up_or_down(seen, current, expected):
@@ -150,14 +149,22 @@ def test_items_are_added_at_the_current_price(store):
     assert carts.get_cart(uow(store), cart_id, at()) == view
 
 
-def test_adding_again_sums_the_quantity_and_takes_the_new_price(store):
+def test_adding_again_sums_the_quantity_and_keeps_the_price_warning(store):
     cart_id = new_cart(store)
     add(store, cart_id, "TSH-001", 1)
     reprice(store, TSHIRT, "8990")
 
-    (item,) = add(store, cart_id, "TSH-001", 2).items
+    view = add(store, cart_id, "TSH-001", 2)
 
-    assert (item.quantity, item.unit_price, item.price_change) == (3, "8990", None)
+    (item,) = view.items
+    assert (item.quantity, item.unit_price, item.price_change) == (3, "9990", "DOWN")
+    assert view.price_changes is True
+    with pytest.raises(CartPriceChangedError):
+        buy(store, cart_id)
+
+    carts.accept_price(uow(store), cart_id, "TSH-001", CART_POLICY, at())
+    (line,) = buy(store, cart_id).lines
+    assert (line.quantity, line.unit_price) == (3, "8990")
 
 
 def test_every_change_renews_the_expiry_and_locks_the_cart(store, monkeypatch):
@@ -179,21 +186,18 @@ def test_every_change_renews_the_expiry_and_locks_the_cart(store, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("amount", "currency", "change"),
-    [("10990", "CLP", "UP"), ("8990", "CLP", "DOWN"), ("12", "USD", "CURRENCY")],
+    ("amount", "change"),
+    [("10990", "UP"), ("8990", "DOWN")],
 )
-def test_get_shows_the_seen_and_the_current_price(store, amount, currency, change):
+def test_get_shows_the_seen_and_the_current_price(store, amount, change):
     cart_id = filled(store)
-    reprice(store, TSHIRT, amount, currency)
+    reprice(store, TSHIRT, amount)
 
     view = carts.get_cart(uow(store), cart_id, at())
 
     shirt, mug = view.items
     assert (shirt.unit_price, shirt.currency) == ("9990", "CLP")
-    assert (shirt.current_price, shirt.current_currency) == (
-        str(clp(amount, currency).amount),
-        currency,
-    )
+    assert (shirt.current_price, shirt.current_currency) == (amount, "CLP")
     assert shirt.price_change == change
     assert mug.price_change is None
     assert view.price_changes is True
@@ -397,11 +401,13 @@ def test_if_another_checkout_saved_the_key_first_its_order_is_returned(store, mo
     cart_id = filled(other)
     store.carts.update(copy.deepcopy(other.carts))
     winner = buy(other, cart_id)
+    store.orders.update(copy.deepcopy(other.orders))  # la orden que confirmó la otra petición
     racing = stored_meanwhile(store, other.idempotency_keys["compra-1"])
     monkeypatch.setattr(fakes, "InMemoryIdempotencyKeyRepository", racing)
 
-    assert buy(store, cart_id) == winner
-    assert store.orders == {}
+    again = buy(store, cart_id)
+    assert (again, again.replayed) == (winner, True)
+    assert list(store.orders) == list(other.orders)  # no creó otra
     assert stock(store)["TSH-001"] == (5, 0)
 
 

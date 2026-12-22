@@ -6,6 +6,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from orders_inventory.infrastructure.api.app import create_app
+from tests.unit.application.fakes import InMemoryUnitOfWork, open_store
+
 TSHIRT = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
 
 
@@ -104,6 +107,7 @@ def test_removing_more_than_available_is_a_conflict_without_changes(client, stor
         ({"sku": "no valido"}, "InvalidSkuError"),
         ({"price": "-1"}, "InvalidMoneyError"),
         ({"currency": "pesos"}, "InvalidMoneyError"),
+        ({"currency": "USD"}, "CurrencyMismatchError"),
         ({"name": " "}, "InvalidProductError"),
         ({"initial_stock": -1}, "InvalidQuantityError"),
     ],
@@ -170,7 +174,25 @@ def test_openapi_documents_the_routes_and_their_errors(client):
         "/products/{sku}/price",
     }
     adjust = spec["paths"]["/products/{sku}/stock-adjustments"]["post"]["responses"]
-    assert set(adjust) == {"200", "404", "409", "422"}
+    assert set(adjust) == {"200", "400", "404", "409", "413", "422"}
     assert adjust["409"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ErrorResponse"
     }
+
+
+def test_the_currency_of_the_store_is_the_one_of_its_tenant():
+    store = open_store(currency="USD")
+    app = create_app(unit_of_work=lambda: InMemoryUnitOfWork(store))
+    client = TestClient(app)
+
+    rejected = client.post("/products", json=TSHIRT)
+    accepted = client.post("/products", json={**TSHIRT, "price": "9.99", "currency": "USD"})
+
+    assert (rejected.status_code, rejected.json()) == (
+        422,
+        {
+            "error": "CurrencyMismatchError",
+            "detail": "La tienda vende solo en USD: no admite precios en CLP",
+        },
+    )
+    assert (accepted.status_code, accepted.json()["currency"]) == (201, "USD")

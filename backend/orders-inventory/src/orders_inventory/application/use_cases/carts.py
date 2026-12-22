@@ -2,7 +2,7 @@
 
 Cada cambio bloquea primero el carrito (``SELECT ... FOR UPDATE``): dos cambios simultáneos
 del mismo carrito se aplican de a uno y ninguno pisa al otro. El precio que se guarda al
-agregar un producto, o al aceptar uno nuevo, es el precio actual del catálogo.
+agregar un producto nuevo, o al aceptar un cambio, es el precio actual del catálogo.
 
 ``checkout_cart`` compra el carrito como ``create_order``: exige una ``Idempotency-Key`` que se
 toma antes que nada (un reintento con la misma clave devuelve la misma orden), bloquea el
@@ -44,17 +44,14 @@ from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 PRICE_UP = "UP"
 PRICE_DOWN = "DOWN"
-PRICE_CURRENCY = "CURRENCY"
 
 
 def price_change(seen: Money, current: Money) -> str | None:
-    """Cómo cambió el precio desde que el cliente lo vio: subió, bajó, cambió de moneda o
-    ``None`` si sigue igual."""
-    if seen.currency != current.currency:
-        return PRICE_CURRENCY
-    if current.amount > seen.amount:
+    """Cómo cambió el precio desde que el cliente lo vio: subió, bajó o ``None`` si sigue
+    igual. Los dos están en la misma moneda: un producto nunca cambia de moneda."""
+    if seen < current:
         return PRICE_UP
-    if current.amount < seen.amount:
+    if current < seen:
         return PRICE_DOWN
     return None
 
@@ -193,7 +190,11 @@ def get_cart(uow: UnitOfWork, cart_id: str, clock: Clock = utc_now) -> CartView:
 def add_item(
     uow: UnitOfWork, command: CartItemChange, policy: CartPolicy, clock: Clock = utc_now
 ) -> CartView:
-    """Agrega el producto con su precio actual; si ya estaba, suma la cantidad."""
+    """Agrega el producto con su precio actual; si ya estaba, suma la cantidad.
+
+    Un producto que ya estaba conserva el precio que vio el cliente: si cambió, el aviso sigue
+    hasta que lo acepte (``accept_price``).
+    """
     cart_id, sku = CartId.parse(command.cart_id), Sku(command.sku)
     with uow:
         cart = _locked_cart(uow, cart_id)
@@ -252,7 +253,8 @@ def checkout_cart(
 ) -> OrderView:
     """Crea la orden con los ítems del carrito y reserva su stock (todo o nada).
 
-    Con una clave ya usada devuelve la respuesta guardada sin tocar el carrito ni el stock.
+    Con una clave ya usada devuelve la misma orden con su estado actual, sin tocar el carrito ni
+    el stock.
     """
     key = validated_key(command.idempotency_key)
     cart_id = CartId.parse(command.cart_id)
@@ -260,7 +262,7 @@ def checkout_cart(
     with uow:
         stored = uow.idempotency_keys.claim(key)
         if stored is not None:
-            return replay(stored, body_hash)
+            return replay(uow, stored, body_hash)
         cart = _locked_cart(uow, cart_id)
         products = uow.products.get_many_for_update(item.sku for item in cart.items)
         order = services.checkout_cart(cart, OrderId.new(), products, clock(), policy)
@@ -276,5 +278,5 @@ def checkout_cart(
             stored = uow.idempotency_keys.claim(key)
             if stored is None:
                 raise
-            return replay(stored, body_hash)
+            return replay(uow, stored, body_hash)
     return view

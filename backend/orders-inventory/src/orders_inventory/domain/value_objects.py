@@ -174,6 +174,10 @@ class Money:
     def __mul__(self, quantity: Quantity) -> "Money":
         return Money(self.amount * quantity.value, self.currency)
 
+    def __lt__(self, other: "Money") -> bool:
+        self._ensure_same_currency(other)
+        return self.amount < other.amount
+
     def _ensure_same_currency(self, other: "Money") -> None:
         if other.currency != self.currency:
             raise CurrencyMismatchError(f"No se pueden operar {self.currency} y {other.currency}")

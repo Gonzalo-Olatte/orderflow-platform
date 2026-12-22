@@ -26,6 +26,8 @@ from orders_inventory.infrastructure.api.errors import STATUS_BY_ERROR, status_f
         (errors.CartExpiredError, 410),
         (errors.RetractPeriodExpiredError, 409),
         (errors.PaymentConflictError, 409),
+        (errors.PaymentInProgressError, 409),
+        (errors.PaymentMismatchError, 502),
         (InvalidPaymentTokenError, 422),
         (errors.InvalidCartError, 422),
         (IdempotencyKeyReusedError, 422),
@@ -56,4 +58,4 @@ def test_an_unlisted_subclass_inherits_the_status_of_its_base():
 
 
 def test_the_table_only_uses_the_documented_statuses():
-    assert set(STATUS_BY_ERROR.values()) == {400, 404, 409, 410, 422}
+    assert set(STATUS_BY_ERROR.values()) == {400, 404, 409, 410, 422, 502, 503}

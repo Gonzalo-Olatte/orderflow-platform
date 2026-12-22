@@ -25,6 +25,7 @@ from orders_inventory.application.use_cases.orders import (
     DEFAULT_EXPIRATION_BATCH_SIZE,
     expire_unpaid_orders,
 )
+from orders_inventory.infrastructure.job_settings import positive_number
 from orders_inventory.infrastructure.observability.json_logging import configure_logging
 from orders_inventory.infrastructure.persistence.database import (
     DATABASE_UNAVAILABLE,
@@ -51,30 +52,26 @@ class ExpirationSettings:
     batch_size: int = DEFAULT_EXPIRATION_BATCH_SIZE
 
 
-def _positive[N: (int, float)](
-    env: Mapping[str, str], name: str, kind: type[N], default: N, maximum: int
-) -> N:
-    raw = env.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        value = kind(raw)
-    except ValueError as exc:
-        raise ExpirationConfigError(f"{name} debe ser un número: {raw!r}") from exc
-    # La comparación en positivo también descarta nan e inf, que float() acepta.
-    if not 0 < value <= maximum:
-        raise ExpirationConfigError(f"{name} debe ser mayor que cero y a lo más {maximum}: {value}")
-    return value
-
-
 def expiration_settings(environ: Mapping[str, str] | None = None) -> ExpirationSettings:
     """La configuración del proceso; sin variables, los valores por defecto."""
     env = os.environ if environ is None else environ
     return ExpirationSettings(
-        interval_seconds=_positive(
-            env, INTERVAL, float, DEFAULT_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS
+        interval_seconds=positive_number(
+            env,
+            INTERVAL,
+            float,
+            DEFAULT_INTERVAL_SECONDS,
+            MAX_INTERVAL_SECONDS,
+            ExpirationConfigError,
         ),
-        batch_size=_positive(env, BATCH_SIZE, int, DEFAULT_EXPIRATION_BATCH_SIZE, MAX_BATCH_SIZE),
+        batch_size=positive_number(
+            env,
+            BATCH_SIZE,
+            int,
+            DEFAULT_EXPIRATION_BATCH_SIZE,
+            MAX_BATCH_SIZE,
+            ExpirationConfigError,
+        ),
     )
 
 

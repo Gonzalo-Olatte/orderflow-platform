@@ -17,8 +17,8 @@ Reglas que cumple toda implementación de los repositorios:
   SKU) falla al confirmar con ``DuplicateAggregateError``: no se guarda nada y la unidad de
   trabajo sigue abierta con una transacción y repositorios nuevos, como tras ``rollback``.
 
-La pasarela de pago (``PaymentGateway``) es un puerto aparte: se consulta antes de abrir la
-unidad de trabajo, así una llamada de red lenta no mantiene bloqueos en la base.
+La pasarela de pago (``PaymentGateway``) es un puerto aparte: se consulta fuera de la unidad de
+trabajo, así una llamada de red lenta no mantiene bloqueos en la base.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -33,7 +33,8 @@ from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.errors import DomainError
 from orders_inventory.domain.order import Order, OrderId
 from orders_inventory.domain.product import Product
-from orders_inventory.domain.value_objects import Sku
+from orders_inventory.domain.tenant import Tenant
+from orders_inventory.domain.value_objects import Money, Sku
 
 
 class DuplicateAggregateError(Exception):
@@ -69,6 +70,10 @@ class ProductRepository(Protocol):
         """Todos los productos, ordenados por SKU, sin bloquear."""
         ...
 
+    def other_currency_in_use(self, currency: str) -> str | None:
+        """Una moneda distinta de ``currency`` en la que ya haya productos, o ``None``."""
+        ...
+
     def add(self, product: Product) -> None: ...
 
 
@@ -82,6 +87,8 @@ class OrderRepository(Protocol):
 
     def lock_expired_unpaid(self, now: datetime, limit: int) -> Sequence[Order]:
         """Hasta ``limit`` órdenes en PENDING_PAYMENT con ``pay_until <= now``, bloqueadas.
+
+        Una orden con un pago en curso no vence, así que no aparece.
 
         Las más antiguas primero (por ``pay_until`` y luego por id). Una orden que otra
         transacción tiene bloqueada se salta (``SELECT ... FOR UPDATE SKIP LOCKED``): dos
@@ -99,6 +106,23 @@ class CartRepository(Protocol):
     def get_for_update(self, cart_id: CartId) -> Cart | None: ...
 
     def add(self, cart: Cart) -> None: ...
+
+
+class TenantRepository(Protocol):
+    """Tenants con su moneda y sus políticas. Un ``Tenant`` es inmutable: se guarda otro valor."""
+
+    def get(self, tenant_id: str) -> Tenant | None:
+        """Lee el tenant sin bloquearlo: vender no espera a quien cambia las políticas."""
+        ...
+
+    def add(self, tenant: Tenant) -> None:
+        """Lo guarda al confirmar; si el id ya existe, ``commit`` falla con
+        ``DuplicateAggregateError``."""
+        ...
+
+    def save_policies(self, tenant: Tenant) -> None:
+        """Reemplaza al confirmar las políticas de un tenant guardado; nunca su moneda."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,35 +215,93 @@ class Outbox(Protocol):
 
 
 class InvalidPaymentTokenError(DomainError):
-    """La pasarela no reconoce el token de la transacción."""
+    """El token no corresponde a ninguna transacción de pago."""
+
+
+class PaymentNotCompletedError(DomainError):
+    """La transacción no se cobró y ya no se cobrará: el cliente no respondió o venció."""
+
+
+class PaymentGatewayUnavailableError(DomainError):
+    """La pasarela no respondió: no se sabe si hizo lo pedido, pero repetirlo es seguro."""
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayTransaction:
+    """Transacción recién creada: el cliente va a ``url`` con ``token`` a pagarla.
+
+    Después de ``expires_at`` la pasarela ya no la cobra.
+    """
+
+    token: str
+    url: str
+    expires_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
 class GatewayPayment:
-    """Resultado de una transacción según la pasarela.
+    """Resultado de una transacción confirmada, según la pasarela.
 
     ``payment_ref`` identifica el pago en la pasarela y es estable: confirmar dos veces la
     misma transacción devuelve la misma referencia. ``order_id`` es la orden para la que se
-    creó la transacción (el ``buy_order`` de Webpay): un pago solo se aplica a esa orden. El
-    monto cobrado es el total de esa orden, que no cambia después de creada.
+    creó la transacción (el ``buy_order`` de Webpay). ``charged`` es lo que la pasarela dice
+    haber cobrado (cero si rechazó el pago): la tienda comprueba que sea el total de la orden.
     """
 
     payment_ref: str
     approved: bool
     order_id: str
+    charged: Money
 
 
 class PaymentGateway(Protocol):
+    """La pasarela, con los pasos de Webpay: *create*, el pago del cliente y *commit*.
+
+    Si no responde, ambos métodos lanzan ``PaymentGatewayUnavailableError``.
+    """
+
+    def create(self, order_id: str, amount: Money) -> GatewayTransaction:
+        """Crea una transacción por ``amount`` para la orden. No cobra nada."""
+        ...
+
     def commit(self, token: str) -> GatewayPayment:
-        """Confirma ante la pasarela la transacción del token y devuelve su resultado.
+        """Confirma la transacción que el cliente ya respondió: si la aprobó, aquí se cobra.
 
-        Equivale al *commit* de Webpay: la tienda recibe el token al volver el cliente y le
-        pregunta a la pasarela si el pago se aprobó. ``InvalidPaymentTokenError`` si la
-        pasarela no reconoce el token.
-
-        Límite conocido: si la pasarela cobra y luego falla la escritura en la base, el pago no
-        queda registrado; conciliarlo con la pasarela queda fuera de este puerto.
+        Confirmarla otra vez devuelve el mismo resultado sin cobrar de nuevo.
+        ``InvalidPaymentTokenError`` si la pasarela no reconoce el token y
+        ``PaymentNotCompletedError`` si el cliente no ha respondido o la transacción venció.
+        Los dos son definitivos: ese token no se cobrará nunca.
         """
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentTransaction:
+    """Una transacción que la tienda creó en la pasarela, guardada antes de entregar el token.
+
+    ``amount`` y ``currency`` son lo que se pidió cobrar; quedan para revisar el pago después.
+    ``payment_ref`` es la del pago registrado (``payments``); ``None`` si no se registró ninguno.
+    """
+
+    token: str
+    order_id: str
+    amount: Decimal
+    currency: str
+    created_at: datetime
+    payment_ref: str | None = None
+
+
+class PaymentTransactionRepository(Protocol):
+    def get(self, token: str) -> PaymentTransaction | None: ...
+
+    def list_in_progress(self) -> Sequence[PaymentTransaction]:
+        """Las que son el pago en curso de su orden, de la más antigua a la más nueva."""
+        ...
+
+    def add(self, transaction: PaymentTransaction) -> None: ...
+
+    def register(self, token: str, payment_ref: str) -> None:
+        """Anota al confirmar con qué referencia quedó registrado su pago."""
         ...
 
 
@@ -228,15 +310,11 @@ class PaymentResult(StrEnum):
 
     ACCEPTED = "ACCEPTED"
     REJECTED = "REJECTED"
-    REFUND_REQUESTED = "REFUND_REQUESTED"
 
 
 @dataclass(frozen=True, slots=True)
 class PaymentRecord:
-    """Una confirmación de pago recibida, aplicada o no.
-
-    ``amount`` es lo que cobró la pasarela: el total de la orden, o cero si se rechazó.
-    """
+    """Un pago que la pasarela aprobó, por el total de la orden, o rechazó, con monto cero."""
 
     payment_ref: str
     order_id: str
@@ -279,10 +357,16 @@ class UnitOfWork(Protocol):
     def carts(self) -> CartRepository: ...
 
     @property
+    def tenants(self) -> TenantRepository: ...
+
+    @property
     def idempotency_keys(self) -> IdempotencyKeyRepository: ...
 
     @property
     def payments(self) -> PaymentRepository: ...
+
+    @property
+    def payment_transactions(self) -> PaymentTransactionRepository: ...
 
     def __enter__(self) -> Self: ...
 

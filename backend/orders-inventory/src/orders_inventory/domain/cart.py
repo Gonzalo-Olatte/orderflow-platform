@@ -15,6 +15,7 @@ from enum import StrEnum
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.errors import (
     CartExpiredError,
+    CurrencyMismatchError,
     InvalidCartError,
     InvalidCartStateError,
 )
@@ -50,16 +51,24 @@ def _require_aware(moment: datetime) -> None:
 
 @dataclass(frozen=True, slots=True)
 class CartPolicy:
-    """Duración del carrito (2 horas por defecto); la capa de aplicación elige la política.
+    """Duración y tamaño del carrito, que elige cada tenant (``TenantPolicies``).
 
-    El plazo se renueva con cada cambio del cliente: vence ``ttl`` después del último.
+    El plazo (2 horas por defecto) se renueva con cada cambio del cliente: vence ``ttl`` después
+    del último. ``max_items`` es el máximo de líneas de la orden que saldrá del carrito: se exige
+    al agregar un producto nuevo, y un carrito que ya lo supera se puede leer y reducir.
     """
 
     ttl: timedelta = timedelta(hours=2)
+    max_items: int = PLATFORM_MAX_ORDER_LINES
 
     def __post_init__(self) -> None:
         if not isinstance(self.ttl, timedelta) or self.ttl <= timedelta(0):
             raise InvalidCartError(f"La duración del carrito debe ser positiva: {self.ttl!r}")
+        if not 1 <= self.max_items <= PLATFORM_MAX_ORDER_LINES:
+            raise InvalidCartError(
+                f"El máximo de productos debe estar entre 1 y {PLATFORM_MAX_ORDER_LINES}: "
+                f"{self.max_items}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +90,10 @@ class CartItem:
 
 @dataclass(frozen=True, slots=True)
 class PriceChange:
-    """Diferencia entre el precio que vio el cliente y el precio actual del producto."""
+    """Diferencia entre el precio que vio el cliente y el precio actual del producto.
+
+    Los dos están en la misma moneda: un producto nunca cambia de moneda.
+    """
 
     sku: Sku
     seen: Money
@@ -194,17 +206,24 @@ class Cart(AggregateRoot):
     def add_item(
         self, sku: Sku, quantity: Quantity, unit_price: Money, now: datetime, policy: CartPolicy
     ) -> None:
-        """Agrega un producto; si ya estaba, suma la cantidad y toma el precio nuevo."""
+        """Agrega un producto; si ya estaba, suma la cantidad y conserva el precio que se vio.
+
+        Un precio nuevo solo entra con ``accept_price``: sumar unidades no lo acepta.
+        """
         self._require_open(now, "agregar productos")
         if quantity.is_zero:
             raise InvalidCartError(f"Se debe agregar al menos una unidad de {sku}")
         existing = self._items.get(sku)
-        if existing is None and len(self._items) >= PLATFORM_MAX_ORDER_LINES:
+        if existing is not None:
+            self._require_same_currency(existing, unit_price)
+            added = CartItem(sku, existing.quantity + quantity, existing.unit_price)
+        elif len(self._items) < policy.max_items:
+            added = CartItem(sku, quantity, unit_price)
+        else:
             raise InvalidCartError(
-                f"El carrito admite hasta {PLATFORM_MAX_ORDER_LINES} productos distintos"
+                f"El carrito admite hasta {policy.max_items} productos distintos"
             )
-        total = quantity if existing is None else existing.quantity + quantity
-        self._put(CartItem(sku, total, unit_price), now, policy)
+        self._put(added, now, policy)
 
     def change_quantity(
         self, sku: Sku, quantity: Quantity, now: datetime, policy: CartPolicy
@@ -221,12 +240,10 @@ class Cart(AggregateRoot):
         self._expires_at = now + policy.ttl
 
     def accept_price(self, sku: Sku, unit_price: Money, now: datetime, policy: CartPolicy) -> None:
-        """El cliente acepta el precio actual de un producto cuyo precio cambió.
-
-        El precio nuevo puede venir en otra moneda solo si el carrito sigue teniendo una sola.
-        """
+        """El cliente acepta el precio actual de un producto cuyo precio cambió."""
         self._require_open(now, "aceptar precios")
         item = self._item(sku)
+        self._require_same_currency(item, unit_price)
         self._put(CartItem(sku, item.quantity, unit_price), now, policy)
 
     def price_changes(self, current_prices: Mapping[Sku, Money]) -> tuple[PriceChange, ...]:
@@ -295,6 +312,15 @@ class Cart(AggregateRoot):
         if item is None:
             raise InvalidCartError(f"El carrito {self._id} no tiene el producto {sku}")
         return item
+
+    @staticmethod
+    def _require_same_currency(item: CartItem, price: Money) -> None:
+        """Un producto que ya está en el carrito conserva su moneda, aunque sea el único."""
+        if price.currency != item.unit_price.currency:
+            raise CurrencyMismatchError(
+                f"El producto {item.sku} está en el carrito en {item.unit_price.currency}: "
+                f"no puede pasar a {price.currency}"
+            )
 
     def _put(self, item: CartItem, now: datetime, policy: CartPolicy) -> None:
         """Reemplaza o agrega ``item`` si el carrito resultante sigue siendo válido."""
