@@ -18,7 +18,9 @@ class TcpProxy:
     def __init__(self, host: str, port: int, up: bool = True) -> None:
         self._target = (host, port)
         self._up = up
-        self._loop = asyncio.new_event_loop()
+        # El bucle por defecto de Windows (Proactor) deja de escuchar, y suelta el puerto, si un
+        # cliente corta con RST antes de ser atendido.
+        self._loop = asyncio.SelectorEventLoop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._server: asyncio.Server | None = None
         self._pipes: set[asyncio.StreamWriter] = set()
@@ -81,9 +83,6 @@ class TcpProxy:
             service_reader, service_writer = await asyncio.open_connection(*self._target)
         except OSError:
             writer.transport.abort()
-            return
-        if writer.transport.is_closing():  # se cortó mientras conectaba con el servicio
-            service_writer.transport.abort()
             return
         self._pipes.add(service_writer)
         await asyncio.gather(self._copy(reader, service_writer), self._copy(service_reader, writer))
