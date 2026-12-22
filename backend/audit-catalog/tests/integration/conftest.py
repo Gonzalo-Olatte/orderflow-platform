@@ -19,7 +19,8 @@ from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings, ra
 from audit_catalog.infrastructure.persistence.event_store import create_client
 from audit_catalog.infrastructure.persistence.settings import MongoSettings, mongo_settings
 
-TEST_DATABASE = "audit_catalog_gate_test"
+# Una base por ejecución: con un nombre fijo, dos ejecuciones simultáneas se borran los datos.
+TEST_DATABASE = f"audit_catalog_tests_{uuid.uuid4().hex[:12]}"
 
 
 def mongo_test_settings(**changes: Any) -> MongoSettings:
@@ -40,6 +41,7 @@ def rabbitmq_test_settings(**changes: Any) -> RabbitMqSettings:
 def mongo_client() -> Iterator[MongoClient[dict[str, Any]]]:
     with create_client(mongo_test_settings()) as client:
         yield client
+        client.drop_database(TEST_DATABASE)
 
 
 @pytest.fixture

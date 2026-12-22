@@ -763,3 +763,7 @@ dominio (`make mutation`).
 
 `tests/integration/test_consumer.py` corre el consumidor contra MongoDB y RabbitMQ reales a través
 de un proxy TCP que corta y restablece cada servicio, al arrancar y en marcha.
+
+Cada ejecución de las pruebas de integración usa su propia base de MongoDB (`audit_catalog_tests_` más
+un sufijo único) y la elimina al terminar, así que se pueden correr varias a la vez contra los
+mismos servicios.
