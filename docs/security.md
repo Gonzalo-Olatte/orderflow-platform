@@ -55,7 +55,7 @@ SECURITY_FUZZ_SEED=876000433 SECURITY_FUZZ_EXAMPLES=150 bash scripts/security.sh
 | Corta | Cada PR (`ci.yml`), obligatoria | Fija (314), 15 ejemplos por operación |
 | Larga | Cada lunes o a pedido (`security.yml`) | Al azar, 300 ejemplos |
 
-La larga se programa sola solo cuando `security.yml` está en `master`: es una regla de GitHub. Como el
+La larga corre, programada o a pedido, solo cuando `security.yml` está en `master`: es una regla de GitHub. Como el
 repositorio es público, su log muestra la semilla y qué prueba falló, pero no el caso: se obtiene en
 local con esa semilla.
 
