@@ -523,10 +523,10 @@ con `Todo como se esperaba.` o con código 1:
 [OK ] Entero fuera de rango: 422 (esperado 422)
 [OK ] Leer con MongoDB caído: 503 (esperado 503) en 2.0 s
 [OK ] Cambiar con MongoDB caído: 503 (esperado 503)
-[OK ] Health con MongoDB caído: 200 (esperado 200)
+[OK ] Health informa MongoDB caído: 200 (esperado 200)
 [OK ] Leer al volver MongoDB (nada cambió): 200 (esperado 200)
+[OK ] Health informa RabbitMQ caído: 200 (esperado 200)
 [OK ] Cambiar con RabbitMQ caído: 200 (esperado 200)
-[OK ] Health con RabbitMQ caído: 200 (esperado 200)
 [OK ] Borrar el producto: 204 (esperado 204)
 [OK ] Leer el producto borrado: 404 (esperado 404)
 ```
@@ -611,6 +611,7 @@ Funciona como el recorrido del catálogo (base propia, caídas simuladas con pro
 [OK ] Leer con MongoDB caído: 503 (esperado 503) en 2.0 s
 [OK ] Guardar con MongoDB caído: 503 (esperado 503)
 [OK ] Leer al volver MongoDB (nada cambió): 200 (esperado 200)
+[OK ] Health informa RabbitMQ caído: 200 (esperado 200)
 [OK ] Guardar con RabbitMQ caído: 200 (esperado 200)
 [OK ] Guardar una marca vacía: 200 (esperado 200)
 ```

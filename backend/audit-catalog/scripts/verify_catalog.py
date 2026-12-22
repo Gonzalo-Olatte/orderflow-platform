@@ -38,6 +38,12 @@ SKU = "TSH-001"
 type Answer = tuple[int, Any]
 
 
+def health_without(service: str) -> object:
+    """Lo que informa ``/health`` cuando solo falta ese servicio: demuestra que el corte ocurrió."""
+    up = {"mongodb": "up", "rabbitmq": "up"}
+    return {"status": "degraded", "dependencies": {**up, service: "down"}}
+
+
 class Api:
     def __init__(self, port: int) -> None:
         self.base = f"http://127.0.0.1:{port}"
@@ -74,7 +80,7 @@ class Run:
         mark = "OK " if ok else "MAL"
         self.failures += not ok
         timing = "" if seconds is None else f" en {seconds:.1f} s"
-        differs = " (el cuerpo cambió)" if status == expected and not ok else ""
+        differs = " (el cuerpo no es el esperado)" if status == expected and not ok else ""
         print(f"[{mark}] {title}: {status} (esperado {expected}){timing}{differs}")
         if body is not None:
             print(f"      {json.dumps(body, ensure_ascii=False)}")
@@ -189,7 +195,12 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
         503,
         api.call("PATCH", f"{product}/attributes", {"attributes": {"color": "verde"}}),
     )
-    run.step("Health con MongoDB caído", 200, api.call("GET", "/health"))
+    run.step(
+        "Health informa MongoDB caído",
+        200,
+        api.call("GET", "/health"),
+        body_expected=health_without("mongodb"),
+    )
     mongo.up()
     run.step(
         "Leer al volver MongoDB (nada cambió)",
@@ -201,11 +212,16 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
     print("\n== RabbitMQ caído ==")
     broker.down()
     run.step(
+        "Health informa RabbitMQ caído",
+        200,
+        api.call("GET", "/health"),
+        body_expected=health_without("rabbitmq"),
+    )
+    run.step(
         "Cambiar con RabbitMQ caído",
         200,
         api.call("PATCH", f"{product}/attributes", {"attributes": {"color": "verde"}}),
     )
-    run.step("Health con RabbitMQ caído", 200, api.call("GET", "/health"))
     broker.up()
 
     print("\n== Borrar ==")
