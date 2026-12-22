@@ -640,7 +640,10 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   crearla, la instancia declara la cola durable de auditoría (igual que el consumidor): el relay da
   un evento por publicado si llega a alguna cola, y sin esto, en una instalación nueva con la API
   arriba y el consumidor sin arrancar, la auditoría perdería esos eventos. Así el orden de
-  arranque de los procesos no importa. Cada
+  arranque de los procesos no importa (la regla de desplegar el consumidor antes que el relay, más
+  abajo, es otra: trata de versiones de `position`). Por eso la API necesita las mismas variables
+  `AUDIT_EVENTS_QUEUE` y `AUDIT_RETRY_*` que el consumidor y, si RabbitMQ tiene un usuario por
+  servicio, permiso *configure* sobre esa cola, su `.dead` y sus `.retry.*`. Cada
   mensaje se confirma al repartirlo y el broker entrega como máximo 100 sin confirmar: si la
   instancia se atrasa, lo pendiente espera en la cola (hasta 10 000 mensajes; se descartan los más
   antiguos) y no en la memoria del proceso.

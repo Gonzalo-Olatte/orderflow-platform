@@ -1,6 +1,7 @@
 """Consumidor de los eventos de orders-inventory.
 
-Topología (la declara el consumidor en cada conexión; declararla de nuevo no cambia nada):
+Topología (la declaran el consumidor y la lectura en vivo de la API en cada conexión; declararla
+de nuevo no cambia nada):
 
 - Exchange ``orderflow.events`` (``topic``, durable), el mismo que declara el publicador.
 - Cola durable ``audit-catalog.events`` enlazada a ``orders-inventory.#``: recibe todos los tipos.

@@ -37,6 +37,7 @@ from audit_catalog.domain.events import AuditEvent
 from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.live.websocket import LiveSettings
 from audit_catalog.infrastructure.messaging import consumer
+from audit_catalog.infrastructure.messaging.redelivery import retry_queue
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings, rabbitmq_settings
 from audit_catalog.infrastructure.observability.json_logging import configure_logging
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore, create_client
@@ -94,9 +95,17 @@ class Publisher:
         return event_id
 
     def delete_exchange(self) -> None:
+        """Borra el exchange y las colas de auditoría que la API declaró para el recorrido."""
+        settings = self.settings
+
         async def go() -> None:
-            async with await consumer.connect(self.settings) as connection:
-                await (await connection.channel()).exchange_delete(self.settings.exchange)
+            async with await consumer.connect(settings) as connection:
+                channel = await connection.channel()
+                await channel.queue_delete(settings.queue)
+                await channel.queue_delete(settings.dead_letter_queue)
+                for delay in set(settings.retry.delays):
+                    await channel.queue_delete(retry_queue(settings, delay))
+                await channel.exchange_delete(settings.exchange)
 
         asyncio.run(go())
 
@@ -400,7 +409,12 @@ def main() -> int:
     suffix = uuid.uuid4().hex[:12]
     database = f"{mongo_config.database}_verificacion_{suffix}"
     exchange = f"{broker_config.exchange}.verificacion.{suffix}"
-    publisher = Publisher(RabbitMqSettings(**{**_fields(broker_config), "exchange": exchange}))
+    # La API declara también la cola durable de auditoría (3.8.1): la del recorrido es propia, para
+    # que sus eventos de prueba no caigan en la cola que lee el consumidor real.
+    queue = f"{broker_config.queue}.verificacion.{suffix}"
+    publisher = Publisher(
+        RabbitMqSettings(**{**_fields(broker_config), "exchange": exchange, "queue": queue})
+    )
     try:
         with create_client(mongo_config) as client:
             store = MongoEventStore(client, database)
@@ -430,12 +444,13 @@ def main() -> int:
                     "RABBITMQ_HOST": "127.0.0.1",
                     "RABBITMQ_PORT": str(broker.port),
                     "RABBITMQ_EXCHANGE": exchange,
+                    "AUDIT_EVENTS_QUEUE": queue,
                 }
             )
             with serving() as port, serving() as other:
                 url, other_url = f"ws://127.0.0.1:{port}/ws", f"ws://127.0.0.1:{other}/ws"
                 print(f"API de audit-catalog en {url} y {other_url}")
-                print(f"(base {database}, exchange {exchange})")
+                print(f"(base {database}, exchange {exchange}, cola {queue})")
                 return scenario(url, other_url, publisher, mongo, broker)
     finally:
         try:

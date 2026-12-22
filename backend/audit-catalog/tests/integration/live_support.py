@@ -18,11 +18,12 @@ from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.live.feed import LIVE_QUEUE_PREFIX, rabbitmq_feed
 from audit_catalog.infrastructure.live.websocket import LiveSettings
 from audit_catalog.infrastructure.messaging import consumer
+from audit_catalog.infrastructure.messaging.redelivery import retry_queue
 from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
 from audit_catalog.infrastructure.persistence.brand_store import MongoBrandRepository
 from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore
-from tests.integration.conftest import TEST_DATABASE
+from tests.integration.conftest import TEST_DATABASE, rabbitmq_test_settings
 from tests.unit.fakes import envelope
 
 
@@ -133,11 +134,15 @@ class Publisher:
         return int(self._run(action))
 
     def delete(self) -> None:
+        """Borra el exchange y las colas de la prueba, también las de reintento que declaró una
+        API en otro proceso con la política del entorno (``AUDIT_RETRY_*``)."""
+        delays = set(self.settings.retry.delays) | set(rabbitmq_test_settings().retry.delays)
+
         async def action(channel: aio_pika.abc.AbstractChannel) -> None:
             await channel.queue_delete(self.settings.queue)
             await channel.queue_delete(self.settings.dead_letter_queue)
-            for delay in set(self.settings.retry.delays):
-                await channel.queue_delete(f"{self.settings.queue}.retry.{int(delay * 1000)}")
+            for delay in delays:
+                await channel.queue_delete(retry_queue(self.settings, delay))
             await channel.exchange_delete(self.settings.exchange)
 
         self._run(action)

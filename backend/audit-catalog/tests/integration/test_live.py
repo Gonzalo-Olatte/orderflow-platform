@@ -50,6 +50,7 @@ def test_an_event_the_relay_publishes_while_only_the_api_runs_reaches_the_audit_
         eventually(lambda: publisher.has_queue(live_queue(instance)))
         publisher.publish_like_the_relay(event_type="OrderPaid", aggregate_id=ORDER)
     # La API se detuvo y el consumidor nunca arrancó: el evento espera en la cola durable.
+    assert publisher.has_queue(publisher.settings.queue), "la API no declaró la cola durable"
     assert publisher.count(publisher.settings.queue) == 1
 
 
