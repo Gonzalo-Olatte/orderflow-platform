@@ -345,19 +345,21 @@ def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker
 
         print("\n== RabbitMQ caído y de vuelta ==")
         broker.down()
+        deadline = time.monotonic() + 20
+        while True:  # hasta que la API note el corte
+            ask(ws, {"type": "ping"})  # mantiene abierta esta conexión
+            with connect(url, open_timeout=10) as during:
+                reply = ask(during, {**resume, "id": "durante-el-corte"})
+            noticed = reply is not None and reply.get("complete") is False
+            if noticed or time.monotonic() > deadline:
+                break
+            time.sleep(0.1)
+        run.step("resume durante el corte: complete=false (no sabe qué se pierde)", noticed, reply)
         pong = ask(ws, {"type": "ping"})
         run.step(
             "Con RabbitMQ caído la conexión responde",
             pong is not None and pong["type"] == "pong",
             pong,
-        )
-        time.sleep(1)  # la API nota el corte
-        with connect(url, open_timeout=10) as during:
-            reply = ask(during, {**resume, "id": "durante-el-corte"})
-        run.step(
-            "resume durante el corte: complete=false (no sabe qué se pierde)",
-            reply is not None and reply.get("complete") is False,
-            reply,
         )
         broker.up()
         ask(ws, {"type": "subscribe", "channel": "stock"})
