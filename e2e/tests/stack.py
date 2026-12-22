@@ -12,7 +12,6 @@ y se adjunta al mensaje cuando una prueba falla.
 import base64
 import json
 import os
-import socket
 import subprocess
 import time
 import urllib.error
@@ -30,19 +29,24 @@ AUDIT_ROOT = REPO_ROOT / "backend" / "audit-catalog"
 STARTUP_SECONDS = 60
 LOG_TAIL_LINES = 40
 
+# La API toma su puerto, lo conserva y lo informa en la primera línea de su salida: elegirlo antes
+# desde la prueba dejaría un lapso en que otro programa podría ocuparlo.
+API_SERVER = """
+import socket, sys
+import uvicorn
+
+sock = socket.socket()
+sock.bind(("127.0.0.1", 0))
+print(f"http://127.0.0.1:{sock.getsockname()[1]}", flush=True)
+uvicorn.Server(uvicorn.Config(sys.argv[1], factory=True)).run(sockets=[sock])
+"""
+
 
 @dataclass(frozen=True)
 class Reply:
     status: int
     body: Any
     headers: Mapping[str, str]
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port: int = sock.getsockname()[1]
-        return port
 
 
 def http(
@@ -110,8 +114,11 @@ class Process:
     env: Mapping[str, str] = field(repr=False)
     log: Path
     popen: subprocess.Popen[bytes] | None = None
+    started_at: int = 0
+    """Dónde empieza en el log la salida del arranque actual."""
 
     def start(self) -> None:
+        self.started_at = self.log_size()
         with self.log.open("ab") as out:
             self.popen = subprocess.Popen(
                 self.command, cwd=self.cwd, env=dict(self.env), stdout=out, stderr=out
@@ -130,6 +137,23 @@ class Process:
 
     def alive(self) -> bool:
         return self.popen is not None and self.popen.poll() is None
+
+    def log_size(self) -> int:
+        return self.log.stat().st_size if self.log.exists() else 0
+
+    def output(self, since: int = 0) -> str:
+        if not self.log.exists():
+            return ""
+        with self.log.open("rb") as file:
+            file.seek(since)
+            return file.read().decode("utf-8", errors="replace")
+
+    def address(self) -> str | None:
+        """La dirección que informó la API en este arranque, o ``None`` si todavía no lo hizo."""
+        for line in self.output(self.started_at).splitlines(keepends=True):
+            if line.startswith("http://") and line.endswith("\n"):
+                return line.strip()
+        return None
 
     def tail(self) -> str:
         if not self.log.exists():
@@ -162,27 +186,29 @@ class Stack:
     """Variables propias de un proceso, por nombre (por ejemplo, el relay detrás de un proxy)."""
     expirer: bool = False
     """Si levanta también el job que vence las órdenes sin pago (2.11)."""
-    orders_port: int = field(default_factory=free_port)
-    audit_port: int = field(default_factory=free_port)
     processes: dict[str, Process] = field(default_factory=dict)
 
     @property
     def orders_url(self) -> str:
-        return f"http://127.0.0.1:{self.orders_port}"
+        return self._address("orders-api")
 
     @property
     def audit_url(self) -> str:
-        return f"http://127.0.0.1:{self.audit_port}"
+        return self._address("audit-api")
+
+    def _address(self, name: str) -> str:
+        address = self.processes[name].address()
+        assert address is not None, f"{name} no informó su dirección\n{self.diagnostics()}"
+        return address
 
     def __enter__(self) -> Self:
-        uvicorn = ["-m", "uvicorn", "--factory", "--host", "127.0.0.1", "--port"]
         specs = {
             "orders-api": (
                 ORDERS_ROOT,
                 [
                     self.orders_python,
-                    *uvicorn,
-                    str(self.orders_port),
+                    "-c",
+                    API_SERVER,
                     "orders_inventory.infrastructure.api.app:create_app",
                 ],
             ),
@@ -206,8 +232,8 @@ class Stack:
                 AUDIT_ROOT,
                 [
                     self.audit_python,
-                    *uvicorn,
-                    str(self.audit_port),
+                    "-c",
+                    API_SERVER,
                     "audit_catalog.infrastructure.api.app:create_app",
                 ],
             ),
@@ -235,10 +261,10 @@ class Stack:
             )
             for name in specs.keys() - {"consumer"}:
                 self.start(name)
-            for base in (self.orders_url, self.audit_url):
+            for name in ("orders-api", "audit-api"):
                 wait_for(
-                    f"{base}/health responde",
-                    partial(self._healthy, base),
+                    f"{name} informa su dirección y responde /health",
+                    partial(self._healthy, name),
                     STARTUP_SECONDS,
                     self.diagnostics,
                 )
@@ -260,8 +286,11 @@ class Stack:
         for process in self.processes.values():
             process.stop()
 
-    def _healthy(self, base: str) -> bool | None:
+    def _healthy(self, name: str) -> bool | None:
         self.assert_alive()
+        base = self.processes[name].address()
+        if base is None:
+            return None
         try:
             return True if http("GET", f"{base}/health", timeout=5).status == 200 else None
         except OSError:
@@ -274,17 +303,11 @@ class Stack:
 
     def log_mark(self, name: str) -> int:
         """Hasta dónde escribió el proceso: para leer después solo lo nuevo con ``log``."""
-        path = self.processes[name].log
-        return path.stat().st_size if path.exists() else 0
+        return self.processes[name].log_size()
 
     def log(self, name: str, since: int = 0) -> str:
         """Lo que el proceso escribió desde ``since`` (logs JSON, una línea por evento)."""
-        path = self.processes[name].log
-        if not path.exists():
-            return ""
-        with path.open("rb") as file:
-            file.seek(since)
-            return file.read().decode("utf-8", errors="replace")
+        return self.processes[name].output(since)
 
     def diagnostics(self) -> str:
         return "\n".join(process.tail() for process in self.processes.values())

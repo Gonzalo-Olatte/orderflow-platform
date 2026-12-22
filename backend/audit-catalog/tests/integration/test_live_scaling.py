@@ -1,9 +1,9 @@
 """``/ws`` con varias instancias, reanudación y avisos del carrito (3.9).
 
-La prueba de escalado levanta cada instancia como un proceso uvicorn separado
-(``python -m uvicorn``) sobre el mismo exchange de RabbitMQ y la misma base de MongoDB de pruebas:
-cada una declara su propia cola en vivo. Las demás sirven la API en un hilo. Los clientes son
-WebSocket reales y las caídas se simulan con un proxy TCP.
+La prueba de escalado levanta cada instancia como un proceso uvicorn separado sobre el mismo
+exchange de RabbitMQ y la misma base de MongoDB de pruebas: cada una declara su propia cola en
+vivo. Las demás sirven la API en un hilo. Los clientes son WebSocket reales y las caídas se
+simulan con un proxy TCP.
 """
 
 import contextlib
@@ -27,7 +27,6 @@ from audit_catalog.infrastructure.messaging.settings import RabbitMqSettings
 from audit_catalog.infrastructure.persistence.brand_store import MongoBrandRepository
 from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore, create_client
-from scripts.verify_catalog import free_port
 from tests.contracts.event_reader_contract import ORDER
 from tests.integration.conftest import TEST_DATABASE, mongo_test_settings
 from tests.integration.live_support import (
@@ -46,6 +45,19 @@ INSTANCES = 3
 CART = {"channel": "cart", "skus": ["TSH-001", "MUG-002"]}
 ORDER_SUB = {"channel": "order", "order_id": ORDER}
 STOCK_SUB = {"channel": "stock"}
+
+# Cada instancia toma su puerto, lo conserva y lo informa en su salida: elegirlo antes desde la
+# prueba dejaría un lapso en que otro programa podría ocuparlo.
+SERVER = """
+import socket
+import uvicorn
+from audit_catalog.infrastructure.api.app import create_app
+
+sock = socket.socket()
+sock.bind(("127.0.0.1", 0))
+print(f"ws://127.0.0.1:{sock.getsockname()[1]}/ws", flush=True)
+uvicorn.Server(uvicorn.Config(create_app, factory=True)).run(sockets=[sock])
+"""
 
 
 def price(publisher: Publisher, sku: str, old: str = "10000", new: str = "12000") -> dict[str, Any]:
@@ -93,7 +105,6 @@ class Instance:
 
     def __init__(self, broker: RabbitMqSettings, log: Path) -> None:
         mongo = mongo_test_settings()
-        self.port = free_port()
         self.log = log
         env = {
             **os.environ,
@@ -110,22 +121,27 @@ class Instance:
             "RABBITMQ_EXCHANGE": broker.exchange,
             "AUDIT_EVENTS_QUEUE": broker.queue,
         }
-        command = [sys.executable, "-m", "uvicorn", "--factory", "--host", "127.0.0.1"]
-        command += ["--port", str(self.port), "audit_catalog.infrastructure.api.app:create_app"]
         with log.open("ab") as out:
             self.process = subprocess.Popen(
-                command, cwd=SERVICE_ROOT, env=env, stdout=out, stderr=out
+                [sys.executable, "-c", SERVER], cwd=SERVICE_ROOT, env=env, stdout=out, stderr=out
             )
 
     def client(self) -> ClientConnection:
         deadline = time.monotonic() + 60
         while True:
-            try:
-                return connect(f"ws://127.0.0.1:{self.port}/ws", open_timeout=5)
-            except OSError:
-                assert self.process.poll() is None, self.output()
-                assert time.monotonic() < deadline, self.output()
-                time.sleep(0.2)
+            if (url := self.url()) is not None:
+                with contextlib.suppress(OSError):  # informó su puerto, pero todavía no atiende
+                    return connect(url, open_timeout=5)
+            assert self.process.poll() is None, self.output()
+            assert time.monotonic() < deadline, self.output()
+            time.sleep(0.2)
+
+    def url(self) -> str | None:
+        """La dirección que informó el proceso, o ``None`` si todavía no lo hizo."""
+        for line in self.output().splitlines(keepends=True):
+            if line.startswith("ws://") and line.endswith("\n"):
+                return line.strip()
+        return None
 
     def output(self) -> str:
         return self.log.read_text(encoding="utf-8", errors="replace")
