@@ -23,7 +23,7 @@ para que el cliente sepa a qué pedido responde.
 
 | `channel` | Con | Recibe |
 |---|---|---|
-| `order` | `order_id` (UUID; se acepta en mayúsculas o sin guiones y se normaliza) | `event` con `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`, `OrderDelivered`, `OrderRetracted`, `OrderReturned` y `RefundRequested` de esa orden |
+| `order` | `order_id` (UUID; se acepta en mayúsculas o sin guiones y se normaliza) | `event` con `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`, `OrderDelivered`, `OrderDeliveryFailed`, `OrderRetracted`, `OrderReturned` y `RefundRequested` de esa orden |
 | `stock` | — | `event` con los `StockAdjusted` de todos los productos |
 | `cart` | `skus`: los SKU del carrito (1 a 150; se normalizan a mayúsculas y se ignoran los repetidos) | `price_changed` y `stock_changed` de esos SKU |
 

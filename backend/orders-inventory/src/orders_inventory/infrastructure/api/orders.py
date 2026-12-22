@@ -1,5 +1,5 @@
 """Rutas de las órdenes: crear (con ``Idempotency-Key``), consultar, cancelar y su ciclo de
-vida (pago, despacho, entrega, retracto y devolución)."""
+vida (pago, despacho, entrega, entrega fallida, retracto y devolución)."""
 
 from typing import Annotated
 
@@ -14,6 +14,7 @@ from orders_inventory.infrastructure.api.errors import (
 )
 from orders_inventory.infrastructure.api.schemas import (
     CancellationIn,
+    DeliveryFailureIn,
     DispatchIn,
     OrderIn,
     OrderOut,
@@ -175,6 +176,21 @@ def deliver_order(order_id: str, uow: Uow, tenant: CurrentTenant) -> orders.Orde
 
 
 @router.post(
+    "/{order_id}/fail-delivery",
+    response_model=OrderOut,
+    responses=error_responses(404, 409, 422),
+)
+def fail_delivery(order_id: str, body: DeliveryFailureIn, uow: Uow) -> orders.OrderView:
+    """El courier dio la entrega por fallida (DELIVERY_FAILED): pide el reembolso.
+
+    Los nuevos intentos del courier no se registran: la orden sigue en IN_DISPATCH. El stock no
+    cambia; si el paquete vuelve, se recibe con `POST /orders/{id}/receive-return`. 409 si la
+    orden no está en despacho.
+    """
+    return orders.fail_delivery(uow, orders.FailDelivery(order_id=order_id, reason=body.reason))
+
+
+@router.post(
     "/{order_id}/retract", response_model=OrderOut, responses=error_responses(404, 409, 422)
 )
 def retract_order(order_id: str, uow: Uow) -> orders.OrderView:
@@ -192,7 +208,9 @@ def retract_order(order_id: str, uow: Uow) -> orders.OrderView:
     responses=error_responses(404, 409, 422),
 )
 def receive_return(order_id: str, uow: Uow) -> orders.OrderView:
-    """El producto devuelto llegó a la bodega (RETURNED): sus unidades vuelven al stock.
+    """El producto volvió a la bodega (RETURNED): sus unidades vuelven al stock.
+
+    Sirve para un retracto aceptado y para una entrega fallida.
 
     409 si la orden no espera una devolución o si ya se recibió.
     """

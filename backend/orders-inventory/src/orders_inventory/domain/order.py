@@ -1,7 +1,8 @@
 """Agregado Order: líneas, total y ciclo de vida de una compra online.
 
 PENDING_PAYMENT -> AWAITING_DISPATCH -> IN_DISPATCH -> DELIVERED -> RETURN_PENDING -> RETURNED,
-y CANCELLED desde los dos primeros estados. Los plazos (pago y retracto) vienen de
+y CANCELLED desde los dos primeros estados. Si el courier no logra entregarla,
+IN_DISPATCH -> DELIVERY_FAILED -> RETURNED. Los plazos (pago y retracto) vienen de
 ``OrderPolicy`` y el instante actual llega como parámetro, para que el dominio no dependa del
 reloj del sistema.
 """
@@ -24,6 +25,7 @@ from orders_inventory.domain.events import (
     OrderCancelled,
     OrderCreated,
     OrderDelivered,
+    OrderDeliveryFailed,
     OrderDispatched,
     OrderLineSnapshot,
     OrderPaid,
@@ -167,6 +169,7 @@ class OrderStatus(StrEnum):
     PENDING_PAYMENT = "PENDING_PAYMENT"
     AWAITING_DISPATCH = "AWAITING_DISPATCH"
     IN_DISPATCH = "IN_DISPATCH"
+    DELIVERY_FAILED = "DELIVERY_FAILED"
     DELIVERED = "DELIVERED"
     RETURN_PENDING = "RETURN_PENDING"
     RETURNED = "RETURNED"
@@ -180,10 +183,19 @@ class CancelReason(StrEnum):
     STORE = "STORE"
 
 
+class DeliveryFailureReason(StrEnum):
+    """Por qué el courier dio la entrega por fallida."""
+
+    LOST = "LOST"
+    REFUSED = "REFUSED"
+    UNREACHABLE = "UNREACHABLE"
+
+
 _ALLOWED_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.PENDING_PAYMENT: frozenset({OrderStatus.AWAITING_DISPATCH, OrderStatus.CANCELLED}),
     OrderStatus.AWAITING_DISPATCH: frozenset({OrderStatus.IN_DISPATCH, OrderStatus.CANCELLED}),
-    OrderStatus.IN_DISPATCH: frozenset({OrderStatus.DELIVERED}),
+    OrderStatus.IN_DISPATCH: frozenset({OrderStatus.DELIVERED, OrderStatus.DELIVERY_FAILED}),
+    OrderStatus.DELIVERY_FAILED: frozenset({OrderStatus.RETURNED}),
     OrderStatus.DELIVERED: frozenset({OrderStatus.RETURN_PENDING}),
     OrderStatus.RETURN_PENDING: frozenset({OrderStatus.RETURNED}),
     OrderStatus.RETURNED: frozenset(),
@@ -191,8 +203,12 @@ _ALLOWED_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
 }
 
 _RESERVING = frozenset({OrderStatus.PENDING_PAYMENT, OrderStatus.AWAITING_DISPATCH})
-_DELIVERED = frozenset({OrderStatus.DELIVERED, OrderStatus.RETURN_PENDING, OrderStatus.RETURNED})
-_SHIPPED = _DELIVERED | {OrderStatus.IN_DISPATCH}
+_DELIVERED = frozenset({OrderStatus.DELIVERED, OrderStatus.RETURN_PENDING})
+_SHIPPED = _DELIVERED | {
+    OrderStatus.IN_DISPATCH,
+    OrderStatus.DELIVERY_FAILED,
+    OrderStatus.RETURNED,
+}
 _PAID = _SHIPPED | {OrderStatus.AWAITING_DISPATCH}
 _MANUAL_CANCEL_REASONS = frozenset({CancelReason.CUSTOMER, CancelReason.STORE})
 
@@ -202,8 +218,8 @@ class Order(AggregateRoot):
 
     Reglas: al menos una línea, un SKU por línea y una sola moneda; solo las transiciones de
     ``_ALLOWED_TRANSITIONS``. Mientras está pendiente de pago o de despacho, la orden mantiene
-    reservadas sus unidades. Toda orden pagada que se cancela o cuyo retracto se acepta pide el
-    reembolso.
+    reservadas sus unidades. Toda orden pagada que se cancela, no se logra entregar o cuyo
+    retracto se acepta pide el reembolso una sola vez.
 
     Antes de cobrar, la orden toma el pago (``begin_payment``): comprueba que se pueda pagar y
     queda con ``payment_token``, el pago en curso. Hasta conocer su resultado no admite otro
@@ -216,6 +232,7 @@ class Order(AggregateRoot):
 
     __slots__ = (
         "_cancel_reason",
+        "_delivery_failure_reason",
         "_id",
         "_lines",
         "_pay_until",
@@ -238,6 +255,7 @@ class Order(AggregateRoot):
         shipment: Shipment | None = None,
         retract_until: datetime | None = None,
         cancel_reason: CancelReason | None = None,
+        delivery_failure_reason: DeliveryFailureReason | None = None,
     ) -> None:
         super().__init__()
         _require_aware(pay_until)
@@ -252,6 +270,7 @@ class Order(AggregateRoot):
         self._shipment = shipment
         self._retract_until = retract_until
         self._cancel_reason = cancel_reason
+        self._delivery_failure_reason = delivery_failure_reason
         self._validate_state_data()
 
     @classmethod
@@ -295,6 +314,16 @@ class Order(AggregateRoot):
             ("el despacho", self._shipment, _SHIPPED),
             ("el plazo de retracto", self._retract_until, _DELIVERED),
             ("el motivo de cancelación", self._cancel_reason, {OrderStatus.CANCELLED}),
+            (
+                "el motivo de la entrega fallida",
+                self._delivery_failure_reason,
+                {OrderStatus.DELIVERY_FAILED},
+            ),
+            (
+                "el plazo de retracto o el motivo de la entrega fallida",
+                self._retract_until or self._delivery_failure_reason,
+                {OrderStatus.RETURNED},
+            ),
         )
         missing = [
             label
@@ -304,6 +333,14 @@ class Order(AggregateRoot):
         if missing:
             raise InvalidOrderError(
                 f"La orden {self._id} en estado {self._status} requiere {', '.join(missing)}"
+            )
+        if self._delivery_failure_reason is not None and (
+            self._status not in {OrderStatus.DELIVERY_FAILED, OrderStatus.RETURNED}
+            or self._retract_until is not None
+        ):
+            raise InvalidOrderError(
+                f"La orden {self._id} en estado {self._status} no puede tener el motivo de la "
+                "entrega fallida: se entregó o sigue en camino"
             )
 
     @property
@@ -342,6 +379,10 @@ class Order(AggregateRoot):
     @property
     def cancel_reason(self) -> CancelReason | None:
         return self._cancel_reason
+
+    @property
+    def delivery_failure_reason(self) -> DeliveryFailureReason | None:
+        return self._delivery_failure_reason
 
     @property
     def currency(self) -> str:
@@ -460,6 +501,20 @@ class Order(AggregateRoot):
             )
         )
 
+    def fail_delivery(self, reason: DeliveryFailureReason) -> None:
+        """El courier dio la entrega por fallida, sin más intentos: se pide el reembolso.
+
+        El stock no cambia. Si el paquete vuelve, ``receive_return`` lo reingresa, también uno
+        dado por perdido que aparece después.
+        """
+        if not isinstance(reason, DeliveryFailureReason):
+            raise InvalidOrderError(f"Motivo de entrega fallida no permitido: {reason}")
+        self._transition_to(OrderStatus.DELIVERY_FAILED)
+        assert self._payment_ref is not None  # exigido al reconstruir una orden pagada
+        self._delivery_failure_reason = reason
+        self._record(OrderDeliveryFailed(order_id=str(self._id), reason=reason.value))
+        self._request_refund(self._payment_ref, "DELIVERY_FAILED")
+
     def retract(self, now: datetime) -> None:
         """Acepta el retracto mientras ``now < retract_until`` y pide el reembolso.
 
@@ -479,7 +534,10 @@ class Order(AggregateRoot):
         self._request_refund(self._payment_ref, "RETRACT")
 
     def receive_return(self) -> None:
-        """El producto devuelto llegó a la bodega. El reembolso ya se pidió."""
+        """El producto volvió a la bodega, por un retracto o por una entrega fallida.
+
+        El reembolso ya se pidió.
+        """
         self._transition_to(OrderStatus.RETURNED)
         self._record(
             OrderReturned(order_id=str(self._id), returned=self._snapshot(), currency=self.currency)

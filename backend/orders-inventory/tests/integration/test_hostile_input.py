@@ -129,6 +129,7 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
         NUMBERS,
     ),
     "orden.items": ("POST", "/orders", '{"items": ?}', ("[]", "null", "NaN", '"x"')),
+    "entrega fallida.reason": ("POST", "/orders/{order}/fail-delivery", '{"reason": ?}', TEXTS),
     "cancelación.reason": ("POST", "/orders/{order}/cancellation", '{"reason": ?}', TEXTS),
     "pago.token": ("POST", "/orders/{order}/payment", '{"token": ?}', TEXTS),
     "pasarela.token": ("POST", PAYMENT_PAGE, '{"token": ?, "approve": true}', TEXTS),

@@ -147,6 +147,26 @@ def test_the_whole_lifecycle(client, gateway, order_id):
     assert client.get(f"/orders/{order_id}").json() == returned.json()
 
 
+def test_a_failed_delivery_waits_for_the_package(client, gateway, order_id):
+    pay(client, order_id, gateway.approve("tbk-ok", order_id))
+    dispatch(client, order_id)
+
+    failed = client.post(f"/orders/{order_id}/fail-delivery", json={"reason": "UNREACHABLE"})
+    delivered = client.post(f"/orders/{order_id}/deliver")
+    stock_while_out = stock(client)
+    returned = client.post(f"/orders/{order_id}/receive-return")
+
+    assert (failed.status_code, failed.json()["status"]) == (200, "DELIVERY_FAILED")
+    assert failed.json()["delivery_failure_reason"] == "UNREACHABLE"
+    assert (delivered.status_code, delivered.json()["error"]) == (
+        409,
+        "InvalidOrderTransitionError",
+    )
+    assert stock_while_out == (3, 0)
+    assert (returned.status_code, returned.json()["status"]) == (200, "RETURNED")
+    assert stock(client) == (5, 0)
+
+
 def test_the_retract_deadline_ends_at_midnight_in_santiago(client, gateway, order_id):
     pay(client, order_id, gateway.approve("tbk-ok", order_id))
     dispatch(client, order_id)
@@ -207,6 +227,16 @@ def test_a_late_retract_is_409(client, store, gateway, order_id):
         (lambda c, o: pay(c, o, "desconocido"), 422, "InvalidPaymentTokenError"),
         (dispatch, 409, "InvalidOrderTransitionError"),
         (lambda c, o: c.post(f"/orders/{o}/deliver"), 409, "InvalidOrderTransitionError"),
+        (
+            lambda c, o: c.post(f"/orders/{o}/fail-delivery", json={"reason": "LOST"}),
+            409,
+            "InvalidOrderTransitionError",
+        ),
+        (
+            lambda c, o: c.post(f"/orders/{o}/fail-delivery", json={"reason": "OTRO"}),
+            422,
+            "InvalidOrderError",
+        ),
         (lambda c, o: c.post(f"/orders/{o}/retract"), 409, "InvalidOrderTransitionError"),
         (lambda c, o: c.post(f"/orders/{o}/receive-return"), 409, "InvalidOrderTransitionError"),
         (
@@ -223,6 +253,8 @@ def test_a_late_retract_is_409(client, store, gateway, order_id):
         "token",
         "dispatch",
         "deliver",
+        "fail-delivery",
+        "failure-reason",
         "retract",
         "receive-return",
         "empty-courier",
@@ -260,7 +292,7 @@ def test_openapi_documents_the_lifecycle(client):
     assert set(payment) == {"200", "400", "404", "409", "413", "422", "502", "503"}
     started = paths["/orders/{order_id}/payment-transactions"]["post"]["responses"]
     assert {"201", "404", "409", "422", "503"} <= set(started)
-    for action in ("dispatch", "deliver", "retract", "receive-return"):
+    for action in ("dispatch", "deliver", "fail-delivery", "retract", "receive-return"):
         assert {"200", "404", "409", "422"} <= set(
             paths[f"/orders/{{order_id}}/{action}"]["post"]["responses"]
         )

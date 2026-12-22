@@ -122,10 +122,14 @@ class Shop:
         assert self.confirm(order_id, self.approved_payment(order_id)).status == 200
         return order_id
 
-    def delivered(self, sku: str) -> str:
+    def dispatched(self, sku: str) -> str:
         order_id = self.paid(sku)
         shipment = {"courier": "Chilexpress", "tracking_number": "1"}
         assert self.post(f"/orders/{order_id}/dispatch", shipment).status == 200
+        return order_id
+
+    def delivered(self, sku: str) -> str:
+        order_id = self.dispatched(sku)
         assert self.post(f"/orders/{order_id}/deliver").status == 200
         return order_id
 
