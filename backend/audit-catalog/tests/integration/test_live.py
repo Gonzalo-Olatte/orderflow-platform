@@ -235,9 +235,12 @@ def test_a_client_that_does_not_read_is_closed_with_4429(caplog):
 
     async def flood(hub: LiveHub, stop: asyncio.Event, ready: Callable[[], None]) -> None:
         ready()
+        position = 0
         while not stop.is_set():
             for _ in range(50):
-                hub.publish(replace(event("StockAdjusted", 1, aggregate_id="TSH-001"), payload=big))
+                position += 1  # cada ajuste más nuevo que el anterior: ninguno se descarta
+                adjusted = event("StockAdjusted", position, aggregate_id="TSH-001")
+                hub.publish(replace(adjusted, payload=big))
             await asyncio.sleep(0.001)
 
     def closed_by_server() -> bool:

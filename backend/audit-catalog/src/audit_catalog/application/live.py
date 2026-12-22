@@ -10,8 +10,9 @@ los suscriptores de sus canales y recuerda los últimos en ``RecentEvents``: con
 que se reconecta recupera lo que se perdió (``LiveHub.missed``). Todo ocurre en el mismo bucle de
 eventos, así que no necesita bloqueos.
 
-Los avisos de un producto (precio y stock) muestran su último estado: si llega uno con una
-``position`` menor que la del último que se repartió de ese tipo y SKU, se descarta (3.8.1). Pasa
+Los avisos de un producto (precio y stock) nunca retroceden respecto del último que repartió esta
+instancia: si llega uno con una ``position`` menor que la del último de ese tipo y SKU, se descarta
+(3.8.1). Pasa
 cuando MongoDB se cae y los reintentos del consumidor guardan, y anuncian, en otro orden. Por SKU
 la ``position`` sí sigue el orden real: orders-inventory escribe cada cambio de un producto con su
 fila bloqueada. Los eventos de una orden no se descartan nunca: son su línea de tiempo y el panel
@@ -269,13 +270,17 @@ class LiveHub:
         return delivered
 
     def _is_stale(self, event: AuditEvent) -> bool:
-        """Si es un aviso de producto con una ``position`` menor que la del último repartido de
+        """Si es un aviso de producto con una ``position`` que no supera la del último repartido de
         su tipo y SKU; si no, anota su ``position`` como la última."""
         if event.order_id is not None or event.position is None:
             return False
-        key = (event.event_type, event.aggregate_id)
+        sku = event.aggregate_id
+        with contextlib.suppress(DomainError):
+            sku = Sku(sku).value  # la misma forma que el canal del producto
+        key = (event.event_type, sku)
         latest = self._latest_position.get(key)
-        if latest is not None and event.position < latest:
+        # Igual también: la position es única, así que es el mismo evento anunciado otra vez.
+        if latest is not None and event.position <= latest:
             return True
         self._latest_position[key] = event.position
         return False

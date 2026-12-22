@@ -2,6 +2,7 @@
 publicador que habla directo con RabbitMQ y la lectura de mensajes del cliente."""
 
 import asyncio
+import itertools
 import json
 import threading
 import time
@@ -25,6 +26,8 @@ from audit_catalog.infrastructure.persistence.catalog_store import MongoCatalogR
 from audit_catalog.infrastructure.persistence.event_store import MongoEventStore
 from tests.integration.conftest import TEST_DATABASE, rabbitmq_test_settings
 from tests.unit.fakes import envelope
+
+POSITIONS = itertools.count(1)
 
 
 class Api:
@@ -68,8 +71,9 @@ class Publisher:
         return asyncio.run(go())
 
     def announce(self, **changes: Any) -> dict[str, Any]:
-        """Anuncia un evento como lo hace el consumidor después de guardarlo."""
-        sent = envelope(event_id=str(uuid.uuid4()), **changes)
+        """Anuncia un evento como lo hace el consumidor después de guardarlo, con una ``position``
+        única y creciente como la del outbox (la API descarta avisos de producto que no avanzan)."""
+        sent = envelope(event_id=str(uuid.uuid4()), position=next(POSITIONS), **changes)
 
         async def action(channel: aio_pika.abc.AbstractChannel) -> None:
             exchange = await consumer.declare_recorded_exchange(channel, self.settings)

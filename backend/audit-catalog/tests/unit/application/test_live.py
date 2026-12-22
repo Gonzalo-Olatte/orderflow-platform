@@ -1,3 +1,4 @@
+import itertools
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -27,6 +28,9 @@ ORDER = "9b2f7c1e-0000-4000-8000-000000000042"
 AT = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 
 
+POSITIONS = itertools.count(1)
+
+
 def event(
     event_type: str = "OrderPaid", aggregate_id: str = ORDER, event_id: uuid.UUID | None = None
 ) -> AuditEvent:
@@ -36,7 +40,7 @@ def event(
         event_version=1,
         aggregate_id=aggregate_id,
         occurred_at=AT,
-        position=7,
+        position=next(POSITIONS),  # única y creciente, como la del outbox
         payload={},
         correlation_id=None,
     )
@@ -415,6 +419,15 @@ def test_the_latest_position_survives_a_broker_outage():
     hub.stop_reading()
     hub.start_reading()
     assert hub.publish(positioned("StockAdjusted", "TSH-001", 10)) == 0
+    # El mismo evento anunciado otra vez tras el corte (el historial se vació) tampoco se repite.
+    assert hub.publish(positioned("StockAdjusted", "TSH-001", 20)) == 0
+
+
+def test_a_notice_of_an_invalid_sku_is_still_kept_in_order_on_the_stock_channel():
+    hub, stock = LiveHub(), Inbox()
+    hub.subscribe(stock, STOCK)
+    assert hub.publish(positioned("StockAdjusted", "no es un sku", 20)) == 1
+    assert hub.publish(positioned("StockAdjusted", "no es un sku", 10)) == 0
 
 
 def test_order_events_and_notices_without_position_are_always_delivered():

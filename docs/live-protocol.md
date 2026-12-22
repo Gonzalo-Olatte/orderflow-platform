@@ -238,10 +238,12 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
 
 - Un cliente conectado recibe los eventos de sus suscripciones en el orden en que la auditoría los
   guardó (casi siempre el de publicación; un evento que esperó un reintento por MongoDB caído
-  llega después de los siguientes), sin duplicados dentro de cada canal. Los avisos de un producto
-  (`price_changed`, `stock_changed` y los `event` del canal `stock`) siempre dejan su último estado:
-  un aviso con una `position` menor que la del último enviado de ese tipo y SKU se descarta. Los
-  eventos de una orden llegan todos y el panel los ordena por `position`. Al reanudar recibe el estado de lo que cambió (el último
+  llega después de los siguientes), sin duplicados dentro de cada canal. Un aviso de producto
+  (`price_changed`, `stock_changed` y los `event` del canal `stock`) nunca retrocede respecto del
+  último que envió la instancia: uno con una `position` menor o igual que la del último enviado de
+  ese tipo y SKU se descarta. Si el viejo llega primero, o a una instancia recién arrancada, se
+  envía y el siguiente aviso (o releer por REST) lo corrige. Los eventos de una orden llegan todos
+  y el panel los ordena por `position`. Al reanudar recibe el estado de lo que cambió (el último
   aviso de cada tipo por SKU y todos los eventos de cada orden), no cada aviso intermedio.
 - Una reentrega o un nuevo anuncio de un evento que la instancia ya repartió no se entrega de
   nuevo, mientras siga en su historial (los últimos 10 000; se vacía con cada corte de RabbitMQ).
