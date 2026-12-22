@@ -59,7 +59,7 @@ class PoliciesBody(BaseModel):
     locale: str = Field(description="Formato de montos y fechas", examples=["es-CL"])
     payment_window_minutes: WholeNumber = Field(description="Plazo para pagar", examples=[20])
     retract_days: WholeNumber = Field(
-        description="Días corridos de derecho a retracto", examples=[10]
+        description="Días corridos para devolver el producto", examples=[30]
     )
     cart_ttl_minutes: WholeNumber = Field(
         description="Vigencia del carrito desde su último cambio", examples=[120]

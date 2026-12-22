@@ -13,7 +13,7 @@ DEFAULTS: dict[str, Any] = {
     "timezone": "UTC",
     "locale": "es-CL",
     "payment_window_minutes": 20,
-    "retract_days": 10,
+    "retract_days": 30,
     "cart_ttl_minutes": 120,
     "max_order_lines": None,
     "couriers": [],

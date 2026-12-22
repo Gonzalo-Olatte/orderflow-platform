@@ -158,7 +158,7 @@ carga nada.
 | `timezone` | `UTC` | Zona IANA; cuenta el retracto y es la del panel (`America/Santiago` en Chile) | `ORDER_LEGAL_TIMEZONE` |
 | `locale` | `es-CL` | Idioma y país (`es-CL`, `en-US`); formato de montos y fechas en el panel | — |
 | `payment_window_minutes` | 20 | 1 a 43200 (30 días); minutos con el stock reservado esperando el pago | `ORDER_PAYMENT_WINDOW_MINUTES` |
-| `retract_days` | 10 | 1 a 365; días corridos desde la entrega | `ORDER_RETRACT_DAYS` |
+| `retract_days` | 30 | 1 a 365; días corridos desde la entrega (la ley chilena exige al menos 10) | `ORDER_RETRACT_DAYS` |
 | `cart_ttl_minutes` | 120 | 1 a 43200; vigencia del carrito desde su último cambio | `CART_TTL_MINUTES` |
 | `max_order_lines` | `null` | `null` (sin máximo propio: rige el tope de la plataforma) o 1 a 150 | — |
 | `couriers` | `[]` | Hasta 20 nombres con los que se puede despachar; vacía admite cualquiera | — |
@@ -514,22 +514,29 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
   `payment_in_progress` lo muestra en toda respuesta con la orden.
 - **Cancelación:** desde `PENDING_PAYMENT` (sin un pago en curso) o `AWAITING_DISPATCH`; si la orden estaba pagada,
   también pide el reembolso.
-- **Retracto:** 10 días corridos por defecto (Ley 19.496, art. 3 bis), contados como los plazos
+- **Retracto:** 30 días corridos por defecto, como en los grandes marketplaces; la ley chilena exige
+  al menos 10 (Ley 19.496, art. 3 bis). Se cuentan como los plazos
   legales chilenos (Código Civil, arts. 48 y 50): desde el día siguiente a la entrega, según la
-  fecha local, hasta la medianoche del último día. `OrderPolicy` define los días (por ejemplo 90
+  fecha local, hasta la medianoche del último día. `OrderPolicy` define los días (90
   cuando no se envió la confirmación escrita del art. 12 A) y la zona horaria legal del tenant;
   para empresas chilenas es `America/Santiago`, incluidos sus cambios de horario. El retracto se
   acepta mientras `now < retract_until`, que se guarda en UTC.
 - **Entrega fallida:** solo cuando el courier la da por definitiva; mientras hace nuevos intentos, la
   orden sigue en `IN_DISPATCH`. Guarda el motivo en `delivery_failure_reason`: `LOST` (el courier lo
   perdió), `REFUSED` (el cliente lo rechazó) o `UNREACHABLE` (dirección incorrecta o nadie que lo
-  reciba). Pide el reembolso en ese momento, sin esperar el paquete. No se reenvía: si el cliente
-  todavía quiere el producto, crea otra orden.
-- **Devolución:** aceptar el retracto pide el reembolso y deja la orden en `RETURN_PENDING`. El stock
-  no cambia con el retracto ni con la entrega fallida, porque el producto está fuera de la bodega.
-  Un paquete dado por perdido también se puede recibir si aparece. Las unidades vuelven una sola vez, cuando
-  la bodega registra que lo recibió. Si alguna no se puede volver a vender, se descuenta con un
-  ajuste de stock.
+  reciba). No se reenvía: si el cliente todavía quiere el producto, crea otra orden.
+- **En camino no se cancela:** el cliente puede rechazar el paquete al recibirlo (`REFUSED`) o pedir el
+  retracto después.
+- **Devolución y reembolso:** con el producto fuera de la bodega no se devuelve el dinero ni cambia el
+  stock. Las dos cosas ocurren juntas y una sola vez, cuando la bodega registra que lo recibió y lo
+  revisó (`receive-return`), tanto por un retracto (`RETURN_PENDING`) como por una entrega fallida. Si
+  alguna unidad no se puede volver a vender, se descuenta con un ajuste de stock.
+- **Paquete perdido:** se reembolsa cuando el courier confirma la pérdida (`LOST`), también si ocurre en
+  el viaje de vuelta de una entrega ya fallida. Si aparece después, se puede recibir: vuelve al stock
+  sin otro reembolso. Si se pierde la devolución de un retracto, se registra la recepción y se
+  descuentan las unidades con un ajuste de stock.
+- **Plazo legal del reembolso:** en un retracto, la ley chilena da menos de 45 días desde que el cliente
+  lo comunica. La tienda debe registrar la recepción antes; el sistema no avisa cuando se acerca.
 
 ### Rutas del ciclo de vida y pasarela simulada
 
@@ -540,9 +547,9 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
 | `POST /orders/{id}/payment`        | `{"token"}`: toma el pago, lo cobra y registra el resultado |
 | `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`; 422 si el tenant no usa ese courier |
 | `POST /orders/{id}/deliver`        | Pasa a `DELIVERED` y fija `retract_until` según `OrderPolicy`  |
-| `POST /orders/{id}/fail-delivery`  | `{"reason"}`: el courier no logró entregarla (`DELIVERY_FAILED`) y reembolso; 409 si no está en despacho |
-| `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURN_PENDING`) y reembolso; fuera de plazo, 409 |
-| `POST /orders/{id}/receive-return` | El producto volvió por un retracto o una entrega fallida (`RETURNED`): reingresa las unidades; 409 si no se esperaba |
+| `POST /orders/{id}/fail-delivery`  | `{"reason"}`: el courier no logró entregarla (`DELIVERY_FAILED`); reembolsa solo si se perdió (`LOST`); 409 si no está en despacho ni esperando ese paquete |
+| `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURN_PENDING`), sin reembolso todavía; fuera de plazo, 409 |
+| `POST /orders/{id}/receive-return` | El producto volvió por un retracto o una entrega fallida (`RETURNED`): reingresa las unidades y pide el reembolso; 409 si no se esperaba |
 
 El pago pasa por el puerto `PaymentGateway` (`application/ports.py`), con los pasos *create* y
 *commit* de Webpay. En desarrollo lo implementa `SimulatedWebpay`

@@ -175,7 +175,7 @@ def test_the_retract_deadline_ends_at_midnight_in_santiago(client, gateway, orde
 
     deadline = datetime.fromisoformat(order["retract_until"]).astimezone(SANTIAGO)
     assert (deadline.hour, deadline.minute, deadline.second) == (0, 0, 0)
-    assert timedelta(days=10) < deadline - datetime.now(SANTIAGO) <= timedelta(days=11)
+    assert timedelta(days=30) < deadline - datetime.now(SANTIAGO) <= timedelta(days=31, hours=1)
 
 
 def test_a_paid_order_is_not_charged_again(client, gateway, order_id):
@@ -213,7 +213,7 @@ def test_a_late_retract_is_409(client, store, gateway, order_id):
     dispatch(client, order_id)
     client.post(f"/orders/{order_id}/deliver")
     order = store.orders[OrderId.parse(order_id)]
-    order._retract_until -= timedelta(days=30)  # el plazo ya terminó
+    order._retract_until -= timedelta(days=40)  # el plazo ya terminó
 
     response = client.post(f"/orders/{order_id}/retract")
 

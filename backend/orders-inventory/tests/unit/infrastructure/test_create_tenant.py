@@ -34,11 +34,11 @@ def test_the_first_run_creates_the_tenant_with_the_configured_values(
     monkeypatch, capsys, store, engine
 ):
     monkeypatch.setenv("TENANT_CURRENCY", "USD")
-    monkeypatch.setenv("ORDER_RETRACT_DAYS", "30")
+    monkeypatch.setenv("ORDER_RETRACT_DAYS", "15")
 
     module.main()
 
-    assert store.tenants == {"default": Tenant("USD", policies=TenantPolicies(retract_days=30))}
+    assert store.tenants == {"default": Tenant("USD", policies=TenantPolicies(retract_days=15))}
     assert capsys.readouterr().out == (
         "Tenant default: creado. Vende en USD, y no se puede cambiar.\n"
     )

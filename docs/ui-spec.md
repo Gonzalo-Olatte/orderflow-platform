@@ -391,7 +391,7 @@ se mantiene.
 | `PENDING_PAYMENT` con `payment_in_progress` | "Confirmando pago", `info` | — (no vence: se oculta la cuenta regresiva y se relee la orden cada 5 segundos) |
 | `AWAITING_DISPATCH` | "Pagada, por despachar", `info` | Despachar, Cancelar |
 | `IN_DISPATCH` | "En despacho", `info` | Marcar entregada, Registrar entrega fallida |
-| `DELIVERY_FAILED` | "No entregada", `danger` | Recibir devolución |
+| `DELIVERY_FAILED` | "No entregada", `danger` | Recibir devolución, Registrar pérdida (solo si el motivo no es `LOST`) |
 | `DELIVERED` | "Entregada", `success` | Retracto (solo mientras `now < retract_until`) |
 | `RETURN_PENDING` | "Devolución en camino", `info` | Recibir devolución |
 | `RETURNED` | "Devuelta", neutra | — |
@@ -408,12 +408,16 @@ se mantiene.
 - **Despachar:** diálogo con courier y número de seguimiento (máximo 80 caracteres cada uno).
 - **Registrar entrega fallida** (`POST /orders/{id}/fail-delivery`): diálogo con el motivo, `LOST`
   "El courier perdió el paquete", `REFUSED` "El cliente lo rechazó" o `UNREACHABLE` "No se encontró al
-  cliente", y el aviso "Úsalo solo si el courier ya no hará más intentos. Se solicitará el
-  reembolso". La orden muestra después ese motivo.
-- **Retracto:** confirmación "Se solicitará el reembolso. El stock vuelve cuando la bodega reciba el
-  producto".
+  cliente", y el aviso "Úsalo solo si el courier ya no hará más intentos". Con `LOST` agrega "Se
+  solicitará el reembolso"; con los demás, "El reembolso se solicita cuando el paquete vuelva a la
+  bodega". La orden muestra después ese motivo.
+- **Registrar pérdida:** el paquete se perdió en el viaje de vuelta. Misma ruta con `LOST` y
+  confirmación "Se solicitará el reembolso".
+- **Retracto:** confirmación "El cliente debe devolver el producto. El reembolso se solicita cuando la
+  bodega lo reciba y lo revise".
 - **Recibir devolución** (`POST /orders/{id}/receive-return`): confirmación "La orden se marcará como
-  devuelta y sus unidades vuelven al stock".
+  devuelta, sus unidades vuelven al stock y se solicitará el reembolso". Si el motivo es `LOST`, omite
+  el reembolso, que ya se solicitó.
 - Motivos de cancelación mostrados: `PAYMENT_REJECTED` "Pago rechazado", `PAYMENT_EXPIRED` "No se
   pagó a tiempo", `CUSTOMER` "Cancelada por el cliente", `STORE` "Cancelada por la tienda".
 - **En vivo:** suscrito al canal de la orden; un cambio de estado (por ejemplo, vencimiento por falta

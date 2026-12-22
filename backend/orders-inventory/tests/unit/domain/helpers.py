@@ -20,7 +20,7 @@ from orders_inventory.domain.order import (
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 
 NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
-POLICY = OrderPolicy()
+POLICY = OrderPolicy(retract_days=10)  # el mínimo legal chileno
 ORDER_ID = OrderId.parse("12345678-1234-5678-1234-567812345678")
 PAYMENT_REF = "WP-0001"
 CART_ID = CartId.parse("87654321-4321-8765-4321-876543218765")

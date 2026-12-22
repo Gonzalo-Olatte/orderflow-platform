@@ -363,10 +363,11 @@ def test_the_lifecycle_through_postgres_and_the_outbox(clean_engine):
     delivered = client.post(f"/orders/{order_id}/deliver").json()
     client.post(f"/orders/{order_id}/retract")
     on_the_way_back = client.get("/products/TSH-001").json()["on_hand"]
+    refunds_on_the_way_back = refund_reasons(clean_engine, order_id)
     returned = client.post(f"/orders/{order_id}/receive-return").json()
 
     assert paid.json()["payment_ref"].startswith("WP-")
-    assert on_the_way_back == 8
+    assert (on_the_way_back, refunds_on_the_way_back) == (8, [])
     assert returned["status"] == "RETURNED"
     assert reserved(client) == (10, 0)
     assert order_events(clean_engine, order_id) == [
@@ -375,8 +376,8 @@ def test_the_lifecycle_through_postgres_and_the_outbox(clean_engine):
         "OrderDispatched",
         "OrderDelivered",
         "OrderRetracted",
-        "RefundRequested",
         "OrderReturned",
+        "RefundRequested",
     ]
     (delivered_event,) = [
         row["payload"] for row in read_outbox(clean_engine) if row["event_type"] == "OrderDelivered"

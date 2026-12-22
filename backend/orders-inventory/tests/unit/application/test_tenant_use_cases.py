@@ -32,7 +32,7 @@ def uow(store) -> InMemoryUnitOfWork:
 
 
 def test_a_created_tenant_can_be_read(uow):
-    tenant = Tenant("USD", "tienda-b", TenantPolicies(retract_days=30))
+    tenant = Tenant("USD", "tienda-b", TenantPolicies(retract_days=15))
 
     assert create_tenant(uow, tenant) == tenant
     assert get_tenant(uow, "tienda-b") == find_tenant(uow, "tienda-b") == tenant

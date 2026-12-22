@@ -98,7 +98,7 @@ class TenantPolicies:
     timezone: str = "UTC"
     locale: str = "es-CL"
     payment_window_minutes: int = 20
-    retract_days: int = 10
+    retract_days: int = 30
     cart_ttl_minutes: int = 120
     max_order_lines: int | None = None
     couriers: tuple[str, ...] = ()

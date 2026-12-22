@@ -55,7 +55,7 @@ from tests.unit.application.fakes import FakePaymentGateway, InMemoryStore, InMe
 
 NOW = datetime(2026, 12, 11, 15, 0, tzinfo=UTC)
 POLICY = OrderPolicy(payment_window=timedelta(minutes=20))
-SANTIAGO = OrderPolicy(legal_timezone=ZoneInfo("America/Santiago"))
+SANTIAGO = OrderPolicy(retract_days=10, legal_timezone=ZoneInfo("America/Santiago"))
 TSHIRT, MUG = Sku("TSH-001"), Sku("MUG-002")
 MISSING = "00000000-0000-0000-0000-000000000000"
 
@@ -564,7 +564,7 @@ def test_an_order_not_dispatched_cannot_be_delivered(uow, gateway, order_id):
         deliver_order(uow, order_id, SANTIAGO, at(NOW))
 
 
-def test_a_failed_delivery_refunds_and_restocks_only_if_the_package_comes_back(
+def test_a_failed_delivery_refunds_and_restocks_when_the_package_comes_back(
     uow, store, gateway, order_id
 ):
     paid_order(uow, gateway, order_id)
@@ -577,13 +577,31 @@ def test_a_failed_delivery_refunds_and_restocks_only_if_the_package_comes_back(
     assert (failed.status, failed.delivery_failure_reason) == ("DELIVERY_FAILED", "REFUSED")
     assert OrderView.from_json(json.loads(json.dumps(failed.to_json()))) == failed
     assert (stock(store, TSHIRT), stock(store, MUG)) == ((3, 0), (2, 0))
-    assert events(store)[-2:] == ["OrderDeliveryFailed", "RefundRequested"]
+    assert events(store)[-1] == "OrderDeliveryFailed"
+    assert refunds(store) == []
 
     returned = receive_return(uow, order_id)
 
     assert (returned.status, returned.delivery_failure_reason) == ("RETURNED", "REFUSED")
     assert (stock(store, TSHIRT), stock(store, MUG)) == ((5, 0), (3, 0))
     assert refunds(store) == ["DELIVERY_FAILED"]
+
+
+def test_a_package_lost_on_the_way_back_refunds_once_and_restocks_if_it_appears(
+    uow, store, gateway, order_id
+):
+    paid_order(uow, gateway, order_id)
+    dispatch_order(
+        uow, DispatchOrder(order_id=order_id, courier="Starken", tracking_number="ST-1"), POLICY
+    )
+    fail_delivery(uow, FailDelivery(order_id=order_id, reason="REFUSED"))
+
+    lost = fail_delivery(uow, FailDelivery(order_id=order_id, reason="LOST"))
+
+    assert (lost.status, lost.delivery_failure_reason) == ("DELIVERY_FAILED", "LOST")
+    assert (stock(store, TSHIRT), refunds(store)) == ((3, 0), ["DELIVERY_FAILED"])
+    receive_return(uow, order_id)
+    assert (stock(store, TSHIRT), refunds(store)) == ((5, 0), ["DELIVERY_FAILED"])
 
 
 def test_an_unknown_failure_reason_changes_nothing(uow, store, gateway, order_id):
@@ -593,7 +611,7 @@ def test_an_unknown_failure_reason_changes_nothing(uow, store, gateway, order_id
     assert get_order(uow, order_id).status == "PENDING_PAYMENT"
 
 
-def test_a_retract_on_time_refunds_and_waits_for_the_units(uow, store, gateway, order_id):
+def test_a_retract_on_time_waits_for_the_product(uow, store, gateway, order_id):
     delivered(uow, gateway, order_id)
     deadline = get_order(uow, order_id).retract_until
     assert deadline is not None
@@ -603,11 +621,11 @@ def test_a_retract_on_time_refunds_and_waits_for_the_units(uow, store, gateway, 
     assert view.status == "RETURN_PENDING"
     assert stock(store, TSHIRT) == (3, 0)
     assert stock(store, MUG) == (2, 0)
-    assert events(store)[-2:] == ["OrderRetracted", "RefundRequested"]
-    assert refunds(store) == ["RETRACT"]
+    assert events(store)[-1] == "OrderRetracted"
+    assert refunds(store) == []
 
 
-def test_receiving_the_return_restocks_the_units_only_once(uow, store, gateway, order_id):
+def test_receiving_the_return_restocks_and_refunds_only_once(uow, store, gateway, order_id):
     delivered(uow, gateway, order_id)
     retract_order(uow, order_id, at(NOW))
 
@@ -619,7 +637,7 @@ def test_receiving_the_return_restocks_the_units_only_once(uow, store, gateway, 
         receive_return(uow, order_id)
     assert stock(store, TSHIRT) == (5, 0)
     assert stock(store, MUG) == (3, 0)
-    assert events(store)[-1] == "OrderReturned"
+    assert events(store)[-2:] == ["OrderReturned", "RefundRequested"]
     assert refunds(store) == ["RETRACT"]
 
 

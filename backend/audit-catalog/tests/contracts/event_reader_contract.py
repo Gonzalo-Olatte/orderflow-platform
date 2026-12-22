@@ -95,15 +95,15 @@ class EventReaderContract:
         assert types(store) == ["OrderCreated", "OrderPaid", "OrderCancelled", "RefundRequested"]
 
     def test_a_returned_order_shows_its_whole_lifecycle(self, store):
-        """Retracto: aceptarlo y pedir el reembolso también empatan en ``occurred_at``."""
+        """Recibir la devolución y pedir el reembolso también empatan en ``occurred_at``."""
         returned_at = AT + timedelta(days=3)
         record(
             store,
             event("OrderDelivered", 13, AT + timedelta(days=1)),
-            event("RefundRequested", 15, returned_at),
+            event("RefundRequested", 16, returned_at),
             event("OrderCreated", 10, AT - timedelta(minutes=9)),
-            event("OrderReturned", 16, returned_at + timedelta(days=2)),
-            event("OrderRetracted", 14, returned_at),
+            event("OrderReturned", 15, returned_at),
+            event("OrderRetracted", 14, returned_at - timedelta(days=1)),
             event("OrderDispatched", 12, AT + timedelta(hours=1)),
             event("OrderPaid", 11, AT - timedelta(minutes=2)),
         )
@@ -113,23 +113,23 @@ class EventReaderContract:
             "OrderDispatched",
             "OrderDelivered",
             "OrderRetracted",
-            "RefundRequested",
             "OrderReturned",
+            "RefundRequested",
         ]
 
     def test_a_failed_delivery_shows_the_refund_and_the_return(self, store):
         record(
             store,
-            event("OrderReturned", 15, AT + timedelta(days=4)),
-            event("RefundRequested", 14, AT),
+            event("RefundRequested", 15, AT + timedelta(days=4)),
+            event("OrderReturned", 14, AT + timedelta(days=4)),
             event("OrderDeliveryFailed", 13, AT),
             event("OrderDispatched", 12, AT - timedelta(days=2)),
         )
         assert types(store) == [
             "OrderDispatched",
             "OrderDeliveryFailed",
-            "RefundRequested",
             "OrderReturned",
+            "RefundRequested",
         ]
 
     def test_events_without_position_come_first_by_their_instant(self, store):
