@@ -766,4 +766,5 @@ de un proxy TCP que corta y restablece cada servicio, al arrancar y en marcha.
 
 Cada ejecución de las pruebas de integración usa su propia base de MongoDB (`audit_catalog_tests_` más
 un sufijo único) y la elimina al terminar, así que se pueden correr varias a la vez contra los
-mismos servicios.
+mismos servicios (desde la misma carpeta, con `--no-cov`: comparten el archivo de cobertura). Si el
+proceso se corta a la fuerza o MongoDB no responde al final, la base queda y se borra a mano.
