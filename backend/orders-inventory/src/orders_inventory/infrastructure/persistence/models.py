@@ -38,7 +38,12 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from orders_inventory.domain.cart import CartStatus
-from orders_inventory.domain.order import PLATFORM_MAX_ORDER_LINES, CancelReason, OrderStatus
+from orders_inventory.domain.order import (
+    PLATFORM_MAX_ORDER_LINES,
+    CancelReason,
+    DeliveryFailureReason,
+    OrderStatus,
+)
 
 NAMING_CONVENTION = {
     "ix": "ix_%(table_name)s_%(column_0_N_name)s",
@@ -52,9 +57,9 @@ NAMING_CONVENTION = {
 # entonces no se cobra una orden que no se pueda pagar.
 PAYMENT_OUTCOMES = ("ACCEPTED", "REFUND_REQUESTED", "REJECTED")
 
-_PAID = ("AWAITING_DISPATCH", "IN_DISPATCH", "DELIVERED", "RETURN_PENDING", "RETURNED")
-_SHIPPED = ("IN_DISPATCH", "DELIVERED", "RETURN_PENDING", "RETURNED")
-_DELIVERED = ("DELIVERED", "RETURN_PENDING", "RETURNED")
+_DELIVERED = ("DELIVERED", "RETURN_PENDING")
+_SHIPPED = ("IN_DISPATCH", "DELIVERY_FAILED", *_DELIVERED, "RETURNED")
+_PAID = ("AWAITING_DISPATCH", *_SHIPPED)
 
 
 def sql_in(column: str, values: tuple[str, ...] | list[str]) -> str:
@@ -165,6 +170,23 @@ class OrderRow(Base):
             f"NOT {sql_in('status', _DELIVERED)} OR retract_until IS NOT NULL",
             name="delivered_has_retract_until",
         ),
+        CheckConstraint(
+            sql_in("delivery_failure_reason", [r.value for r in DeliveryFailureReason]),
+            name="valid_delivery_failure_reason",
+        ),
+        CheckConstraint(
+            "status <> 'DELIVERY_FAILED' OR delivery_failure_reason IS NOT NULL",
+            name="failed_delivery_has_reason",
+        ),
+        CheckConstraint(
+            "delivery_failure_reason IS NULL OR status IN ('DELIVERY_FAILED', 'RETURNED')",
+            name="delivery_failure_reason_only_when_failed",
+        ),
+        # Vuelve por un retracto o por una entrega fallida, nunca por los dos.
+        CheckConstraint(
+            "status <> 'RETURNED' OR (retract_until IS NULL) <> (delivery_failure_reason IS NULL)",
+            name="returned_has_one_origin",
+        ),
         # Para el job de vencimiento (2.11): solo las órdenes que esperan pago.
         Index(
             "ix_orders_pending_payment_pay_until",
@@ -189,6 +211,7 @@ class OrderRow(Base):
     tracking_number: Mapped[str | None] = mapped_column(String(80))
     retract_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_reason: Mapped[str | None] = mapped_column(String(32))
+    delivery_failure_reason: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 

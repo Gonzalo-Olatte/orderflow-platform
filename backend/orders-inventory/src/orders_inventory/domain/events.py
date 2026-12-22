@@ -79,6 +79,14 @@ class OrderDelivered(DomainEvent):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class OrderDeliveryFailed(DomainEvent):
+    """El courier dio la entrega por fallida: ``reason`` es LOST, REFUSED o UNREACHABLE."""
+
+    order_id: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OrderRetracted(DomainEvent):
     """Se aceptó el retracto: el cliente debe devolver el producto y el stock no cambia."""
 
@@ -87,7 +95,10 @@ class OrderRetracted(DomainEvent):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OrderReturned(DomainEvent):
-    """El producto devuelto llegó a la bodega; ``returned`` vuelve al stock."""
+    """El producto volvió a la bodega; ``returned`` vuelve al stock.
+
+    Sigue a un retracto (``OrderRetracted``) o a una entrega fallida (``OrderDeliveryFailed``).
+    """
 
     order_id: str
     returned: tuple[OrderLineSnapshot, ...]
@@ -98,8 +109,9 @@ class OrderReturned(DomainEvent):
 class RefundRequested(DomainEvent):
     """Hay que devolver un pago de la orden.
 
-    ``reason`` dice por qué: ``CANCELLED_<motivo>`` (se canceló una orden pagada) o ``RETRACT``
-    (retracto). ``amount`` es el total pagado.
+    ``reason`` dice por qué: ``CANCELLED_<motivo>`` (se canceló una orden pagada),
+    ``RETRACT`` (retracto) o ``DELIVERY_FAILED`` (no se logró entregar).
+    ``amount`` es el total pagado.
     """
 
     order_id: str

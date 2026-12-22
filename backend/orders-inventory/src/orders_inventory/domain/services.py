@@ -7,7 +7,8 @@ Efecto de cada paso del ciclo de vida en el stock:
 - crear la orden reserva las unidades de todas sus líneas (todo o nada);
 - cancelarla (cliente, tienda, pago rechazado o plazo de pago vencido) libera la reserva;
 - despacharla consume la reserva: las unidades salen de la bodega;
-- aceptar un retracto no lo cambia: el cliente todavía tiene el producto;
+- aceptar un retracto o registrar una entrega fallida no lo cambia: el producto está fuera de
+  la bodega;
 - recibir la devolución reingresa las unidades.
 
 Todos siguen el mismo orden: resuelven los productos de cada línea, comprueban que la
@@ -152,7 +153,7 @@ def dispatch_order(
 
 
 def receive_return(order: Order, products: Mapping[Sku, Product]) -> None:
-    """El producto devuelto llegó a la bodega: sus unidades vuelven al stock."""
+    """El producto volvió a la bodega: sus unidades vuelven al stock."""
     moves = _stock_moves(order, products)
     order.receive_return()
     for product, quantity in moves:

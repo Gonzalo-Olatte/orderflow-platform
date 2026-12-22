@@ -178,6 +178,10 @@ class OrderOut(BaseModel):
         default=None,
         description="PAYMENT_REJECTED, PAYMENT_EXPIRED, CUSTOMER o STORE, si se canceló",
     )
+    delivery_failure_reason: str | None = Field(
+        default=None,
+        description="LOST, REFUSED o UNREACHABLE, si el courier no logró entregarla",
+    )
 
     payment_in_progress: bool = Field(
         default=False,
@@ -240,6 +244,14 @@ class PaymentOut(BaseModel):
 class DispatchIn(RequestBody):
     courier: str = Field(max_length=80, examples=["Chilexpress"])
     tracking_number: str = Field(max_length=80, examples=["CX123456789"])
+
+
+class DeliveryFailureIn(RequestBody):
+    reason: str = Field(
+        description="LOST (el courier lo perdió), REFUSED (el cliente lo rechazó) o UNREACHABLE "
+        "(dirección incorrecta o nadie que lo reciba)",
+        examples=["UNREACHABLE"],
+    )
 
 
 class CartItemIn(RequestBody):

@@ -117,6 +117,21 @@ class EventReaderContract:
             "OrderReturned",
         ]
 
+    def test_a_failed_delivery_shows_the_refund_and_the_return(self, store):
+        record(
+            store,
+            event("OrderReturned", 15, AT + timedelta(days=4)),
+            event("RefundRequested", 14, AT),
+            event("OrderDeliveryFailed", 13, AT),
+            event("OrderDispatched", 12, AT - timedelta(days=2)),
+        )
+        assert types(store) == [
+            "OrderDispatched",
+            "OrderDeliveryFailed",
+            "RefundRequested",
+            "OrderReturned",
+        ]
+
     def test_events_without_position_come_first_by_their_instant(self, store):
         """Se publicaron antes de que el mensaje trajera ``position``."""
         record(

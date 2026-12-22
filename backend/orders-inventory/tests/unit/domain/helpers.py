@@ -9,6 +9,7 @@ import pytest
 from orders_inventory.domain.cart import CartId
 from orders_inventory.domain.order import (
     CancelReason,
+    DeliveryFailureReason,
     Order,
     OrderId,
     OrderLine,
@@ -63,6 +64,8 @@ def advance(order: Order, status: OrderStatus) -> Order:
     """Lleva una orden recién creada hasta ``status`` usando las transiciones reales."""
     if status is OrderStatus.CANCELLED:
         order.cancel(CancelReason.CUSTOMER)
+    if status is OrderStatus.DELIVERY_FAILED:
+        advance(order, OrderStatus.IN_DISPATCH).fail_delivery(DeliveryFailureReason.REFUSED)
     steps: tuple[tuple[OrderStatus, Callable[[], object]], ...] = (
         (OrderStatus.AWAITING_DISPATCH, lambda: pay(order)),
         (OrderStatus.IN_DISPATCH, lambda: order.dispatch(SHIPMENT, POLICY)),

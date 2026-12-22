@@ -9,7 +9,7 @@ import uuid
 import pytest
 
 from tests.security.support import Shop, at_once, statuses
-from tests.stack import http, wait_for
+from tests.stack import Reply, http, wait_for
 
 
 def test_simultaneous_purchases_never_oversell(shop: Shop) -> None:
@@ -193,6 +193,28 @@ def test_returning_an_order_many_times_restocks_once(shop: Shop) -> None:
     assert statuses(replies) == {200: 1, 409: 9}
     assert shop.refunds(order_id) == 1
     assert shop.stock(sku) == (3, 0)
+
+
+def test_a_delivery_ends_only_one_way_and_restocks_once(shop: Shop) -> None:
+    sku = shop.product(stock=3)
+    order_id = shop.dispatched(sku)
+
+    def finish(number: int) -> Reply:
+        if number % 2:
+            return shop.post(f"/orders/{order_id}/deliver")
+        return shop.post(f"/orders/{order_id}/fail-delivery", {"reason": "REFUSED"})
+
+    replies = at_once(10, finish)
+
+    assert statuses(replies) == {200: 1, 409: 9}
+    failed = shop.status(order_id) == "DELIVERY_FAILED"
+    assert shop.refunds(order_id) == int(failed)
+
+    replies = at_once(10, lambda _: shop.post(f"/orders/{order_id}/receive-return"))
+
+    assert statuses(replies) == ({200: 1, 409: 9} if failed else {409: 10})
+    assert shop.refunds(order_id) == int(failed)
+    assert shop.stock(sku) == ((3, 0) if failed else (2, 0))
 
 
 def test_cancellation_and_refund_cannot_be_chained(shop: Shop) -> None:

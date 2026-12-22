@@ -22,6 +22,7 @@ from orders_inventory.application.use_cases.orders import (
     ConfirmPayment,
     CreateOrder,
     DispatchOrder,
+    FailDelivery,
     OrderItem,
     OrderView,
     cancel_order,
@@ -30,6 +31,7 @@ from orders_inventory.application.use_cases.orders import (
     deliver_order,
     dispatch_order,
     expire_unpaid_orders,
+    fail_delivery,
     get_order,
     payments_in_progress,
     receive_return,
@@ -562,6 +564,35 @@ def test_an_order_not_dispatched_cannot_be_delivered(uow, gateway, order_id):
         deliver_order(uow, order_id, SANTIAGO, at(NOW))
 
 
+def test_a_failed_delivery_refunds_and_restocks_only_if_the_package_comes_back(
+    uow, store, gateway, order_id
+):
+    paid_order(uow, gateway, order_id)
+    dispatch_order(
+        uow, DispatchOrder(order_id=order_id, courier="Starken", tracking_number="ST-1"), POLICY
+    )
+
+    failed = fail_delivery(uow, FailDelivery(order_id=order_id, reason="REFUSED"))
+
+    assert (failed.status, failed.delivery_failure_reason) == ("DELIVERY_FAILED", "REFUSED")
+    assert OrderView.from_json(json.loads(json.dumps(failed.to_json()))) == failed
+    assert (stock(store, TSHIRT), stock(store, MUG)) == ((3, 0), (2, 0))
+    assert events(store)[-2:] == ["OrderDeliveryFailed", "RefundRequested"]
+
+    returned = receive_return(uow, order_id)
+
+    assert (returned.status, returned.delivery_failure_reason) == ("RETURNED", "REFUSED")
+    assert (stock(store, TSHIRT), stock(store, MUG)) == ((5, 0), (3, 0))
+    assert refunds(store) == ["DELIVERY_FAILED"]
+
+
+def test_an_unknown_failure_reason_changes_nothing(uow, store, gateway, order_id):
+    message = "no permitido: 'OTRO' .use LOST, REFUSED, UNREACHABLE.$"
+    with pytest.raises(InvalidOrderError, match=message):
+        fail_delivery(uow, FailDelivery(order_id=order_id, reason="OTRO"))
+    assert get_order(uow, order_id).status == "PENDING_PAYMENT"
+
+
 def test_a_retract_on_time_refunds_and_waits_for_the_units(uow, store, gateway, order_id):
     delivered(uow, gateway, order_id)
     deadline = get_order(uow, order_id).retract_until
@@ -610,10 +641,11 @@ def test_a_late_retract_changes_nothing(uow, store, gateway, order_id):
             uow, DispatchOrder(order_id=MISSING, courier="Starken", tracking_number="1"), POLICY
         ),
         lambda uow: deliver_order(uow, MISSING, SANTIAGO),
+        lambda uow: fail_delivery(uow, FailDelivery(order_id=MISSING, reason="LOST")),
         lambda uow: retract_order(uow, MISSING),
         lambda uow: receive_return(uow, MISSING),
     ],
-    ids=["dispatch", "deliver", "retract", "receive-return"],
+    ids=["dispatch", "deliver", "fail-delivery", "retract", "receive-return"],
 )
 def test_a_missing_order_is_not_found(uow, run):
     with pytest.raises(OrderNotFoundError):
@@ -633,7 +665,14 @@ def test_the_view_carries_the_lifecycle_data_through_json(uow, gateway, order_id
 
 def test_a_view_stored_before_the_lifecycle_fields_still_loads(uow, order_id):
     stored = get_order(uow, order_id).to_json()
-    for name in ("payment_ref", "courier", "tracking_number", "retract_until", "cancel_reason"):
+    for name in (
+        "payment_ref",
+        "courier",
+        "tracking_number",
+        "retract_until",
+        "cancel_reason",
+        "delivery_failure_reason",
+    ):
         del stored[name]
 
     view = OrderView.from_json(stored)

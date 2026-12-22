@@ -30,7 +30,13 @@ from orders_inventory.application.ports import (
 )
 from orders_inventory.domain.cart import Cart, CartId, CartPolicy
 from orders_inventory.domain.errors import InsufficientStockError
-from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderLine
+from orders_inventory.domain.order import (
+    CancelReason,
+    DeliveryFailureReason,
+    Order,
+    OrderId,
+    OrderLine,
+)
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.tenant import Tenant, TenantPolicies
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
@@ -112,6 +118,18 @@ def dispatched() -> Order:
 def delivered() -> Order:
     order = dispatched()
     order.deliver(DELIVERED_AT, POLICY)
+    return order
+
+
+def failed() -> Order:
+    order = dispatched()
+    order.fail_delivery(DeliveryFailureReason.REFUSED)
+    return order
+
+
+def failed_and_returned() -> Order:
+    order = failed()
+    order.receive_return()
     return order
 
 
@@ -539,7 +557,19 @@ class UnitOfWorkContract:
 
     @pytest.mark.usefixtures("seeded")
     @pytest.mark.parametrize(
-        "build", [new_order, paying, paid, dispatched, delivered, retracted, returned, cancelled]
+        "build",
+        [
+            new_order,
+            paying,
+            paid,
+            dispatched,
+            failed,
+            failed_and_returned,
+            delivered,
+            retracted,
+            returned,
+            cancelled,
+        ],
     )
     def test_an_order_keeps_its_lines_and_lifecycle_data(self, new_uow: NewUow, build):
         order = build()

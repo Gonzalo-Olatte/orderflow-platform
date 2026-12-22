@@ -90,7 +90,7 @@ def test_upgrade_leaves_the_database_at_head(migrated):
     head = ScriptDirectory.from_config(alembic_config()).get_current_head()
     with migrated.connect() as connection:
         current = MigrationContext.configure(connection).get_current_revision()
-    assert current == head == "0004"
+    assert current == head == "0005"
 
 
 def test_upgrade_twice_is_a_no_op(migrated):
@@ -322,8 +322,55 @@ def test_outbox_numbers_events_in_insertion_order(migrated):
         assert list(rows) == ["OrderCreated", "OrderPaid"]
 
 
+def test_downgrading_after_a_failed_delivery_changes_nothing(migrated):
+    """La versión anterior no puede representar una devolución sin plazo de retracto."""
+    with migrated.begin() as connection:
+        insert_order(
+            connection,
+            status="RETURNED",
+            payment_ref="WP-1",
+            courier="Starken",
+            tracking_number="ST-1",
+            delivery_failure_reason="REFUSED",
+        )
+
+    with pytest.raises(IntegrityError, match="ck_orders_delivered_has_retract_until"):
+        command.downgrade(alembic_config(), "0004")
+
+    with migrated.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0005"
+        reason = connection.scalar(text("SELECT delivery_failure_reason FROM orders"))
+    assert reason == "REFUSED"
+
+
+@pytest.mark.parametrize(
+    ("extra", "constraint"),
+    [
+        ({"status": "DELIVERY_FAILED"}, "failed_delivery_has_reason"),
+        (
+            {"status": "IN_DISPATCH", "delivery_failure_reason": "LOST"},
+            "delivery_failure_reason_only_when_failed",
+        ),
+        ({"status": "RETURNED"}, "returned_has_one_origin"),
+        (
+            {
+                "status": "RETURNED",
+                "delivery_failure_reason": "LOST",
+                "retract_until": "2026-12-31T00:00:00+00:00",
+            },
+            "returned_has_one_origin",
+        ),
+    ],
+)
+def test_a_failed_delivery_and_its_return_keep_their_origin(migrated, extra, constraint):
+    shipped = {"payment_ref": "WP-1", "courier": "Starken", "tracking_number": "ST-1"}
+    name = violates(migrated, lambda c: insert_order(c, **shipped, **extra))
+    assert name == f"ck_orders_{constraint}"
+
+
 def test_downgrading_with_a_pending_return_changes_nothing(migrated):
     """La versión anterior daría su stock por devuelto: primero hay que recibirla."""
+    command.downgrade(alembic_config(), "0004")
     with migrated.begin() as connection:
         insert_order(
             connection,

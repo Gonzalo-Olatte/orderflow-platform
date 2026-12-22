@@ -250,8 +250,8 @@ function Find-Event($id) { docker compose exec mongodb mongosh --quiet -u orderf
 
 `GET /orders/{order_id}/timeline` devuelve los eventos de una orden en el orden en que ocurrieron:
 `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`, `OrderDelivered`,
-`OrderRetracted`, `OrderReturned` y `RefundRequested`. Los eventos de producto no aparecen. Cada evento trae `event_id`,
-`event_type`, `event_version`, `position`, `occurred_at`, `recorded_at`, `correlation_id` y
+`OrderDeliveryFailed`, `OrderRetracted`, `OrderReturned` y `RefundRequested`. Los eventos de
+producto no aparecen. Cada evento trae `event_id`, `event_type`, `event_version`, `position`, `occurred_at`, `recorded_at`, `correlation_id` y
 `payload`.
 
 ```json

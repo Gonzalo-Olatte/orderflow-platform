@@ -22,6 +22,7 @@ from orders_inventory.domain.cart import Cart, CartId, CartItem, CartStatus
 from orders_inventory.domain.events import DomainEvent
 from orders_inventory.domain.order import (
     CancelReason,
+    DeliveryFailureReason,
     Order,
     OrderId,
     OrderLine,
@@ -115,6 +116,7 @@ def product_from_row(row: Row) -> Product:
 
 def order_values(order: Order) -> AggregateValues:
     shipment = order.shipment
+    failure = order.delivery_failure_reason
     return AggregateValues(
         {
             "id": order.id.value,
@@ -127,6 +129,7 @@ def order_values(order: Order) -> AggregateValues:
             "tracking_number": shipment.tracking_number if shipment else None,
             "retract_until": order.retract_until,
             "cancel_reason": order.cancel_reason.value if order.cancel_reason else None,
+            "delivery_failure_reason": failure.value if failure else None,
         },
         tuple(
             {
@@ -145,7 +148,7 @@ def order_from_rows(row: Row, lines: Sequence[Row]) -> Order:
     """Reconstruye la orden; ``lines`` deben venir ordenadas por ``position``."""
     currency = row["currency"]
     courier, tracking_number = row["courier"], row["tracking_number"]
-    reason = row["cancel_reason"]
+    reason, failure = row["cancel_reason"], row["delivery_failure_reason"]
     return Order(
         OrderId(row["id"]),
         [
@@ -163,6 +166,7 @@ def order_from_rows(row: Row, lines: Sequence[Row]) -> Order:
         shipment=Shipment(courier, tracking_number) if courier is not None else None,
         retract_until=row["retract_until"],
         cancel_reason=CancelReason(reason) if reason is not None else None,
+        delivery_failure_reason=DeliveryFailureReason(failure) if failure is not None else None,
     )
 
 

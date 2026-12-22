@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import CheckConstraint, Index, UniqueConstraint
 
 from orders_inventory.domain.cart import CartStatus
-from orders_inventory.domain.order import CancelReason, OrderStatus
+from orders_inventory.domain.order import CancelReason, DeliveryFailureReason, OrderStatus
 from orders_inventory.infrastructure.persistence.models import metadata, sql_in
 
 
@@ -49,6 +49,11 @@ def test_sql_in_quotes_each_value():
     [
         ("orders", "ck_orders_valid_status", [s.value for s in OrderStatus]),
         ("orders", "ck_orders_valid_cancel_reason", [r.value for r in CancelReason]),
+        (
+            "orders",
+            "ck_orders_valid_delivery_failure_reason",
+            [r.value for r in DeliveryFailureReason],
+        ),
         ("carts", "ck_carts_valid_status", [s.value for s in CartStatus]),
     ],
 )
@@ -63,6 +68,7 @@ def test_orders_store_lifecycle_data():
         "status",
         "pay_until",
         "cancel_reason",
+        "delivery_failure_reason",
         "courier",
         "tracking_number",
         "retract_until",

@@ -22,8 +22,8 @@ la misma) y después bloquea sus productos en una sola consulta ordenada por SKU
 orden que usan la creación y la cancelación.
 
 El ciclo de vida sigue con ``confirm_payment``, ``dispatch_order``, ``deliver_order``,
-``retract_order`` y ``receive_return``; todos bloquean primero la orden y, si mueven stock,
-después sus productos.
+``fail_delivery``, ``retract_order`` y ``receive_return``; todos bloquean primero la orden y, si
+mueven stock, después sus productos.
 
 El pago tiene dos pasos, como en Webpay. ``start_payment`` crea la transacción en la pasarela por
 el total de la orden y la guarda antes de entregar el token. ``confirm_payment`` cobra, en tres
@@ -71,6 +71,7 @@ from orders_inventory.domain.errors import (
 )
 from orders_inventory.domain.order import (
     CancelReason,
+    DeliveryFailureReason,
     Order,
     OrderId,
     OrderPolicy,
@@ -125,9 +126,9 @@ class OrderLineView:
 class OrderView:
     """Una orden lista para responder: estado, líneas con su precio congelado y plazos.
 
-    Los datos del ciclo de vida (pago, despacho, plazo de retracto y motivo de cancelación)
-    son opcionales: las respuestas guardadas con una ``Idempotency-Key`` antes de que
-    existieran se siguen leyendo sin ellos.
+    Los datos del ciclo de vida (pago, despacho, plazo de retracto y motivos de cancelación o de
+    entrega fallida) son opcionales: las respuestas guardadas con una ``Idempotency-Key`` antes de
+    que existieran se siguen leyendo sin ellos.
 
     ``replayed`` marca la respuesta a una ``Idempotency-Key`` repetida (la API lo indica con el
     encabezado ``Idempotent-Replayed``).
@@ -144,6 +145,7 @@ class OrderView:
     tracking_number: str | None = None
     retract_until: datetime | None = None
     cancel_reason: str | None = None
+    delivery_failure_reason: str | None = None
     payment_in_progress: bool = False
     replayed: bool = field(default=False, compare=False)
 
@@ -169,6 +171,11 @@ class OrderView:
             tracking_number=None if order.shipment is None else order.shipment.tracking_number,
             retract_until=order.retract_until,
             cancel_reason=None if order.cancel_reason is None else order.cancel_reason.value,
+            delivery_failure_reason=(
+                None
+                if order.delivery_failure_reason is None
+                else order.delivery_failure_reason.value
+            ),
             payment_in_progress=order.payment_token is not None,
         )
 
@@ -193,6 +200,7 @@ class OrderView:
             "tracking_number": self.tracking_number,
             "retract_until": None if self.retract_until is None else self.retract_until.isoformat(),
             "cancel_reason": self.cancel_reason,
+            "delivery_failure_reason": self.delivery_failure_reason,
         }
 
     @classmethod
@@ -209,6 +217,7 @@ class OrderView:
             tracking_number=body.get("tracking_number"),
             retract_until=_optional_moment(body.get("retract_until")),
             cancel_reason=body.get("cancel_reason"),
+            delivery_failure_reason=body.get("delivery_failure_reason"),
         )
 
 
@@ -571,6 +580,39 @@ def deliver_order(
     return OrderView.of(order)
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FailDelivery:
+    """El courier dio la entrega por fallida (``LOST``, ``REFUSED`` o ``UNREACHABLE``)."""
+
+    order_id: str
+    reason: str
+
+
+def _delivery_failure_reason(raw: str) -> DeliveryFailureReason:
+    try:
+        return DeliveryFailureReason(raw)
+    except ValueError as exc:
+        allowed = ", ".join(DeliveryFailureReason)
+        raise InvalidOrderError(
+            f"Motivo de entrega fallida no permitido: {raw!r} (use {allowed})"
+        ) from exc
+
+
+@logged_use_case("fail_delivery")
+def fail_delivery(uow: UnitOfWork, command: FailDelivery) -> OrderView:
+    """Registra que el courier no logró entregar la orden y pide el reembolso.
+
+    El stock no cambia: si el paquete vuelve, lo reingresa ``receive_return``.
+    """
+    order_id = OrderId.parse(command.order_id)
+    reason = _delivery_failure_reason(command.reason)
+    with uow:
+        order = _locked_order(uow, order_id)
+        order.fail_delivery(reason)
+        uow.commit()
+    return OrderView.of(order)
+
+
 @logged_use_case("retract_order")
 def retract_order(uow: UnitOfWork, order_id: str, clock: Clock = utc_now) -> OrderView:
     """Acepta el retracto dentro del plazo: pide el reembolso y espera la devolución.
@@ -588,7 +630,10 @@ def retract_order(uow: UnitOfWork, order_id: str, clock: Clock = utc_now) -> Ord
 
 @logged_use_case("receive_return")
 def receive_return(uow: UnitOfWork, order_id: str) -> OrderView:
-    """Registra que el producto devuelto llegó a la bodega: sus unidades vuelven al stock."""
+    """Registra que el producto volvió a la bodega: sus unidades vuelven al stock.
+
+    Sirve para un retracto y para una entrega fallida.
+    """
     parsed = OrderId.parse(order_id)
     with uow:
         order = _locked_order(uow, parsed)

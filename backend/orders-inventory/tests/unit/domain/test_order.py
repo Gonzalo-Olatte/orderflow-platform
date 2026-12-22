@@ -15,6 +15,7 @@ from orders_inventory.domain.errors import (
 from orders_inventory.domain.events import (
     OrderCancelled,
     OrderDelivered,
+    OrderDeliveryFailed,
     OrderDispatched,
     OrderLineSnapshot,
     OrderPaid,
@@ -25,6 +26,7 @@ from orders_inventory.domain.events import (
 from orders_inventory.domain.order import (
     PLATFORM_MAX_ORDER_LINES,
     CancelReason,
+    DeliveryFailureReason,
     Order,
     OrderId,
     OrderLine,
@@ -57,6 +59,7 @@ ALL_STATUSES = list(OrderStatus)
 PAID_STATUSES = [
     OrderStatus.AWAITING_DISPATCH,
     OrderStatus.IN_DISPATCH,
+    OrderStatus.DELIVERY_FAILED,
     OrderStatus.DELIVERED,
     OrderStatus.RETURN_PENDING,
     OrderStatus.RETURNED,
@@ -352,8 +355,13 @@ class TestOrderRehydration:
                 "la referencia de pago, el despacho, el plazo de retracto",
             ),
             (
+                OrderStatus.DELIVERY_FAILED,
+                "la referencia de pago, el despacho, el motivo de la entrega fallida",
+            ),
+            (
                 OrderStatus.RETURNED,
-                "la referencia de pago, el despacho, el plazo de retracto",
+                "la referencia de pago, el despacho, "
+                "el plazo de retracto o el motivo de la entrega fallida",
             ),
             (OrderStatus.CANCELLED, "el motivo de cancelación"),
         ],
@@ -375,6 +383,21 @@ class TestOrderRehydration:
                 shipment=SHIPMENT,
             )
 
+    def test_a_returned_order_may_come_from_a_failed_delivery(self):
+        order = Order(
+            ORDER_ID,
+            [order_line()],
+            pay_until=PAY_UNTIL,
+            status=OrderStatus.RETURNED,
+            payment_ref=PAYMENT_REF,
+            shipment=SHIPMENT,
+            delivery_failure_reason=DeliveryFailureReason.LOST,
+        )
+        assert (order.retract_until, order.delivery_failure_reason) == (
+            None,
+            DeliveryFailureReason.LOST,
+        )
+
     def test_rejects_a_naive_payment_deadline(self):
         with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
             Order(OrderId.new(), [order_line()], pay_until=NAIVE)
@@ -392,6 +415,7 @@ class TestHoldsStock:
             (OrderStatus.AWAITING_DISPATCH, True),
             (OrderStatus.IN_DISPATCH, False),
             (OrderStatus.DELIVERED, False),
+            (OrderStatus.DELIVERY_FAILED, False),
             (OrderStatus.RETURN_PENDING, False),
             (OrderStatus.RETURNED, False),
             (OrderStatus.CANCELLED, False),
@@ -765,6 +789,44 @@ class TestRetract:
             order_in(OrderStatus.DELIVERED).retract(NAIVE)
 
 
+class TestFailDelivery:
+    @pytest.mark.parametrize("reason", list(DeliveryFailureReason))
+    def test_keeps_the_reason_and_asks_for_the_refund(self, reason):
+        order = order_in(
+            OrderStatus.IN_DISPATCH, order_line(quantity=2, price="19990", currency="CLP")
+        )
+        order.fail_delivery(reason)
+
+        assert (order.status, order.delivery_failure_reason) == (
+            OrderStatus.DELIVERY_FAILED,
+            reason,
+        )
+        failed, refunded = order.pull_events()
+        assert isinstance(failed, OrderDeliveryFailed)
+        assert (failed.order_id, failed.reason) == (str(ORDER_ID), reason.value)
+        assert isinstance(refunded, RefundRequested)
+        assert refund_fields(refunded) == (
+            str(ORDER_ID),
+            PAYMENT_REF,
+            "39980",
+            "CLP",
+            "DELIVERY_FAILED",
+        )
+
+    def test_rejects_an_unknown_reason(self):
+        order = order_in(OrderStatus.IN_DISPATCH)
+        with raises_exactly(InvalidOrderError, "Motivo de entrega fallida no permitido: LOST"):
+            order.fail_delivery("LOST")  # type: ignore[arg-type]
+        assert order.status is OrderStatus.IN_DISPATCH
+
+    def test_a_package_that_comes_back_does_not_ask_for_another_refund(self):
+        order = order_in(OrderStatus.DELIVERY_FAILED)
+        order.receive_return()
+
+        assert order.status is OrderStatus.RETURNED
+        assert [type(event).__name__ for event in order.pull_events()] == ["OrderReturned"]
+
+
 class TestReceiveReturn:
     def test_closes_the_return_without_asking_for_another_refund(self):
         order = order_in(
@@ -785,30 +847,35 @@ def _transition(target: str) -> str:
     return f"no puede pasar de {{status}} a {target}"
 
 
-ACTIONS: dict[str, tuple[Callable[[Order], object], OrderStatus, str]] = {
+ACTIONS: dict[str, tuple[Callable[[Order], object], set[OrderStatus], str]] = {
     "vencer": (
         lambda order: order.expire(PAY_UNTIL),
-        OrderStatus.PENDING_PAYMENT,
+        {OrderStatus.PENDING_PAYMENT},
         "está {status}: no se puede vencer su plazo de pago",
     ),
     "despachar": (
         lambda order: order.dispatch(SHIPMENT, POLICY),
-        OrderStatus.AWAITING_DISPATCH,
+        {OrderStatus.AWAITING_DISPATCH},
         _transition("IN_DISPATCH"),
     ),
     "entregar": (
         lambda order: order.deliver(DELIVERED_AT, POLICY),
-        OrderStatus.IN_DISPATCH,
+        {OrderStatus.IN_DISPATCH},
         _transition("DELIVERED"),
+    ),
+    "no entregar": (
+        lambda order: order.fail_delivery(DeliveryFailureReason.LOST),
+        {OrderStatus.IN_DISPATCH},
+        _transition("DELIVERY_FAILED"),
     ),
     "retracto": (
         lambda order: order.retract(DELIVERED_AT),
-        OrderStatus.DELIVERED,
+        {OrderStatus.DELIVERED},
         "está {status}: no se puede aceptar un retracto",
     ),
     "recibir": (
         lambda order: order.receive_return(),
-        OrderStatus.RETURN_PENDING,
+        {OrderStatus.RETURN_PENDING, OrderStatus.DELIVERY_FAILED},
         _transition("RETURNED"),
     ),
 }
@@ -816,7 +883,7 @@ REJECTED = [
     pytest.param(action, status, id=f"{action}-{status}")
     for action, (_, allowed, _) in ACTIONS.items()
     for status in ALL_STATUSES
-    if status is not allowed
+    if status not in allowed
 ]
 
 
@@ -835,6 +902,7 @@ class TestTransitionMatrix:
         "status",
         [
             OrderStatus.IN_DISPATCH,
+            OrderStatus.DELIVERY_FAILED,
             OrderStatus.DELIVERED,
             OrderStatus.RETURN_PENDING,
             OrderStatus.RETURNED,
