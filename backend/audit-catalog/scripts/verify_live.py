@@ -5,7 +5,7 @@ MongoDB y RabbitMQ a través de dos proxys TCP que se pueden cortar: así simula
 servicio sin detener sus contenedores. Cada recorrido usa su propia base,
 ``<MONGO_DB>_verificacion_<sufijo único>``, y su propio exchange,
 ``<RABBITMQ_EXCHANGE>.verificacion.<sufijo único>``: los eventos de prueba no llegan a la auditoría
-real ni a otro recorrido. Borra ambos al terminar, aunque falle.
+real ni a otro recorrido. Borra ambos al terminar, también si falla un paso.
 
 Levanta dos instancias de la API (cada una con su cola en vivo) para mostrar que ambas reciben
 todos los eventos y que un cliente reanuda en otra instancia lo que se perdió.
@@ -436,9 +436,11 @@ def main() -> int:
                 print(f"(base {database}, exchange {exchange})")
                 return scenario(url, other_url, publisher, mongo, broker)
     finally:
-        with create_client(mongo_config) as client:
-            client.drop_database(database)
-        publisher.delete_exchange()
+        try:
+            with create_client(mongo_config) as client:
+                client.drop_database(database)
+        finally:
+            publisher.delete_exchange()
 
 
 def _fields(settings: RabbitMqSettings) -> dict[str, Any]:

@@ -3,7 +3,8 @@
 Levanta la API de audit-catalog en un puerto libre, dentro de este mismo proceso, conectada a
 MongoDB y RabbitMQ a través de dos proxys TCP que se pueden cortar: así simula la caída de cada
 servicio sin detener sus contenedores (que pueden estar usando otros procesos). Cada recorrido usa
-su propia base, ``<MONGO_DB>_verificacion_<sufijo único>``, y la borra al terminar, aunque falle.
+su propia base, ``<MONGO_DB>_verificacion_<sufijo único>``, y la borra al terminar, también si
+falla un paso.
 
 Cada paso muestra lo que respondió la API y si era lo esperado; termina con código 1 si alguno no
 lo fue. Se ejecuta desde ``backend/audit-catalog`` con
