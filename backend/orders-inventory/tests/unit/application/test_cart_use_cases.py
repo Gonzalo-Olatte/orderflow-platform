@@ -159,6 +159,12 @@ def test_adding_again_sums_the_quantity_and_keeps_the_price_warning(store):
     (item,) = view.items
     assert (item.quantity, item.unit_price, item.price_change) == (3, "9990", "DOWN")
     assert view.price_changes is True
+    with pytest.raises(CartPriceChangedError):
+        buy(store, cart_id)
+
+    carts.accept_price(uow(store), cart_id, "TSH-001", CART_POLICY, at())
+    (line,) = buy(store, cart_id).lines
+    assert (line.quantity, line.unit_price) == (3, "8990")
 
 
 def test_every_change_renews_the_expiry_and_locks_the_cart(store, monkeypatch):
