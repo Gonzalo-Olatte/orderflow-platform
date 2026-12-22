@@ -222,10 +222,6 @@ jobs:
       - name: Fuzzing con semilla fija, mensajes hostiles y abuso de reglas
         run: bash scripts/security.sh attacks
 
-      - name: Logs de la infraestructura
-        if: failure()
-        run: docker compose logs --tail=100
-
   ci:
     name: CI
     if: always()

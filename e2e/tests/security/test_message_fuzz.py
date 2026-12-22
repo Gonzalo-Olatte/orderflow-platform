@@ -70,6 +70,21 @@ def assert_still_working(stack: Stack, publisher: HostilePublisher, events: Any)
     wait("la cola se vacía", lambda: publisher.waiting(stack.resources.queue) == 0, stack)
 
 
+def assert_kept(
+    stack: Stack, publisher: HostilePublisher, events: Any, ids: list[str], expected: int
+) -> None:
+    """Ningún mensaje se pierde: los registrados con esos ids más los apartados son ``expected``."""
+    wait(
+        "cada mensaje queda registrado o apartado",
+        lambda: (
+            events.count_documents({"event_id": {"$in": ids}})
+            + publisher.waiting(f"{stack.resources.queue}.dead")
+            == expected
+        ),
+        stack,
+    )
+
+
 def timeline(stack: Stack, order_id: str) -> list[dict[str, Any]]:
     reply = http("GET", f"{stack.audit_url}/orders/{order_id}/timeline")
     assert reply.status == 200, reply.body
@@ -90,7 +105,6 @@ def test_hostile_messages_do_not_stop_the_audit_nor_get_lost(
     stack: Stack, publisher: HostilePublisher, events: Any, fuzzer: Fuzzer, victim: str
 ) -> None:
     before = timeline(stack, victim)
-    dead_letters = f"{stack.resources.queue}.dead"
 
     wrong = st.lists(any_json, max_size=3) | st.booleans()  # ningún campo admite estos tipos
     message = st.one_of(
@@ -117,17 +131,10 @@ def test_hostile_messages_do_not_stop_the_audit_nor_get_lost(
 
     def attack(generated: list[tuple[str, Any]]) -> None:
         ids = [str(uuid.uuid4()) for _ in generated]
-        apart = publisher.waiting(dead_letters)
+        apart = publisher.waiting(f"{stack.resources.queue}.dead")
         publisher.publish(*map(build, generated, ids))
         assert_still_working(stack, publisher, events)
-        wait(
-            "cada mensaje queda registrado o apartado",
-            lambda: (
-                events.count_documents({"event_id": {"$in": ids}}) + publisher.waiting(dead_letters)
-                == apart + len(ids)
-            ),
-            stack,
-        )
+        assert_kept(stack, publisher, events, ids, apart + len(ids))
 
     fuzzer.run("mensajes por RabbitMQ", st.lists(message, min_size=10, max_size=20), attack)
     assert timeline(stack, victim) == before
@@ -137,14 +144,19 @@ def test_hostile_messages_do_not_stop_the_audit_nor_get_lost(
 def test_a_message_that_cannot_be_read_does_not_block_the_queue(
     stack: Stack, publisher: HostilePublisher, events: Any, prop: str
 ) -> None:
+    apart = publisher.waiting(f"{stack.resources.queue}.dead")
     publisher.publish(event(), **{prop: UNREADABLE})
     assert_still_working(stack, publisher, events)
+    assert_kept(stack, publisher, events, [], apart + 1)
+
+
+HUGE = str(uuid.uuid4())
 
 
 @pytest.mark.parametrize(
     "body",
     [
-        pytest.param(dump(event(payload={"x": "a" * 15_000_000})), id="15 MB"),
+        pytest.param(dump(event(event_id=HUGE, payload={"x": "a" * 15_000_000})), id="15 MB"),
         pytest.param(b"[" * 1_000_000, id="un millón de niveles"),
         pytest.param(
             dump(event()).replace(b'"change": 1', b'"change": ' + b"9" * 100_000), id="entero"
@@ -154,8 +166,11 @@ def test_a_message_that_cannot_be_read_does_not_block_the_queue(
 def test_huge_messages_do_not_block_the_queue(
     stack: Stack, publisher: HostilePublisher, events: Any, body: bytes
 ) -> None:
+    before = events.count_documents({"event_id": HUGE})
+    apart = publisher.waiting(f"{stack.resources.queue}.dead")
     publisher.publish(body)
     assert_still_working(stack, publisher, events)
+    assert_kept(stack, publisher, events, [HUGE], before + apart + 1)
 
 
 def test_repeated_and_disordered_events_leave_the_right_timeline(
@@ -207,12 +222,13 @@ def test_hostile_live_messages_get_an_answer_and_disturb_nobody(
         def attack(hostile: str | bytes) -> None:
             attacker.send(hostile)
             attacker.send('{"type": "ping", "id": "sigo aquí"}')
-            # ``ack`` no tiene respuesta; todo lo demás, exactamente una. Los avisos no cuentan:
-            # el mensaje pudo suscribir al atacante.
+            # Un ``ack`` bien formado no tiene respuesta; todo lo demás, exactamente una. Los avisos
+            # no cuentan: el mensaje pudo suscribir al atacante.
             answers = 0
             while (reply := receive(attacker)).get("id") != "sigo aquí":
                 answers += reply["type"] not in {"event", "price_changed", "stock_changed"}
-            assert answers <= 1
+            is_ack = isinstance(hostile, str) and hostile.startswith('{"type": "ack"')
+            assert answers == 1 or (is_ack and answers == 0)
             # Señal de vida: sin ella, el servidor cierra al observador a los 45 s.
             watcher.send(json.dumps({"type": "ack", "event_id": str(uuid.uuid4())}))
 

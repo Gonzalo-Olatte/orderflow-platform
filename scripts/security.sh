@@ -8,7 +8,7 @@
 # code       análisis estático de seguridad del código Python (reglas S de Ruff)
 # secrets    credenciales en todo el historial de Git
 # workflows  configuración insegura de GitHub Actions
-# images     imágenes de docker-compose.yml; informa sin fallar: su corrección depende de cada fabricante
+# images     imágenes de docker-compose.yml; informa sin fallar: su corrección depende del fabricante
 # attacks    fuzzing, mensajes hostiles y abuso de reglas contra los servicios reales (requiere make up)
 #
 # Requiere docker y uv. Las herramientas están fijadas por digest: la misma versión aquí y en CI.
@@ -24,6 +24,7 @@ ZIZMOR=ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749be
 export MSYS_NO_PATHCONV=1
 ROOT=$(pwd -W 2>/dev/null || pwd)
 PROJECTS="backend/orders-inventory backend/audit-catalog e2e"
+NOT_SCANNED=3 # no se pudo analizar, y no es motivo para fallar
 
 in_container() {
   docker run --rm -v "$ROOT:/repo:ro" -w /repo "$@"
@@ -44,11 +45,25 @@ scan_code() {
   for project in $PROJECTS; do
     (cd "$project" && uv run --no-env-file ruff check --select S --ignore S101 .) || status=1
   done
+  (cd backend/audit-catalog && uv run --no-env-file ruff check --select S --ignore S101 ../../scripts) \
+    || status=1
   return $status
 }
 
 scan_secrets() {
-  in_container "$GITLEAKS" git /repo --redact --no-banner
+  # Se monta la carpeta .git real: así también funciona desde un worktree. -m incluye lo que se
+  # cambió al resolver un merge.
+  local history report status=0
+  history=$(cd "$(git rev-parse --git-common-dir)" && { pwd -W 2>/dev/null || pwd; })
+  report=$(docker run --rm -v "$history:/history:ro" "$GITLEAKS" \
+    git /history --log-opts="--all --full-history -m" --redact --no-banner --no-color 2>&1) || status=1
+  echo "$report"
+  # Si Git falla, Gitleaks lo registra y termina con 0.
+  if grep -qE " ERR | 0 commits scanned" <<< "$report" || ! grep -q "commits scanned" <<< "$report"; then
+    echo "Gitleaks no pudo leer el historial"
+    status=1
+  fi
+  return $status
 }
 
 scan_workflows() {
@@ -57,7 +72,8 @@ scan_workflows() {
 
 scan_images() {
   # En un PR, que Docker Hub o la base de Trivy rechacen la descarga es un aviso; fuera de él, falla.
-  local image attempt scanned status=0
+  local image attempt scanned status=0 not_scanned=1
+  [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && not_scanned=$NOT_SCANNED
   for image in $(sed -n 's/^ *image: *//p' docker-compose.yml); do
     scanned=0
     for attempt in 1 2 3; do
@@ -68,16 +84,36 @@ scan_images() {
     done
     if [ $scanned = 0 ]; then
       echo "AVISO: Trivy no pudo analizar $image"
-      [ "${GITHUB_EVENT_NAME:-}" = pull_request ] || status=1
+      status=$not_scanned
     fi
   done
   return $status
 }
 
-scan_attacks() {
+run_attacks() {
   local env_file=()
   [ -f .env ] && env_file=(--env-file ../.env)
   (cd e2e && uv run "${env_file[@]}" pytest -m security)
+}
+
+scan_attacks() {
+  if [ -z "${GITHUB_ACTIONS:-}" ]; then
+    run_attacks
+    return
+  fi
+  # El repositorio es público: en GitHub solo se ve la semilla y qué prueba falló. El caso exacto se
+  # obtiene en local con esa semilla, y no se publica antes de tener la corrección.
+  local log status=0
+  log=$(mktemp)
+  if [ "${SECURITY_FUZZ_SEED:-}" = random ]; then
+    SECURITY_FUZZ_SEED=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')
+  fi
+  export SECURITY_FUZZ_SEED=${SECURITY_FUZZ_SEED:-314} SECURITY_FUZZ_EXAMPLES=${SECURITY_FUZZ_EXAMPLES:-15}
+  echo "Semilla $SECURITY_FUZZ_SEED, $SECURITY_FUZZ_EXAMPLES ejemplos por operación"
+  run_attacks > "$log" 2>&1 || status=1
+  grep "pasan, " "$log" || { echo "Los ataques no llegaron a correr"; status=1; }
+  grep -oE "^(SUB)?(FAILED|ERROR)[^ ]* [^ ]+" "$log"
+  return $status
 }
 
 selected=("$@")
@@ -89,7 +125,12 @@ for category in "${selected[@]}"; do
     exit 2
   fi
   echo "==> $category"
-  if "scan_$category"; then verdict=ok; else verdict=FALLA failed=1; fi
+  "scan_$category"
+  case $? in
+    0) verdict=ok ;;
+    "$NOT_SCANNED") verdict="no analizado" ;;
+    *) verdict=FALLA failed=1 ;;
+  esac
   summary+=$(printf '%-10s %s' "$category" "$verdict")$'\n'
 done
 printf '\n==> Resumen de seguridad\n%s' "$summary"

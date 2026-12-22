@@ -131,9 +131,12 @@ flowchart LR
   su outbox; dejar corriendo el consumidor anterior hasta que `audit-catalog.events` y las
   `.retry.<ms>` queden vacías; detenerlo, borrar la cola, arrancar el consumidor nuevo y después el
   relay.
-- **`.dead` mezcla dos casos:** los que se pueden recuperar (`retries_exhausted`) y los que no
-  (`unprocessable`). Al devolverlos se mueven todos; los segundos regresan a `.dead` una sola vez,
-  con otro log `ERROR`.
+- **`.dead` mezcla tres casos:** los que se pueden recuperar (`retries_exhausted`), los que no
+  (`unprocessable`) y los que el cliente AMQP no pudo leer. Al devolverlos se mueven todos; los que no
+  se pueden procesar regresan a `.dead` una sola vez, con otro log `ERROR`.
+- **Un mensaje ilegible no lleva los headers `x-audit-*`**, porque lo aparta RabbitMQ y no el
+  consumidor: tiene `x-first-death-reason` = `delivery_limit`. En el log solo se ven varios
+  `events.consumer.unavailable` seguidos, uno por entrega.
 
 ### Cómo verificar
 

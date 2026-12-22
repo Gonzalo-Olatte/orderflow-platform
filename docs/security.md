@@ -16,10 +16,10 @@ Requiere Docker y uv. En Windows se ejecuta en Git Bash.
 | Categoría | Qué revisa | Cuándo falla |
 |-----------|------------|--------------|
 | `deps` | Cada `uv.lock` (y `package-lock.json` cuando exista el frontend) contra [OSV](https://osv.dev). | Vulnerabilidad alta o crítica con corrección disponible, o paquete malicioso. Las demás se muestran. |
-| `code` | Análisis estático de seguridad del código Python (reglas `S` de Ruff, también en `make lint`). | Cualquier hallazgo sin una excepción explicada en la línea. |
-| `secrets` | Credenciales en todo el historial de Git (Gitleaks). | Cualquier credencial. |
+| `code` | Análisis estático de seguridad del código Python (reglas `S` de Ruff, también en `make lint`). | Cualquier hallazgo sin una excepción explicada, en la línea o en `ruff.toml`. Las pruebas no se analizan. |
+| `secrets` | Credenciales en todo el historial de Git, merges incluidos (Gitleaks). | Cualquier credencial, o si no pudo leer el historial. |
 | `workflows` | Configuración de GitHub Actions (zizmor). | Hallazgo medio o mayor. |
-| `images` | Imágenes de `docker-compose.yml` (Trivy). | No falla por vulnerabilidades: informa. Si no pudo analizar una imagen falla, salvo en un PR, donde avisa. Su corrección depende de cada fabricante (ver [Excepciones](#excepciones-aceptadas)). |
+| `images` | Imágenes de `docker-compose.yml` (Trivy). | No falla por vulnerabilidades: informa. Si no pudo analizar una imagen falla, salvo en un PR, donde el resumen dice `no analizado`. Su corrección depende de cada fabricante (ver [Excepciones](#excepciones-aceptadas)). |
 | `attacks` | Ataques a los procesos reales de ambos servicios: `e2e/tests/security/`. | Cualquier prueba que no pase. |
 
 Los ataques son cuatro grupos:
@@ -55,9 +55,9 @@ SECURITY_FUZZ_SEED=876000433 SECURITY_FUZZ_EXAMPLES=150 bash scripts/security.sh
 | Corta | Cada PR (`ci.yml`), obligatoria | Fija (314), 15 ejemplos por operación |
 | Larga | Cada lunes o a pedido (`security.yml`) | Al azar, 300 ejemplos |
 
-La larga se programa sola solo cuando `security.yml` está en `master`: es una regla de GitHub. Como el
-repositorio es público, su log muestra la semilla y qué prueba falló, pero no el caso: se obtiene en
-local con esa semilla.
+La larga corre, programada o a pedido, solo cuando `security.yml` está en `master`: es una regla de GitHub. Como el
+repositorio es público, en GitHub el log muestra la semilla y qué prueba falló, pero no el caso: se
+obtiene en local con esa semilla.
 
 ## Qué hacer con un hallazgo
 

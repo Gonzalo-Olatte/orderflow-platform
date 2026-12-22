@@ -77,10 +77,9 @@ def send(case: Any, extra_checks: list[Any]) -> None:
     # 503 está en el contrato, pero aquí todas las dependencias están arriba.
     assert response.status_code != UNAVAILABLE, case.as_curl_command()
     case.validate_response(response, checks=[*CONTRACT, *extra_checks])
-    exposed = INTERNALS.search(response.text)
     # Un valor que el propio cliente envió y vuelve en el mensaje no es una fuga.
-    if exposed is not None:
-        sent = f"{case.path_parameters} {case.query} {case.headers} {case.body}"
+    sent = f"{case.path_parameters} {case.query} {case.headers} {case.body}"
+    for exposed in INTERNALS.finditer(response.text):
         assert exposed.group() in sent, f"{exposed.group()!r} en: {response.text}"
 
 
