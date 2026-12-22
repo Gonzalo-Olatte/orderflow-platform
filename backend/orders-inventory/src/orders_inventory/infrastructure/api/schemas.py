@@ -5,8 +5,9 @@ errores responden 422 con ``ErrorResponse``; aquí no se duplican.
 """
 
 from datetime import UTC, datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, computed_field
 
 from orders_inventory.domain.order import PLATFORM_MAX_ORDER_LINES
 from orders_inventory.domain.tenant import MAX_COURIERS
@@ -24,6 +25,14 @@ def seconds_until(deadline: datetime) -> int:
     del cliente no influye; al recargar o volver a la pestaña, vuelve a pedirlo.
     """
     return max(0, int((deadline - now()).total_seconds()))
+
+
+def _without_decimals(value: object) -> object:
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+# JSON no distingue 2 de 2.0, y el ``integer`` de OpenAPI admite los dos.
+WholeNumber = Annotated[int, BeforeValidator(_without_decimals)]
 
 
 class RequestBody(BaseModel):
@@ -48,12 +57,14 @@ class PoliciesBody(BaseModel):
         examples=["America/Santiago"],
     )
     locale: str = Field(description="Formato de montos y fechas", examples=["es-CL"])
-    payment_window_minutes: int = Field(description="Plazo para pagar", examples=[20])
-    retract_days: int = Field(description="Días corridos de derecho a retracto", examples=[10])
-    cart_ttl_minutes: int = Field(
+    payment_window_minutes: WholeNumber = Field(description="Plazo para pagar", examples=[20])
+    retract_days: WholeNumber = Field(
+        description="Días corridos de derecho a retracto", examples=[10]
+    )
+    cart_ttl_minutes: WholeNumber = Field(
         description="Vigencia del carrito desde su último cambio", examples=[120]
     )
-    max_order_lines: int | None = Field(
+    max_order_lines: WholeNumber | None = Field(
         description=f"Máximo de líneas por orden, hasta {PLATFORM_MAX_ORDER_LINES}; null si la "
         "tienda no usa uno propio y rige solo el de la plataforma",
         examples=[50],
@@ -63,7 +74,7 @@ class PoliciesBody(BaseModel):
         description="Empresas con las que se despacha; vacía admite cualquiera",
         examples=[["Chilexpress", "Starken"]],
     )
-    low_stock_threshold: int = Field(
+    low_stock_threshold: WholeNumber = Field(
         description='Con cuántas unidades o menos el panel avisa "pocas unidades"', examples=[5]
     )
 
@@ -89,11 +100,11 @@ class ProductIn(RequestBody):
     currency: str = Field(
         description="Código ISO 4217; debe ser la moneda de la tienda", examples=["CLP"]
     )
-    initial_stock: int = Field(default=0, description="Unidades iniciales en bodega")
+    initial_stock: WholeNumber = Field(default=0, description="Unidades iniciales en bodega")
 
 
 class StockAdjustmentIn(RequestBody):
-    change: int = Field(
+    change: WholeNumber = Field(
         description="Unidades a sumar (positivo) o restar (negativo); no puede ser cero",
         examples=[10, -2],
     )
@@ -119,7 +130,7 @@ class ProductOut(BaseModel):
 
 class OrderItemIn(RequestBody):
     sku: str = Field(examples=["TSH-001"])
-    quantity: int = Field(description="Unidades; debe ser positiva", examples=[2])
+    quantity: WholeNumber = Field(description="Unidades; debe ser positiva", examples=[2])
 
 
 class OrderIn(RequestBody):
@@ -233,11 +244,11 @@ class DispatchIn(RequestBody):
 
 class CartItemIn(RequestBody):
     sku: str = Field(examples=["TSH-001"])
-    quantity: int = Field(description="Unidades a agregar; debe ser positiva", examples=[1])
+    quantity: WholeNumber = Field(description="Unidades a agregar; debe ser positiva", examples=[1])
 
 
 class QuantityIn(RequestBody):
-    quantity: int = Field(description="Nueva cantidad del ítem; al menos 1", examples=[3])
+    quantity: WholeNumber = Field(description="Nueva cantidad del ítem; al menos 1", examples=[3])
 
 
 class CartItemOut(BaseModel):
