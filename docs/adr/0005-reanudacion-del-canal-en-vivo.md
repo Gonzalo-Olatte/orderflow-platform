@@ -134,7 +134,14 @@ audit-catalog.
 - Lo que llega en vivo ya está en la línea de tiempo REST (hecho 3 invertido): un panel que recibe
   un evento y relee por REST lo encuentra.
 - El orden en vivo es el orden en que se guardó. Un evento que esperó un reintento por MongoDB
-  caído llega después de los que siguieron; la línea de tiempo REST lo ordena por `position`.
+  caído llega después de los que siguieron. Para que eso no deje un estado vencido, los avisos de
+  un producto (precio y stock) muestran siempre su último estado: la API descarta un aviso con una
+  `position` menor que la del último que repartió de ese tipo y SKU, y no lo guarda en el
+  historial, así que `resume` tampoco lo reenvía. No se pierde información porque cada aviso trae
+  valores completos (el precio vigente, el disponible), no diferencias. Por SKU la `position` sí
+  sigue el orden real, a diferencia del hecho 2: orders-inventory escribe cada cambio de un
+  producto con su fila bloqueada (lo fija `test_outbox_position.py`). Los eventos de una orden no
+  se descartan: son su línea de tiempo, y el panel los ordena por `position`.
 - Un paso más por evento (guardar y luego publicar), del orden de milisegundos.
 - Si anunciar falla una y otra vez, el mensaje vuelve sin ack y cuenta para el límite de entregas
   de la cola: al pasarlo termina en `.dead` aunque ya esté guardado. Devolverlo desde ahí es

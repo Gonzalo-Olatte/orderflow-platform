@@ -9,6 +9,13 @@ Hay tres clases de canal: el de una orden (sus eventos de ``ORDER_EVENTS``), el 
 los suscriptores de sus canales y recuerda los últimos en ``RecentEvents``: con ellos un cliente
 que se reconecta recupera lo que se perdió (``LiveHub.missed``). Todo ocurre en el mismo bucle de
 eventos, así que no necesita bloqueos.
+
+Los avisos de un producto (precio y stock) muestran su último estado: si llega uno con una
+``position`` menor que la del último que se repartió de ese tipo y SKU, se descarta (3.8.1). Pasa
+cuando MongoDB se cae y los reintentos del consumidor guardan, y anuncian, en otro orden. Por SKU
+la ``position`` sí sigue el orden real: orders-inventory escribe cada cambio de un producto con su
+fila bloqueada. Los eventos de una orden no se descartan nunca: son su línea de tiempo y el panel
+los ordena por ``position``.
 """
 
 import contextlib
@@ -145,9 +152,10 @@ class RecentEvents:
     """Los últimos ``capacity`` eventos que leyó la instancia, en el orden en que los leyó.
 
     Cada instancia lee todos los eventos de su propia cola, a la que RabbitMQ los entrega en el
-    orden en que el relay los publicó: el orden es el mismo en todas, y un ``event_id`` marca el
-    mismo punto en cualquiera de ellas. ``position`` no sirve de cursor: una transacción de
-    orders-inventory puede confirmarse después que otra con una posición mayor.
+    orden en que el consumidor los anunció (el orden en que los guardó): el orden es el mismo en
+    todas, y un ``event_id`` marca el mismo punto en cualquiera de ellas. ``position`` no sirve de
+    cursor: una transacción de orders-inventory puede confirmarse después que otra con una
+    posición mayor.
 
     Si la instancia deja de leer (RabbitMQ se cayó y su cola en vivo se borró), los eventos de ese
     intervalo no están; ``forget`` vacía el historial, para no responder nunca con un hueco.
@@ -206,6 +214,9 @@ class LiveHub:
         self._subscribers: dict[Channel, set[Subscriber]] = {}
         self.recent = RecentEvents(history)
         self._reading = False
+        # Última ``position`` repartida por (tipo, SKU) de los avisos de producto. Sobrevive a los
+        # cortes: una posición vieja sigue siendo vieja después de reconectar.
+        self._latest_position: dict[tuple[str, str], int] = {}
 
     @property
     def reading(self) -> bool:
@@ -244,8 +255,9 @@ class LiveHub:
     def publish(self, event: AuditEvent) -> int:
         """Lo recuerda y lo entrega a los suscriptores de sus canales; devuelve cuántas entregas
         hizo (un cliente suscrito a dos de sus canales lo recibe por cada uno). Una reentrega de
-        un evento que ya repartió no se entrega de nuevo."""
-        if not self.recent.append(event):
+        un evento que ya repartió no se entrega de nuevo, ni un aviso de producto más viejo que el
+        último repartido de su tipo y SKU (no entra al historial: ``resume`` tampoco lo reenvía)."""
+        if self._is_stale(event) or not self.recent.append(event):
             return 0
         delivered = 0
         for channel in channels_of(event):
@@ -255,6 +267,18 @@ class LiveHub:
                 subscriber.deliver(channel, event)
             delivered += len(recipients)
         return delivered
+
+    def _is_stale(self, event: AuditEvent) -> bool:
+        """Si es un aviso de producto con una ``position`` menor que la del último repartido de
+        su tipo y SKU; si no, anota su ``position`` como la última."""
+        if event.order_id is not None or event.position is None:
+            return False
+        key = (event.event_type, event.aggregate_id)
+        latest = self._latest_position.get(key)
+        if latest is not None and event.position < latest:
+            return True
+        self._latest_position[key] = event.position
+        return False
 
     def missed(
         self,
