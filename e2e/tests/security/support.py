@@ -35,7 +35,7 @@ RULES = {
         GROUP BY order_id HAVING COUNT(*) > 1""",
     "una orden pagada tiene su pago aceptado": """
         SELECT o.id, o.status FROM orders o
-        WHERE o.status IN ('AWAITING_DISPATCH', 'IN_DISPATCH', 'DELIVERED') AND NOT EXISTS (
+        WHERE o.status NOT IN ('PENDING_PAYMENT', 'CANCELLED') AND NOT EXISTS (
             SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.outcome = 'ACCEPTED')""",
     "se cobra exactamente el total de la orden": """
         SELECT p.order_id, p.amount, l.total FROM payments p JOIN (

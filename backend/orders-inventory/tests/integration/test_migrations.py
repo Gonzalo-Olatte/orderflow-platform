@@ -16,7 +16,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, CheckConstraint, Connection, Engine, create_engine, inspect, text
+from sqlalchemy import URL, Connection, Engine, create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 from orders_inventory.infrastructure.persistence.database import database_url
@@ -90,7 +90,7 @@ def test_upgrade_leaves_the_database_at_head(migrated):
     head = ScriptDirectory.from_config(alembic_config()).get_current_head()
     with migrated.connect() as connection:
         current = MigrationContext.configure(connection).get_current_revision()
-    assert current == head == "0003"
+    assert current == head == "0004"
 
 
 def test_upgrade_twice_is_a_no_op(migrated):
@@ -110,14 +110,18 @@ def test_migrated_schema_matches_the_model(migrated):
 
 @pytest.mark.parametrize("table", sorted(TABLES))
 def test_check_constraints_match_the_model(migrated, table):
-    """``compare_metadata`` no compara CHECK: se verifican por nombre."""
-    in_database = {check["name"] for check in inspect(migrated).get_check_constraints(table)}
-    in_model = {
-        constraint.name
-        for constraint in metadata.tables[table].constraints
-        if isinstance(constraint, CheckConstraint)
-    }
-    assert in_database == in_model
+    """``compare_metadata`` no compara CHECK: se comparan aquí, con la condición que entendió
+    PostgreSQL al crear el modelo en otro esquema."""
+    with migrated.begin() as connection:
+        connection.execute(text("CREATE SCHEMA modelo"))
+        metadata.create_all(connection.execution_options(schema_translate_map={None: "modelo"}))
+    inspector = inspect(migrated)
+
+    def checks(schema: str | None) -> dict[str | None, str]:
+        found = inspector.get_check_constraints(table, schema=schema)
+        return {check["name"]: check["sqltext"] for check in found}
+
+    assert checks(None) == checks("modelo")
 
 
 def test_downgrade_reverts_cleanly_and_upgrade_applies_again(migrated):
@@ -316,3 +320,23 @@ def test_outbox_numbers_events_in_insertion_order(migrated):
             text("SELECT event_type FROM outbox WHERE published_at IS NULL ORDER BY position")
         ).scalars()
         assert list(rows) == ["OrderCreated", "OrderPaid"]
+
+
+def test_downgrading_with_a_pending_return_changes_nothing(migrated):
+    """La versión anterior daría su stock por devuelto: primero hay que recibirla."""
+    with migrated.begin() as connection:
+        insert_order(
+            connection,
+            status="RETURN_PENDING",
+            payment_ref="WP-1",
+            courier="Starken",
+            tracking_number="ST-1",
+            retract_until="2026-12-31T00:00:00+00:00",
+        )
+
+    with pytest.raises(IntegrityError, match="ck_orders_valid_status"):
+        command.downgrade(alembic_config(), "0003")
+
+    with migrated.connect() as connection:
+        assert MigrationContext.configure(connection).get_current_revision() == "0004"
+        assert connection.scalar(text("SELECT status FROM orders")) == "RETURN_PENDING"

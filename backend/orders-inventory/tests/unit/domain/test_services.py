@@ -19,7 +19,6 @@ from orders_inventory.domain.errors import (
     InvalidOrderTransitionError,
     InvalidStockOperationError,
     ProductNotFoundError,
-    RetractPeriodExpiredError,
 )
 from orders_inventory.domain.events import StockAdjusted
 from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderStatus
@@ -30,8 +29,8 @@ from orders_inventory.domain.services import (
     dispatch_order,
     expire_order,
     place_order,
+    receive_return,
     reject_payment,
-    retract_order,
 )
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from tests.unit.domain.helpers import (
@@ -284,12 +283,13 @@ class TestDispatchOrder:
         assert all(product.pull_events() == [] for product in products.values())
 
 
-class TestRetractOrder:
+class TestReceiveReturn:
     def test_returns_the_units_to_the_warehouse(self):
         products = catalog()
         order = placed(OrderStatus.IN_DISPATCH, products)
         order.deliver(DELIVERED_AT, POLICY)
-        retract_order(order, products, DELIVERED_AT)
+        order.retract(DELIVERED_AT)
+        receive_return(order, products)
 
         assert order.status is OrderStatus.RETURNED
         assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
@@ -297,18 +297,19 @@ class TestRetractOrder:
         assert isinstance(mug_event, StockAdjusted)
         assert (mug_event.change, mug_event.on_hand) == (2, 5)
 
-    def test_expired_retract_returns_nothing(self):
+    @pytest.mark.parametrize("status", [OrderStatus.DELIVERED, OrderStatus.RETURNED])
+    def test_a_return_nobody_expects_changes_no_stock(self, status):
         products = catalog()
-        order = order_in(OrderStatus.DELIVERED, order_line("MUG-002", 2, "7.50"))
-        with pytest.raises(RetractPeriodExpiredError):
-            retract_order(order, products, DELIVERED_AT + timedelta(days=11))
+        order = order_in(status, order_line("MUG-002", 2, "7.50"))
+        with pytest.raises(InvalidOrderTransitionError):
+            receive_return(order, products)
         assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
 
     def test_missing_product_leaves_the_order_untouched(self):
-        order = order_in(OrderStatus.DELIVERED, order_line("GONE-1"))
+        order = order_in(OrderStatus.RETURN_PENDING, order_line("GONE-1"))
         with raises_exactly(ProductNotFoundError, "No existe el producto GONE-1"):
-            retract_order(order, catalog(), DELIVERED_AT)
-        assert order.status is OrderStatus.DELIVERED
+            receive_return(order, catalog())
+        assert order.status is OrderStatus.RETURN_PENDING
 
 
 CART_EXPIRES_AT = NOW + timedelta(hours=2)

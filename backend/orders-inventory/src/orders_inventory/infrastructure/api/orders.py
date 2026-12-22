@@ -1,5 +1,5 @@
 """Rutas de las órdenes: crear (con ``Idempotency-Key``), consultar, cancelar y su ciclo de
-vida (pago, despacho, entrega y retracto)."""
+vida (pago, despacho, entrega, retracto y devolución)."""
 
 from typing import Annotated
 
@@ -178,8 +178,22 @@ def deliver_order(order_id: str, uow: Uow, tenant: CurrentTenant) -> orders.Orde
     "/{order_id}/retract", response_model=OrderOut, responses=error_responses(404, 409, 422)
 )
 def retract_order(order_id: str, uow: Uow) -> orders.OrderView:
-    """Acepta el retracto (RETURNED): reingresa las unidades y pide el reembolso.
+    """Acepta el retracto (RETURN_PENDING) y pide el reembolso; el stock no cambia.
 
-    409 si el plazo de retracto terminó o la orden no está entregada.
+    Las unidades vuelven al recibir el producto, con `POST /orders/{id}/receive-return`. 409 si
+    el plazo de retracto terminó o la orden no está entregada.
     """
     return orders.retract_order(uow, order_id)
+
+
+@router.post(
+    "/{order_id}/receive-return",
+    response_model=OrderOut,
+    responses=error_responses(404, 409, 422),
+)
+def receive_return(order_id: str, uow: Uow) -> orders.OrderView:
+    """El producto devuelto llegó a la bodega (RETURNED): sus unidades vuelven al stock.
+
+    409 si la orden no espera una devolución o si ya se recibió.
+    """
+    return orders.receive_return(uow, order_id)

@@ -497,7 +497,8 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
 | `AWAITING_DISPATCH` | Pagada; espera el despacho                   | Reservado            |
 | `IN_DISPATCH`       | Entregada al courier                         | Descontado           |
 | `DELIVERED`         | Recibida; corre el plazo de retracto         | Descontado           |
-| `RETURNED`          | Devuelta por derecho a retracto              | Reingresado          |
+| `RETURN_PENDING`    | Retracto aceptado; el cliente debe devolver el producto | Descontado |
+| `RETURNED`          | La devolución llegó a la bodega              | Reingresado          |
 | `CANCELLED`         | Pago rechazado o vencido, cliente o tienda   | Liberado             |
 
 - **Pago:** antes de cobrar, la orden toma el pago (`begin_payment`): solo si espera el pago, antes
@@ -515,6 +516,10 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
   cuando no se envió la confirmación escrita del art. 12 A) y la zona horaria legal del tenant;
   para empresas chilenas es `America/Santiago`, incluidos sus cambios de horario. El retracto se
   acepta mientras `now < retract_until`, que se guarda en UTC.
+- **Devolución:** aceptar el retracto pide el reembolso y deja la orden en `RETURN_PENDING`. El stock
+  no cambia, porque el cliente todavía tiene el producto. Las unidades vuelven una sola vez, cuando
+  la bodega registra que lo recibió. Si alguna no se puede volver a vender, se descuenta con un
+  ajuste de stock.
 
 ### Rutas del ciclo de vida y pasarela simulada
 
@@ -525,7 +530,8 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
 | `POST /orders/{id}/payment`        | `{"token"}`: toma el pago, lo cobra y registra el resultado |
 | `POST /orders/{id}/dispatch`       | `{"courier", "tracking_number"}`: pasa a `IN_DISPATCH`; 422 si el tenant no usa ese courier |
 | `POST /orders/{id}/deliver`        | Pasa a `DELIVERED` y fija `retract_until` según `OrderPolicy`  |
-| `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURNED`); fuera de plazo, 409    |
+| `POST /orders/{id}/retract`        | Retracto dentro del plazo (`RETURN_PENDING`) y reembolso; fuera de plazo, 409 |
+| `POST /orders/{id}/receive-return` | La devolución llegó a la bodega (`RETURNED`): reingresa las unidades; 409 si no se esperaba |
 
 El pago pasa por el puerto `PaymentGateway` (`application/ports.py`), con los pasos *create* y
 *commit* de Webpay. En desarrollo lo implementa `SimulatedWebpay`
@@ -713,5 +719,6 @@ function Show-Events($id) {
    ```
 
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,
-`OrderDelivered`, `OrderReturned`, `RefundRequested` y `StockAdjusted` (cada cambio de existencias:
-ingreso, retiro, despacho y reingreso por retracto).
+`OrderDelivered`, `OrderRetracted`, `OrderReturned`, `RefundRequested` y `StockAdjusted` (cada
+cambio de existencias: ingreso, retiro, despacho y reingreso por devolución). audit-catalog aparta en
+`.dead` los tipos que no conoce: su consumidor se despliega antes que el relay.

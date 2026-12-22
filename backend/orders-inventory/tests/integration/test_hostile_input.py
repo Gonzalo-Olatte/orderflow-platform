@@ -176,6 +176,7 @@ PATHS = (
     ("GET", "/orders/{bad}"),
     ("POST", "/orders/{bad}/deliver"),
     ("POST", "/orders/{bad}/retract"),
+    ("POST", "/orders/{bad}/receive-return"),
     ("POST", "/orders/{bad}/payment-transactions"),
     ("GET", "/tenants/{bad}"),
     ("GET", "/carts/{bad}"),

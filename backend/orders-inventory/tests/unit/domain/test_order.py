@@ -18,6 +18,7 @@ from orders_inventory.domain.events import (
     OrderDispatched,
     OrderLineSnapshot,
     OrderPaid,
+    OrderRetracted,
     OrderReturned,
     RefundRequested,
 )
@@ -57,6 +58,7 @@ PAID_STATUSES = [
     OrderStatus.AWAITING_DISPATCH,
     OrderStatus.IN_DISPATCH,
     OrderStatus.DELIVERED,
+    OrderStatus.RETURN_PENDING,
     OrderStatus.RETURNED,
 ]
 
@@ -346,6 +348,10 @@ class TestOrderRehydration:
                 "la referencia de pago, el despacho, el plazo de retracto",
             ),
             (
+                OrderStatus.RETURN_PENDING,
+                "la referencia de pago, el despacho, el plazo de retracto",
+            ),
+            (
                 OrderStatus.RETURNED,
                 "la referencia de pago, el despacho, el plazo de retracto",
             ),
@@ -386,6 +392,7 @@ class TestHoldsStock:
             (OrderStatus.AWAITING_DISPATCH, True),
             (OrderStatus.IN_DISPATCH, False),
             (OrderStatus.DELIVERED, False),
+            (OrderStatus.RETURN_PENDING, False),
             (OrderStatus.RETURNED, False),
             (OrderStatus.CANCELLED, False),
         ],
@@ -721,13 +728,10 @@ class TestRetract:
         )
         order.retract(RETRACT_UNTIL - timedelta(microseconds=1))
 
-        assert order.status is OrderStatus.RETURNED
-        returned, refunded = order.pull_events()
-        assert isinstance(returned, OrderReturned)
-        assert (returned.order_id, returned.currency) == (str(ORDER_ID), "CLP")
-        assert returned.returned == (
-            OrderLineSnapshot(sku="TSH-001", quantity=2, unit_price="19990"),
-        )
+        assert order.status is OrderStatus.RETURN_PENDING
+        retracted, refunded = order.pull_events()
+        assert isinstance(retracted, OrderRetracted)
+        assert retracted.order_id == str(ORDER_ID)
         assert isinstance(refunded, RefundRequested)
         assert refund_fields(refunded) == (str(ORDER_ID), PAYMENT_REF, "39980", "CLP", "RETRACT")
 
@@ -761,6 +765,22 @@ class TestRetract:
             order_in(OrderStatus.DELIVERED).retract(NAIVE)
 
 
+class TestReceiveReturn:
+    def test_closes_the_return_without_asking_for_another_refund(self):
+        order = order_in(
+            OrderStatus.RETURN_PENDING, order_line(quantity=2, price="19990", currency="CLP")
+        )
+        order.receive_return()
+
+        assert order.status is OrderStatus.RETURNED
+        (returned,) = order.pull_events()
+        assert isinstance(returned, OrderReturned)
+        assert (returned.order_id, returned.currency) == (str(ORDER_ID), "CLP")
+        assert returned.returned == (
+            OrderLineSnapshot(sku="TSH-001", quantity=2, unit_price="19990"),
+        )
+
+
 def _transition(target: str) -> str:
     return f"no puede pasar de {{status}} a {target}"
 
@@ -786,6 +806,11 @@ ACTIONS: dict[str, tuple[Callable[[Order], object], OrderStatus, str]] = {
         OrderStatus.DELIVERED,
         "está {status}: no se puede aceptar un retracto",
     ),
+    "recibir": (
+        lambda order: order.receive_return(),
+        OrderStatus.RETURN_PENDING,
+        _transition("RETURNED"),
+    ),
 }
 REJECTED = [
     pytest.param(action, status, id=f"{action}-{status}")
@@ -807,7 +832,13 @@ class TestTransitionMatrix:
         assert order.pull_events() == []
 
     @pytest.mark.parametrize(
-        "status", [OrderStatus.IN_DISPATCH, OrderStatus.DELIVERED, OrderStatus.RETURNED]
+        "status",
+        [
+            OrderStatus.IN_DISPATCH,
+            OrderStatus.DELIVERED,
+            OrderStatus.RETURN_PENDING,
+            OrderStatus.RETURNED,
+        ],
     )
     def test_cannot_cancel_once_dispatched(self, status):
         order = order_in(status)
@@ -831,13 +862,15 @@ class TestTransitionMatrix:
         order.dispatch(SHIPMENT, POLICY)
         order.deliver(DELIVERED_AT, POLICY)
         order.retract(DELIVERED_AT)
+        order.receive_return()
         assert [type(event).__name__ for event in order.pull_events()] == [
             "OrderCreated",
             "OrderPaid",
             "OrderDispatched",
             "OrderDelivered",
-            "OrderReturned",
+            "OrderRetracted",
             "RefundRequested",
+            "OrderReturned",
         ]
 
 
