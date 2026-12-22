@@ -504,7 +504,8 @@ restablece: así simula cada caída sin detener los contenedores, que pueden est
 en su propia base, `audit_catalog_verificacion_` más un sufijo único, que borra al terminar, también
 si falla un paso: se pueden correr varios recorridos a la vez. Solo queda, para borrarla a mano, si
 el proceso se corta a la fuerza o MongoDB no responde al final. Cada paso muestra la respuesta y si
-era la esperada (al volver MongoDB compara también el cuerpo con el de antes de la caída); termina con `Todo como se esperaba.` o con código 1:
+era la esperada (al volver MongoDB compara también el cuerpo con el de antes de la caída); termina
+con `Todo como se esperaba.` o con código 1:
 
 ```text
 [OK ] Crear el producto con sus atributos: 201 (esperado 201)
@@ -700,8 +701,9 @@ cd backend/audit-catalog; uv run --env-file ../../.env python -m scripts.verify_
 Trabaja en su propia base (`audit_catalog_verificacion_…`) y su propio exchange
 (`orderflow.events.verificacion.…`), ambos con un sufijo único, así que sus eventos de prueba no
 llegan a la auditoría real ni a otro recorrido; borra ambos al terminar, con las mismas salvedades
-que el recorrido del catálogo. La API se conecta a MongoDB y RabbitMQ a través de proxys TCP que el recorrido corta y restablece, y usa un
-heartbeat de 3 s para no esperar los 45 s reales. Termina con `Todo como se esperaba.` o con código 1:
+que el recorrido del catálogo. La API se conecta a MongoDB y RabbitMQ a través de proxys TCP que el
+recorrido corta y restablece, y usa un heartbeat de 3 s para no esperar los 45 s reales. Termina con
+`Todo como se esperaba.` o con código 1:
 
 ```text
 == Dos instancias ==
