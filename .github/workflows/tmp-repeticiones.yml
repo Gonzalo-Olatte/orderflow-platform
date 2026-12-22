@@ -1,0 +1,50 @@
+name: Repeticiones (temporal)
+
+on:
+  push:
+    branches: [fix/1dffe4jfe8w-proxy-resiste-cortes]
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    name: ${{ matrix.name }} · tanda ${{ matrix.batch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        batch: [1, 2, 3, 4]
+        name: [caidas, e2e]
+        include:
+          - name: caidas
+            dir: backend/audit-catalog
+            args: --no-cov --count 5 tests/integration/test_proxy.py tests/integration/test_api_outage.py tests/integration/test_consumer.py tests/integration/test_live.py tests/integration/test_live_scaling.py
+          - name: e2e
+            dir: e2e
+            args: -m e2e --count 5 -k timeline
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+      - name: Infraestructura
+        run: |
+          cp .env.example .env
+          for attempt in 1 2 3 4 5; do
+            docker compose pull --quiet && break
+            sleep $((attempt * 20))
+          done
+          docker compose up -d --wait
+      - name: Repetir
+        working-directory: ${{ matrix.dir }}
+        env:
+          ARGS: ${{ matrix.args }}
+        run: |
+          set -a; . "$GITHUB_WORKSPACE/.env"; set +a
+          # shellcheck disable=SC2086
+          uv run --with pytest-repeat pytest $ARGS
