@@ -2,9 +2,10 @@
 
 Levanta la API de audit-catalog en un puerto libre, dentro de este mismo proceso, conectada a
 MongoDB y RabbitMQ a través de dos proxys TCP que se pueden cortar: así simula la caída de cada
-servicio sin detener sus contenedores. Usa su propia base, ``<MONGO_DB>_verificacion``, y su
-propio exchange, ``<RABBITMQ_EXCHANGE>.verificacion``: los eventos de prueba no llegan a la
-auditoría real. Borra ambos al terminar.
+servicio sin detener sus contenedores. Cada recorrido usa su propia base,
+``<MONGO_DB>_verificacion_<sufijo único>``, y su propio exchange,
+``<RABBITMQ_EXCHANGE>.verificacion.<sufijo único>``: los eventos de prueba no llegan a la auditoría
+real ni a otro recorrido. Borra ambos al terminar, también si falla un paso.
 
 Levanta dos instancias de la API (cada una con su cola en vivo) para mostrar que ambas reciben
 todos los eventos y que un cliente reanuda en otra instancia lo que se perdió.
@@ -394,49 +395,52 @@ def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker
 
 def main() -> int:
     mongo_config, broker_config = mongo_settings(), rabbitmq_settings()
-    database = f"{mongo_config.database}_verificacion"
-    exchange = f"{broker_config.exchange}.verificacion"
+    suffix = uuid.uuid4().hex[:12]
+    database = f"{mongo_config.database}_verificacion_{suffix}"
+    exchange = f"{broker_config.exchange}.verificacion.{suffix}"
     publisher = Publisher(RabbitMqSettings(**{**_fields(broker_config), "exchange": exchange}))
-    with create_client(mongo_config) as client:
-        client.drop_database(database)
-        store = MongoEventStore(client, database)
-        store.prepare()
-        store.add(
-            AuditEvent(
-                event_id=uuid.uuid4(),
-                event_type="OrderCreated",
-                event_version=1,
-                aggregate_id=ORDER,
-                occurred_at=datetime.now(UTC),
-                position=None,
-                payload={},
-                correlation_id="verificacion",
-            ),
-            datetime.now(UTC),
-        )
-    with (
-        TcpProxy(mongo_config.host, mongo_config.port) as mongo,
-        TcpProxy(broker_config.host, broker_config.port) as broker,
-    ):
-        os.environ.update(
-            {
-                "MONGO_HOST": "127.0.0.1",
-                "MONGO_PORT": str(mongo.port),
-                "MONGO_DB": database,
-                "RABBITMQ_HOST": "127.0.0.1",
-                "RABBITMQ_PORT": str(broker.port),
-                "RABBITMQ_EXCHANGE": exchange,
-            }
-        )
-        with serving() as port, serving() as other:
-            url, other_url = f"ws://127.0.0.1:{port}/ws", f"ws://127.0.0.1:{other}/ws"
-            print(f"API de audit-catalog en {url} y {other_url}")
-            print(f"(base {database}, exchange {exchange})")
-            result = scenario(url, other_url, publisher, mongo, broker)
-    publisher.delete_exchange()
-    with create_client(mongo_config) as client:
-        client.drop_database(database)
-    return result
+    try:
+        with create_client(mongo_config) as client:
+            store = MongoEventStore(client, database)
+            store.prepare()
+            store.add(
+                AuditEvent(
+                    event_id=uuid.uuid4(),
+                    event_type="OrderCreated",
+                    event_version=1,
+                    aggregate_id=ORDER,
+                    occurred_at=datetime.now(UTC),
+                    position=None,
+                    payload={},
+                    correlation_id="verificacion",
+                ),
+                datetime.now(UTC),
+            )
+        with (
+            TcpProxy(mongo_config.host, mongo_config.port) as mongo,
+            TcpProxy(broker_config.host, broker_config.port) as broker,
+        ):
+            os.environ.update(
+                {
+                    "MONGO_HOST": "127.0.0.1",
+                    "MONGO_PORT": str(mongo.port),
+                    "MONGO_DB": database,
+                    "RABBITMQ_HOST": "127.0.0.1",
+                    "RABBITMQ_PORT": str(broker.port),
+                    "RABBITMQ_EXCHANGE": exchange,
+                }
+            )
+            with serving() as port, serving() as other:
+                url, other_url = f"ws://127.0.0.1:{port}/ws", f"ws://127.0.0.1:{other}/ws"
+                print(f"API de audit-catalog en {url} y {other_url}")
+                print(f"(base {database}, exchange {exchange})")
+                return scenario(url, other_url, publisher, mongo, broker)
+    finally:
+        try:
+            with create_client(mongo_config) as client:
+                client.drop_database(database)
+        finally:
+            publisher.delete_exchange()
 
 
 def _fields(settings: RabbitMqSettings) -> dict[str, Any]:

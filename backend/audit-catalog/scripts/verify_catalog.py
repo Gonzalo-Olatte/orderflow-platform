@@ -2,8 +2,9 @@
 
 Levanta la API de audit-catalog en un puerto libre, dentro de este mismo proceso, conectada a
 MongoDB y RabbitMQ a través de dos proxys TCP que se pueden cortar: así simula la caída de cada
-servicio sin detener sus contenedores (que pueden estar usando otros procesos). Usa su propia
-base, ``<MONGO_DB>_verificacion``, que borra al empezar y al terminar.
+servicio sin detener sus contenedores (que pueden estar usando otros procesos). Cada recorrido usa
+su propia base, ``<MONGO_DB>_verificacion_<sufijo único>``, y la borra al terminar, también si
+falla un paso.
 
 Cada paso muestra lo que respondió la API y si era lo esperado; termina con código 1 si alguno no
 lo fue. Se ejecuta desde ``backend/audit-catalog`` con
@@ -19,6 +20,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -215,29 +217,28 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
 
 def main(scenario: Callable[[Api, TcpProxy, TcpProxy], int] = scenario) -> int:
     mongo_config, broker_config = mongo_settings(), rabbitmq_settings()
-    database = f"{mongo_config.database}_verificacion"
-    with create_client(mongo_config) as client:
-        client.drop_database(database)
-    with (
-        TcpProxy(mongo_config.host, mongo_config.port) as mongo,
-        TcpProxy(broker_config.host, broker_config.port) as broker,
-    ):
-        os.environ.update(
-            {
-                "MONGO_HOST": "127.0.0.1",
-                "MONGO_PORT": str(mongo.port),
-                "MONGO_DB": database,
-                "RABBITMQ_HOST": "127.0.0.1",
-                "RABBITMQ_PORT": str(broker.port),
-            }
-        )
-        with serving() as port:
-            api = Api(port)
-            print(f"API de audit-catalog en {api.base} (base {database})")
-            result = scenario(api, mongo, broker)
-    with create_client(mongo_config) as client:
-        client.drop_database(database)
-    return result
+    database = f"{mongo_config.database}_verificacion_{uuid.uuid4().hex[:12]}"
+    try:
+        with (
+            TcpProxy(mongo_config.host, mongo_config.port) as mongo,
+            TcpProxy(broker_config.host, broker_config.port) as broker,
+        ):
+            os.environ.update(
+                {
+                    "MONGO_HOST": "127.0.0.1",
+                    "MONGO_PORT": str(mongo.port),
+                    "MONGO_DB": database,
+                    "RABBITMQ_HOST": "127.0.0.1",
+                    "RABBITMQ_PORT": str(broker.port),
+                }
+            )
+            with serving() as port:
+                api = Api(port)
+                print(f"API de audit-catalog en {api.base} (base {database})")
+                return scenario(api, mongo, broker)
+    finally:
+        with create_client(mongo_config) as client:
+            client.drop_database(database)
 
 
 if __name__ == "__main__":
