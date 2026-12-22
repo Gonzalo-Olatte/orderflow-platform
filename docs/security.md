@@ -19,7 +19,7 @@ Requiere Docker y uv. En Windows se ejecuta en Git Bash.
 | `code` | Análisis estático de seguridad del código Python (reglas `S` de Ruff, también en `make lint`). | Cualquier hallazgo sin una excepción explicada en la línea. |
 | `secrets` | Credenciales en todo el historial de Git (Gitleaks). | Cualquier credencial. |
 | `workflows` | Configuración de GitHub Actions (zizmor). | Hallazgo medio o mayor. |
-| `images` | Imágenes de `docker-compose.yml` (Trivy). | No falla: informa. Su corrección depende de cada fabricante (ver [Excepciones](#excepciones-aceptadas)). |
+| `images` | Imágenes de `docker-compose.yml` (Trivy). | No falla por vulnerabilidades: informa. Si no pudo analizar una imagen falla, salvo en un PR, donde avisa. Su corrección depende de cada fabricante (ver [Excepciones](#excepciones-aceptadas)). |
 | `attacks` | Ataques a los procesos reales de ambos servicios: `e2e/tests/security/`. | Cualquier prueba que no pase. |
 
 Los ataques son cuatro grupos:
@@ -75,9 +75,9 @@ local con esa semilla.
 | API1 Autorización a nivel de objeto | Pendiente | Aún no hay usuarios ni sesión: quien conoce un id accede a él. [Tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
 | API2 Autenticación | Pendiente | [Tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
 | API3 Autorización a nivel de propiedad | Cubierta en la entrada | Un campo no admitido da 422: [`test_unknown_fields_are_rejected_by_name`](../backend/orders-inventory/tests/unit/infrastructure/api/test_request_limits.py), [`test_price_and_quantity_cannot_be_altered`](../e2e/tests/security/test_business_abuse.py). Quién puede ver cada campo depende de la [tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
-| API4 Consumo de recursos sin límite | Parcial | Topes de cuerpo, líneas, página y mensaje: [`test_resource_limits.py`](../e2e/tests/security/test_resource_limits.py). Sin límite de peticiones por cliente (ver [Riesgos abiertos](#riesgos-abiertos)). |
+| API4 Consumo de recursos sin límite | Parcial | Topes de cuerpo, líneas, página y mensaje: [`test_resource_limits.py`](../e2e/tests/security/test_resource_limits.py). En el backlog: [límites por cliente](https://app.clickup.com/t/1dffe4jfc2t) y [paginación de productos](https://app.clickup.com/t/1dffe4jfc2v). |
 | API5 Autorización a nivel de función | Pendiente | No hay roles: cualquiera puede ajustar stock o políticas. [Tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
-| API6 Flujos de negocio sensibles | Parcial | Sobreventa, doble cobro y devoluciones repetidas: [`test_business_abuse.py`](../e2e/tests/security/test_business_abuse.py). Acaparar stock sin pagar sigue abierto. |
+| API6 Flujos de negocio sensibles | Parcial | Sobreventa, doble cobro y devoluciones repetidas: [`test_business_abuse.py`](../e2e/tests/security/test_business_abuse.py). En el backlog: [órdenes sin pagar que retienen stock](https://app.clickup.com/t/1dffe4jfc2u). |
 | API7 SSRF | No aplica | Ningún servicio pide una URL que entregue el cliente. Las de la marca solo se guardan y las muestra el navegador. |
 | API8 Configuración insegura | Cubierta | Errores sin datos internos: [`test_api_fuzz.py`](../e2e/tests/security/test_api_fuzz.py); `workflows`, `secrets` e `images`; puertos solo en `127.0.0.1`. Las APIs no se publican todavía. |
 | API9 Inventario de APIs | Cubierta | Lo publicado es lo documentado: el fuzzing recorre todo `/openapi.json` y falla ante una respuesta no declarada: [`test_api_fuzz.py`](../e2e/tests/security/test_api_fuzz.py). |
@@ -93,9 +93,8 @@ local con esa semilla.
 
 - **Sin autenticación ni roles.** Los servicios no deben exponerse a Internet hasta la
   [tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr).
-- **Sin límite de peticiones, carritos, transacciones de pago ni conexiones en vivo por cliente.**
-  Requiere identificar al cliente, y suele resolverse en la puerta de enlace.
-- **Reservar stock sin pagar.** Una orden impaga retiene sus unidades hasta que vence
-  (`payment_window_minutes`); muchas órdenes pueden retener todo.
-- **`GET /products` no tiene paginación**: su respuesta crece con el catálogo.
-- **La pasarela simulada aprueba cualquier pago.** Es solo para desarrollo y demostración.
+- **Sin límites de uso por cliente**: [tarea](https://app.clickup.com/t/1dffe4jfc2t).
+- **Órdenes sin pagar que retienen stock** hasta que vencen: [tarea](https://app.clickup.com/t/1dffe4jfc2u).
+- **Lista de productos sin paginación**: [tarea](https://app.clickup.com/t/1dffe4jfc2v).
+- **Hallazgos bajos** pendientes: [tarea](https://app.clickup.com/t/1dffe4jfc2w).
+- **La pasarela es simulada**, solo para desarrollo y demostración.

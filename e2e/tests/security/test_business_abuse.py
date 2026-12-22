@@ -164,6 +164,17 @@ def test_paying_and_cancelling_at_once_leaves_one_outcome(shop: Shop) -> None:
         assert (shop.status(order_id), shop.accepted_payments(order_id)) == expected[
             (paid, cancelled)
         ]
+        assert shop.refunds(order_id) == ((paid, cancelled) == (200, 200))
+
+
+def test_cancelling_a_paid_order_refunds_it_once(shop: Shop) -> None:
+    order_id = shop.paid(shop.product(stock=1))
+
+    replies = at_once(8, lambda _: shop.cancel(order_id))
+
+    assert statuses(replies) == {200: 1, 409: 7}
+    assert (shop.status(order_id), shop.accepted_payments(order_id)) == ("CANCELLED", 1)
+    assert shop.refunds(order_id) == 1
 
 
 def test_returning_an_order_many_times_restocks_once(shop: Shop) -> None:

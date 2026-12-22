@@ -50,7 +50,7 @@ def test_a_huge_body_is_rejected_before_reading_it_whole(
 
 @pytest.mark.parametrize(
     ("service", "path", "limit"),
-    [("orders_url", "/products", 64 * 1024), ("audit_url", "/catalog/products", MEGABYTE)],
+    [("orders_url", "/products", 64 * 1024), ("audit_url", "/catalog/products", 6 * MEGABYTE)],
 )
 def test_one_byte_over_the_limit_answers_413(
     stack: Stack, service: str, path: str, limit: int

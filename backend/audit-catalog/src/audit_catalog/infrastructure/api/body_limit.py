@@ -4,7 +4,8 @@ Sin él, el servidor guarda en memoria el cuerpo completo antes de validarlo: un
 enormes bastarían para agotarla. Lee el cuerpo hasta ``MAX_BODY_BYTES`` y, si no terminó, responde
 413 sin leer el resto; cuenta los bytes recibidos porque ``Content-Length`` puede faltar.
 
-Un producto con sus 50 atributos llenos ocupa cerca de 500 KB.
+El mayor producto válido ocupa casi 6 MB: 50 atributos de 20 textos de 500 emojis, si el cliente
+los escapa (``\\ud83d\\ude00``, como hace ``json.dumps``). El tope lo deja pasar.
 """
 
 from starlette.responses import JSONResponse
@@ -12,7 +13,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from audit_catalog.infrastructure.api.errors import ErrorResponse
 
-MAX_BODY_BYTES = 1024 * 1024
+MAX_BODY_BYTES = 6 * 1024 * 1024
 
 
 class BodyLimitMiddleware:

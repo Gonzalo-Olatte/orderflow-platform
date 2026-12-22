@@ -9,6 +9,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
+from audit_catalog.domain.catalog import (
+    MAX_ATTRIBUTES,
+    MAX_LIST_ITEMS,
+    MAX_NAME_LENGTH,
+    MAX_TEXT_LENGTH,
+)
 from audit_catalog.infrastructure.api.app import create_app
 from audit_catalog.infrastructure.api.body_limit import MAX_BODY_BYTES, BodyLimitMiddleware
 from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore, idle_feed
@@ -85,6 +91,20 @@ def test_the_limit_of_the_service_is_documented_and_logged(client, caplog):
     ]
     for operation in operations:
         assert ("413" in operation["responses"]) == ("requestBody" in operation)
+
+
+def test_the_largest_valid_product_fits(client):
+    texts = [f"{'😀' * (MAX_TEXT_LENGTH - 2)}{index:02}" for index in range(MAX_LIST_ITEMS)]
+    names = [f"{index:02}".rjust(MAX_NAME_LENGTH, "a") for index in range(MAX_ATTRIBUTES)]
+    product = {"sku": "A" * 32, "attributes": dict.fromkeys(names, texts)}
+
+    # Escapado, como lo envían muchos clientes: es la forma que más ocupa.
+    response = client.post(
+        "/catalog/products",
+        content=json.dumps(product),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 201
 
 
 @pytest.mark.parametrize(

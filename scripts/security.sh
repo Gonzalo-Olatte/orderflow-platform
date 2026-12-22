@@ -56,11 +56,20 @@ scan_workflows() {
 }
 
 scan_images() {
-  local image status=0
+  # En un PR, que Docker Hub o la base de Trivy rechacen la descarga es un aviso; fuera de él, falla.
+  local image attempt scanned status=0
   for image in $(sed -n 's/^ *image: *//p' docker-compose.yml); do
-    docker run --rm -v orderflow-trivy-cache:/root/.cache/trivy "$TRIVY" \
-      image --image-src remote --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-      --table-mode summary "$image" || { echo "Trivy no pudo analizar $image"; status=1; }
+    scanned=0
+    for attempt in 1 2 3; do
+      docker run --rm -v orderflow-trivy-cache:/root/.cache/trivy "$TRIVY" \
+        image --image-src remote --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+        --table-mode summary "$image" && scanned=1 && break
+      sleep $((attempt * 5))
+    done
+    if [ $scanned = 0 ]; then
+      echo "AVISO: Trivy no pudo analizar $image"
+      [ "${GITHUB_EVENT_NAME:-}" = pull_request ] || status=1
+    fi
   done
   return $status
 }

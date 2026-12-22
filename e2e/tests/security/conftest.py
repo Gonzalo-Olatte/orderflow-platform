@@ -32,6 +32,7 @@ CATEGORIES = {
     "test_resource_limits": "Consumo de recursos",
 }
 _results: dict[str, Counter[str]] = {}
+_saved: set[str] = set()
 
 
 def _chosen_seed() -> int:
@@ -137,7 +138,12 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         REPORT.mkdir(exist_ok=True)
         name = "".join(c if c.isalnum() or c in "-_" else "_" for c in report.nodeid)[-150:]
         text = f"semilla={FUZZ_SEED} ejemplos={FUZZ_EXAMPLES}\n\n{report.longreprtext}\n"
-        (REPORT / f"{name}.txt").write_text(text, encoding="utf-8", errors="replace")
+        # Los subtests de una prueba comparten nombre: la primera falla reemplaza el archivo de la
+        # corrida anterior y las demás se agregan.
+        mode = "a" if name in _saved else "w"
+        _saved.add(name)
+        with (REPORT / f"{name}.txt").open(mode, encoding="utf-8", errors="replace") as file:
+            file.write(text)
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:

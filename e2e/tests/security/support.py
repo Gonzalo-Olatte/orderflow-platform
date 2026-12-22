@@ -139,6 +139,13 @@ class Shop:
         assert row is not None
         return int(row[0])
 
+    def refunds(self, order_id: str) -> int:
+        query = "SELECT COUNT(*) FROM outbox WHERE aggregate_id = %s AND event_type = %s"
+        with psycopg.connect(self.conninfo) as connection:
+            row = connection.execute(query, (order_id, "RefundRequested")).fetchone()
+        assert row is not None
+        return int(row[0])
+
     def let_payment_window_pass(self, order_id: str) -> None:
         """Adelanta el plazo de pago en la base: esperar el real tomaría un minuto."""
         with psycopg.connect(self.conninfo) as connection:
