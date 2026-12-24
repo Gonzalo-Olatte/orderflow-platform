@@ -28,6 +28,8 @@ ORDERS_ROOT = REPO_ROOT / "backend" / "orders-inventory"
 AUDIT_ROOT = REPO_ROOT / "backend" / "audit-catalog"
 STARTUP_SECONDS = 60
 LOG_TAIL_LINES = 40
+PANEL_ORIGIN = "http://localhost:4200"
+"""El origen del panel, el único permitido en las APIs de prueba."""
 
 # La API toma su puerto, lo conserva y lo informa en la primera línea de su salida: elegirlo antes
 # desde la prueba dejaría un lapso en que otro programa podría ocuparlo.

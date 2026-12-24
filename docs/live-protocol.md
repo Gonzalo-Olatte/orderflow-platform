@@ -10,6 +10,21 @@ El WebSocket **solo avisa**: los comandos que cambian datos (crear, pagar, despa
 `Idempotency-Key`. El checkout sigue siendo la garantía (revalida precio y stock): los avisos del
 carrito evitan que el cliente se entere recién al pagar.
 
+## Orígenes permitidos
+
+El navegador informa en la cabecera `Origin` qué página abre la conexión. Si no está en
+`ALLOWED_ORIGINS` (la misma lista que usan las dos APIs), el servidor responde **403** al handshake y
+nunca acepta la conexión: ningún mensaje llega a enviarse. La comparación es exacta, con esquema, host
+y puerto. Con la lista vacía no entra ninguna página.
+
+Una conexión **sin** `Origin` se acepta: los navegadores siempre la envían, así que quien no la trae es
+un script o un servicio. Un cliente así también podría inventarla: esto protege a los usuarios de
+páginas ajenas y no reemplaza la autenticación, pendiente en la
+[tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr).
+
+El navegador no le dice al panel por qué falló el handshake: ve un cierre `1006` y sigue reintentando.
+El motivo está en el log `live.connection.rejected`, con el origen recibido.
+
 ## Formato
 
 Cada mensaje es un objeto JSON en un frame de **texto** (máximo 12 288 bytes: cabe un `resume`

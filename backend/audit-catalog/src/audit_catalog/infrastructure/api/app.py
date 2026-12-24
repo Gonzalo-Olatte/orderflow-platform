@@ -25,6 +25,7 @@ from audit_catalog.infrastructure.api.health import (
     mongodb_check,
     rabbitmq_check,
 )
+from audit_catalog.infrastructure.api.origins import allow_browsers, allowed_origins
 from audit_catalog.infrastructure.api.timeline import register_timeline
 from audit_catalog.infrastructure.live.feed import LiveFeed, rabbitmq_feed
 from audit_catalog.infrastructure.live.websocket import LiveSettings, register_live
@@ -66,6 +67,7 @@ def create_app(
     feed: LiveFeed | None = None,
     live: LiveSettings | None = None,
     brands: BrandRepository | None = None,
+    origins: frozenset[str] | None = None,
 ) -> FastAPI:
     """Arma la aplicación con logs JSON y el registro de cada petición HTTP.
 
@@ -76,6 +78,9 @@ def create_app(
 
     Mientras la aplicación está arriba, ``feed`` lee los eventos que reparte ``/ws``; si RabbitMQ
     no responde, vuelve a intentarlo con una espera creciente (logs ``live.feed.*``).
+
+    ``origins`` son los orígenes desde los que un navegador puede usar la API y abrir ``/ws``; por
+    defecto, los de ``ALLOWED_ORIGINS``.
     """
     configure_logging()
     client = None
@@ -96,6 +101,7 @@ def create_app(
     if feed is None:
         feed = rabbitmq_feed(rabbitmq_settings())
     dependencies, follow = checks, feed
+    origins = allowed_origins() if origins is None else origins
     live = live or LiveSettings()
     hub = LiveHub(live.history)
 
@@ -132,12 +138,13 @@ def create_app(
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(
         RequestLoggingMiddleware
-    )  # el último es el de afuera: registra también los 413
+    )  # queda afuera del anterior: registra también los 413
+    allow_browsers(app, origins)
     register_error_handlers(app)
     register_timeline(app, events)
     register_catalog(app, catalog)
     register_brand(app, brands)
-    register_live(app, hub, events, live)
+    register_live(app, hub, events, live, origins)
 
     @app.get("/health", tags=["operación"])
     async def health() -> Health:

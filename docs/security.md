@@ -22,7 +22,7 @@ Requiere Docker y uv. En Windows se ejecuta en Git Bash.
 | `images` | Imágenes de `docker-compose.yml` (Trivy). | No falla por vulnerabilidades: informa. Si no pudo analizar una imagen falla, salvo en un PR, donde el resumen dice `no analizado`. Su corrección depende de cada fabricante (ver [Excepciones](#excepciones-aceptadas)). |
 | `attacks` | Ataques a los procesos reales de ambos servicios: `e2e/tests/security/`. | Cualquier prueba que no pase. |
 
-Los ataques son cuatro grupos:
+Los ataques son cinco grupos:
 
 - **Fuzzing de las APIs** (`test_api_fuzz.py`): peticiones válidas e inválidas generadas desde el
   OpenAPI de cada servicio. Ninguna puede dar 500, salirse del contrato ni mostrar trazas, consultas
@@ -36,6 +36,8 @@ Los ataques son cuatro grupos:
   órdenes y pagos cuadren (`RULES` en `support.py`).
 - **Consumo de recursos** (`test_resource_limits.py`): cuerpos y mensajes enormes, ráfagas y clientes
   que desaparecen.
+- **Páginas de otros sitios** (`test_foreign_origins.py`): solo el panel obtiene permiso para enviar
+  JSON a las APIs y solo él abre `/ws`; otro origen, aunque se le parezca, no.
 
 ## Cómo leer el resultado
 
@@ -79,7 +81,7 @@ obtiene en local con esa semilla.
 | API5 Autorización a nivel de función | Pendiente | Los [permisos por rol](roles-and-permissions.md) están definidos, pero aún no se exigen: cualquiera puede ajustar stock o políticas. Tareas: [exigirlos](https://app.clickup.com/t/1dffe4jg4a3) y [probarlos](https://app.clickup.com/t/1dffe4jf9pr). |
 | API6 Flujos de negocio sensibles | Parcial | Sobreventa, doble cobro y devoluciones repetidas: [`test_business_abuse.py`](../e2e/tests/security/test_business_abuse.py). En el backlog: [órdenes sin pagar que retienen stock](https://app.clickup.com/t/1dffe4jfc2u). |
 | API7 SSRF | No aplica | Ningún servicio pide una URL que entregue el cliente. Las de la marca solo se guardan y las muestra el navegador. |
-| API8 Configuración insegura | Cubierta | Errores sin datos internos: [`test_api_fuzz.py`](../e2e/tests/security/test_api_fuzz.py); `workflows`, `secrets` e `images`; puertos solo en `127.0.0.1`. Las APIs no se publican todavía. |
+| API8 Configuración insegura | Cubierta | Errores sin datos internos: [`test_api_fuzz.py`](../e2e/tests/security/test_api_fuzz.py); `workflows`, `secrets` e `images`; puertos solo en `127.0.0.1`. Desde un navegador, solo los orígenes configurados leen las APIs, les envían JSON y abren `/ws`: [`test_foreign_origins.py`](../e2e/tests/security/test_foreign_origins.py). Las APIs no se publican todavía. |
 | API9 Inventario de APIs | Cubierta | Lo publicado es lo documentado: el fuzzing recorre todo `/openapi.json` y falla ante una respuesta no declarada: [`test_api_fuzz.py`](../e2e/tests/security/test_api_fuzz.py). |
 | API10 Consumo inseguro de otras APIs | Cubierta | La respuesta de la pasarela se compara con el monto y la orden antes de aceptar el pago: [`test_order_lifecycle.py`](../backend/orders-inventory/tests/unit/application/test_order_lifecycle.py). Los eventos de RabbitMQ se validan como entrada externa: [`test_message_fuzz.py`](../e2e/tests/security/test_message_fuzz.py). |
 

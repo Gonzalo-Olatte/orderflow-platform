@@ -106,6 +106,10 @@ Dos archivos se sirven junto al shell y se pueden reemplazar sin recompilar nada
 - [`federation.manifest.json`](apps/shell/public/federation.manifest.json): dirección de cada remoto.
 - [`config.json`](apps/shell/public/config.json): direcciones de orders-inventory y audit-catalog.
 
+Las dos APIs deben tener el origen del shell en `ALLOWED_ORIGINS` (`.env`, con
+`http://localhost:4200` en `.env.example`); si no, el navegador bloquea las peticiones y la conexión en
+vivo. Los remotos no hacen falta: su código corre dentro de la página del shell.
+
 ## Reglas
 
 - Un remoto importa sus propios archivos y `@orderflow/*`, nunca otro remoto ni el shell. Lo comprueba
