@@ -30,6 +30,7 @@ CATEGORIES = {
     "test_message_fuzz": "Mensajes hostiles (RabbitMQ y WebSocket)",
     "test_business_abuse": "Abuso de reglas de negocio",
     "test_resource_limits": "Consumo de recursos",
+    "test_foreign_origins": "Páginas de otros sitios",
 }
 _results: dict[str, Counter[str]] = {}
 _saved: set[str] = set()

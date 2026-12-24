@@ -434,6 +434,12 @@ Límites, para que nada que se acepte deje de caber en la base:
 `tests/integration/test_hostile_input.py` recorre cada campo del cuerpo y de la ruta con valores
 fuera de esos límites, `NaN`, infinitos y NUL: ninguno provoca un 500.
 
+Un navegador solo puede leer las respuestas y enviar JSON desde las páginas de `ALLOWED_ORIGINS`, una
+lista de orígenes separada por comas (`http://localhost:4200`, el panel, en `.env.example`). Vacía,
+desde ninguna otra página. Un valor que no es un origen (`*`, con ruta o barra final) detiene el
+arranque. Es CORS y lo aplica el navegador: no reemplaza la autenticación. Una ruta nueva que use otro
+método o cabecera debe sumarlo en `infrastructure/api/origins.py`; una prueba lo exige.
+
 Todos los logs salen a la salida estándar en JSON, un objeto por línea, con `timestamp` (UTC),
 `level`, `logger`, `message` y `request_id`. El nivel mínimo se elige con `LOG_LEVEL` (`INFO` por
 defecto; un valor desconocido detiene el arranque). Las líneas se escriben siempre en UTF-8, también

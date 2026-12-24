@@ -14,8 +14,9 @@ from dataclasses import replace
 
 import pytest
 from aio_pika.exceptions import DeliveryError
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import ClientConnection, connect
+from websockets.typing import Origin
 
 from audit_catalog.application.live import LiveHub
 from audit_catalog.infrastructure.api.app import create_app
@@ -266,3 +267,15 @@ def test_a_client_that_does_not_read_is_closed_with_4429(caplog):
             drain(ws)
     assert closed.value.rcvd is not None
     assert closed.value.rcvd.code == SLOW_CLIENT_CLOSE
+
+
+def test_only_pages_from_the_allowed_origins_open_the_connection(store, publisher):
+    panel, foreign = Origin("http://localhost:4200"), Origin("https://otro.example.com")
+    with api(store, publisher.settings, uuid.uuid4().hex[:8], origins=frozenset({panel})) as server:
+        with connect(server.url, origin=panel, open_timeout=5) as ws:
+            assert ask(ws, {"type": "ping"})["type"] == "pong"
+        with pytest.raises(InvalidStatus) as rejected:
+            connect(server.url, origin=foreign, open_timeout=5)
+        assert rejected.value.response.status_code == 403
+        with server.client() as ws:  # sin Origin: no es un navegador
+            assert ask(ws, {"type": "ping"})["type"] == "pong"

@@ -61,11 +61,9 @@ de dominio lo hacía dar por publicado sin que la auditoría lo recibiera. Ver l
   RabbitMQ no llega por el WebSocket. Desde la 3.9, el navegador que se reconecta recupera lo que
   se perdió con `resume`; si la instancia no puede saberlo, se lo dice y el panel vuelve a leer por
   REST, que sigue siendo la fuente de verdad (spec §6).
-- **Seguridad pendiente:** `/ws` no autentica, igual que el resto de la API hasta la 4.11. Además,
-  los navegadores no aplican CORS al WebSocket: una página de otro sitio puede abrir `/ws` desde el
-  navegador de un usuario y leer el stock y los eventos de una orden cuyo id conozca, algo que por
-  REST el navegador le impide leer. Mientras el servicio no se publique, el riesgo es bajo; antes de
-  exponerlo, el handshake debe validar el `Origin` contra una lista de orígenes permitidos y, con la
-  4.11, el token del usuario.
+- **Seguridad:** los navegadores no aplican CORS al WebSocket, así que cualquier página podría abrir
+  `/ws` desde el navegador de un usuario. Desde la 4.1.2 el handshake compara el `Origin` con la lista
+  de orígenes permitidos y rechaza el resto. Sigue pendiente autenticar: `/ws` lo hará con el token del
+  usuario, igual que el resto de la API, en la 4.11.
 - **Operación:** los proxys y balanceadores delante de audit-catalog deben permitir el `Upgrade` y
   un tiempo de inactividad mayor que el del servidor (90 s).

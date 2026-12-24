@@ -48,6 +48,11 @@ Sin `make`, desde esta carpeta:
 - Los logs salen en JSON, un objeto por línea y siempre en UTF-8 (también en Windows con la salida
   redirigida), con el mismo formato que orders-inventory: `timestamp`, `level`, `logger`,
   `message` y `request_id`. El nivel se lee de `LOG_LEVEL`.
+- **Orígenes permitidos.** Un navegador solo puede usar la API y abrir `/ws` desde las páginas de
+  `ALLOWED_ORIGINS`, una lista separada por comas (`http://localhost:4200` en `.env.example`). Vacía,
+  desde ninguna otra página. Un valor que no es un origen (`*`, con ruta o barra final) detiene el
+  arranque. Una ruta nueva que use otro método o cabecera debe sumarlo en
+  `infrastructure/api/origins.py`; una prueba lo exige.
 - Cada petición registra `http.request.started` y `http.request.completed` y devuelve
   `X-Request-ID` (se acepta el del cliente si es seguro).
 
@@ -687,7 +692,9 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   mensajes de hasta 12 288 bytes (uvicorn se levanta con
   `--ws-max-size 16384` para no recibir frames enormes) y 500 mensajes sin enviar: un cliente que no
   lee se cierra con 4429.
-- **Logs:** `live.feed.failed` (`ERROR`) si la lectura de RabbitMQ termina por un error que no es
+- **Origen:** si el navegador abre `/ws` desde una página que no está en `ALLOWED_ORIGINS`, recibe un
+  403 sin que la conexión se acepte.
+- **Logs:** `live.connection.rejected` con el `origin` rechazado. `live.feed.failed` (`ERROR`) si la lectura de RabbitMQ termina por un error que no es
   de conexión: la API sigue arriba, pero no reparte eventos hasta reiniciarla. `live.connection.opened`, `live.connection.closed`, `live.connection.closed_by_server`
   (con `close_code` 4408 o 4429), `live.message.rejected` (con `code`), `live.connection.resumed`
   (con `complete` y `replayed`), `live.resume.incomplete` (con el motivo),
@@ -725,6 +732,9 @@ heartbeat de 3 s para no esperar los 90 s reales. Termina con
 `Todo como se esperaba.` o con código 1:
 
 ```text
+== Orígenes ==
+[OK ] El panel (http://localhost:4200) se conecta
+[OK ] Una página de otro sitio recibe 403 y no se conecta
 == Dos instancias ==
 [OK ] El mismo ajuste de stock llega a un cliente de cada instancia
 == Protocolo ==

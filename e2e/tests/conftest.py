@@ -18,7 +18,14 @@ import psycopg
 import pytest
 from pymongo import MongoClient
 
-from tests.stack import AUDIT_ROOT, ORDERS_ROOT, Resources, Stack, service_python
+from tests.stack import (
+    AUDIT_ROOT,
+    ORDERS_ROOT,
+    PANEL_ORIGIN,
+    Resources,
+    Stack,
+    service_python,
+)
 
 DEFAULTS = {
     "POSTGRES_USER": "orderflow",
@@ -37,9 +44,11 @@ DEFAULTS = {
     "RABBITMQ_MANAGEMENT_PORT": "15672",
 }
 
-# Procesos de prueba: relay y reintentos rápidos para no esperar los valores de producción.
+# Procesos de prueba: el origen del panel, y relay y reintentos rápidos para no esperar los valores
+# de producción.
 FAST = {
     "LOG_LEVEL": "INFO",
+    "ALLOWED_ORIGINS": PANEL_ORIGIN,
     "OUTBOX_RELAY_INTERVAL_SECONDS": "1",
     "AUDIT_MAX_RETRIES": "40",
     "AUDIT_RETRY_FIRST_DELAY_SECONDS": "1",

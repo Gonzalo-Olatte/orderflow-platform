@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx2 import Headers
 from starlette.websockets import WebSocketDisconnect
 
 from audit_catalog.application.live import STOCK, Channel, LiveHub
@@ -29,6 +30,7 @@ from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore
 
 ORDER = "9b2f7c1e-0000-4000-8000-000000000042"
 AT = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
+PANEL = "http://localhost:4200"
 
 
 POSITIONS = itertools.count(1)
@@ -92,14 +94,17 @@ class Live:
     def __init__(self, client: TestClient, feed: QueueFeed, store: InMemoryEventStore) -> None:
         self.client, self.feed, self.store = client, feed, store
 
-    def connect(self) -> Any:
-        return self.client.websocket_connect("/ws")
+    def connect(self, *origins: str) -> Any:
+        headers = Headers([("Origin", origin) for origin in origins])
+        return self.client.websocket_connect("/ws", headers=headers)
 
 
 def live(settings: LiveSettings | None = None, store: InMemoryEventStore | None = None) -> Any:
     store = store if store is not None else InMemoryEventStore()
     feed = QueueFeed()
-    app = create_app({}, store, InMemoryCatalog(), feed, settings, InMemoryBrands())
+    app = create_app(
+        {}, store, InMemoryCatalog(), feed, settings, InMemoryBrands(), frozenset({PANEL})
+    )
     return Live(TestClient(app), feed, store)
 
 
@@ -784,3 +789,36 @@ def test_exactly_the_limit_is_replayed_and_one_more_is_not(changed, complete):
         current.feed.events.join()
         reply = ask(ws, resume(seen.event_id, STOCK_SUB))
         assert (reply["complete"], reply["replayed"]) == (complete, changed if complete else 0)
+
+
+@pytest.mark.parametrize("origins", [(), (PANEL,)], ids=["sin navegador", "panel"])
+def test_the_panel_and_clients_that_are_not_browsers_connect(server, origins):
+    with server.connect(*origins) as ws:
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json()["type"] == "pong"
+
+
+@pytest.mark.parametrize(
+    "origins",
+    [
+        ("https://otro.example.com",),
+        ("http://localhost:42000",),
+        ("http://localhost:4200.otro.test",),
+        ("null",),
+        ("",),
+        (PANEL, "https://otro.example.com"),
+    ],
+)
+def test_a_page_from_another_origin_is_rejected_before_accepting(server, caplog, origins):
+    with pytest.raises(WebSocketDisconnect), server.connect(*origins):
+        pass
+    messages = [record.getMessage() for record in caplog.records]
+    assert "live.connection.rejected" in messages
+    assert "live.connection.opened" not in messages
+
+
+def test_a_rejected_origin_is_logged_shortened(server, caplog):
+    with pytest.raises(WebSocketDisconnect), server.connect("https://" + "x" * 5000):
+        pass
+    (rejected,) = [r for r in caplog.records if r.getMessage() == "live.connection.rejected"]
+    assert rejected.__dict__["origin"] == "https://" + "x" * 192

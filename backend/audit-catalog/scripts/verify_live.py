@@ -31,8 +31,9 @@ from typing import Any
 
 import aio_pika
 import uvicorn
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import ClientConnection, connect
+from websockets.typing import Origin
 
 from audit_catalog.domain.events import AuditEvent
 from audit_catalog.infrastructure.api.app import create_app
@@ -46,6 +47,7 @@ from tests.integration.proxy import TcpProxy
 
 ORDER = str(uuid.uuid4())
 HEARTBEAT_SECONDS = 3.0
+PANEL = Origin("http://localhost:4200")
 
 type Message = dict[str, Any] | None
 
@@ -153,7 +155,9 @@ def serving() -> Iterator[int]:
     Entrega el puerto que tomó uvicorn: elegirlo antes dejaría un lapso en que otro programa
     podría ocuparlo.
     """
-    app = create_app(live=LiveSettings(heartbeat_timeout=HEARTBEAT_SECONDS))
+    app = create_app(
+        live=LiveSettings(heartbeat_timeout=HEARTBEAT_SECONDS), origins=frozenset({PANEL})
+    )
     configure_logging("WARNING", io.StringIO())
     server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning", ws_max_size=16384))
     thread = threading.Thread(target=server.run, daemon=True)
@@ -193,6 +197,17 @@ def drain(ws: ClientConnection) -> None:
 
 def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker: TcpProxy) -> int:
     run = Run()
+    print("\n== Orígenes ==")
+    with connect(url, origin=PANEL, open_timeout=10) as ws:
+        pong = ask(ws, {"type": "ping"})
+        run.step(f"El panel ({PANEL}) se conecta", is_pong(pong), pong)
+    try:
+        connect(url, origin=Origin("https://otro.example.com"), open_timeout=10).close()
+        status = 101
+    except InvalidStatus as error:
+        status = error.response.status_code
+    run.step("Una página de otro sitio recibe 403 y no se conecta", status == 403, status)
+
     print("\n== Dos instancias ==")
     with connect(url, open_timeout=10) as ws, connect(other, open_timeout=10) as ws2:
         for each in (ws, ws2):

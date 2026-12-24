@@ -167,6 +167,7 @@ def api(
     broker: RabbitMqSettings,
     instance: str,
     live: LiveSettings | None = None,
+    origins: frozenset[str] = frozenset(),
 ) -> Api:
     return Api(
         create_app(
@@ -176,6 +177,7 @@ def api(
             rabbitmq_feed(broker, instance),
             live,
             MongoBrandRepository(mongo, TEST_DATABASE),
+            origins,
         )
     )
 

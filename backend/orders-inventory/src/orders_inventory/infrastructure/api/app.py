@@ -16,6 +16,7 @@ from orders_inventory.infrastructure.api.dependencies import (
     shared_engine,
 )
 from orders_inventory.infrastructure.api.errors import document_contract, register_error_handlers
+from orders_inventory.infrastructure.api.origins import allow_browsers, allowed_origins
 from orders_inventory.infrastructure.api.simulated_webpay import simulated_webpay_router
 from orders_inventory.infrastructure.observability.json_logging import configure_logging
 from orders_inventory.infrastructure.observability.request_logging import (
@@ -44,12 +45,14 @@ responde, 503: repetir la petición es seguro. Si informa otro monto u otra orde
 def create_app(
     unit_of_work: UnitOfWorkFactory | None = None,
     gateway: PaymentGateway | None = None,
+    origins: frozenset[str] | None = None,
 ) -> FastAPI:
     """Arma la aplicación.
 
     Por defecto usa PostgreSQL (``POSTGRES_*``) y la pasarela simulada (``SimulatedWebpay``). La
     moneda y las políticas no son configuración de la aplicación: son del tenant y se leen de la
-    base en cada petición (``dependencies.current_tenant``).
+    base en cada petición (``dependencies.current_tenant``). ``origins`` son los orígenes que un
+    navegador puede usar; por defecto, los de ``ALLOWED_ORIGINS``.
     """
     configure_logging()
     app = FastAPI(
@@ -62,7 +65,8 @@ def create_app(
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(
         RequestLoggingMiddleware
-    )  # el último es el de afuera: registra también los 413
+    )  # queda afuera del anterior: registra también los 413
+    allow_browsers(app, allowed_origins() if origins is None else origins)
     register_error_handlers(app)
     app.include_router(products.router)
     app.include_router(orders.router)

@@ -15,6 +15,9 @@ suscripciones que tenía: el servidor restaura las que puede, dice cuáles falla
 estado de lo que cambió (el último precio y disponible de cada SKU y los eventos de cada orden),
 antes de cualquier evento nuevo (todo ocurre sin ceder el bucle de eventos entre medio).
 
+El navegador dice en ``Origin`` qué página abre la conexión: si no es de las permitidas, el servidor
+responde 403 sin aceptarla. Un cliente que no es un navegador no envía esa cabecera y sí entra.
+
 Los comandos que cambian datos (crear, pagar, despachar o cancelar órdenes) no pasan por aquí:
 siguen por la API REST de orders-inventory con ``Idempotency-Key``.
 """
@@ -57,6 +60,7 @@ logger = logging.getLogger("audit_catalog.live")
 HEARTBEAT_TIMEOUT_CLOSE = 4408
 SLOW_CLIENT_CLOSE = 4429
 CLOSE_TIMEOUT_SECONDS = 5.0
+MAX_LOGGED_ORIGIN = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,12 +389,23 @@ class LiveConnection:
 
 
 def register_live(
-    app: FastAPI, hub: LiveHub, reader: OrderEventReader, settings: LiveSettings
+    app: FastAPI,
+    hub: LiveHub,
+    reader: OrderEventReader,
+    settings: LiveSettings,
+    origins: frozenset[str],
 ) -> None:
     router = APIRouter()
 
     @router.websocket("/ws")
     async def live(websocket: WebSocket) -> None:
+        foreign = [each for each in websocket.headers.getlist("origin") if each not in origins]
+        if foreign:
+            logger.warning(
+                "live.connection.rejected", extra={"origin": foreign[0][:MAX_LOGGED_ORIGIN]}
+            )
+            await websocket.close()  # antes de accept(): el cliente recibe un 403
+            return
         await LiveConnection(websocket, hub, reader, settings).serve()
 
     app.include_router(router)
