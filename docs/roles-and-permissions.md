@@ -102,8 +102,9 @@ El reembolso es siempre por el total de la orden, una sola vez y a quien pagó. 
 un motivo, alguien con `orders:approve_refund`. Quien registró la devolución o la pérdida no puede
 aprobarla, aunque tenga el permiso. La decisión queda en la línea de tiempo de la orden.
 
-**En la v0.4.0 la aprobación todavía no existe:** OrderFlow solicita los tres reembolsos solo. Se agrega
-con el inicio de sesión, porque sin él no se puede comprobar que quien aprueba es otra persona.
+**En la v0.4.0 la aprobación todavía no existe:** OrderFlow solicita los tres reembolsos solo. Se
+agrega después del inicio de sesión ([tarea](https://app.clickup.com/t/1dffe4jg4h8)), porque sin él no se
+puede comprobar que quien aprueba es otra persona.
 
 Un reembolso manual o por otro monto ([tarea](https://app.clickup.com/t/1dffe4jeamx)) será una acción
 nueva con su propio permiso.
@@ -193,7 +194,7 @@ Su permiso queda reservado para que los roles estén completos desde el principi
 | Listar órdenes: `GET /orders` | `orders:read`; con `orders:read_own`, solo las propias | [4.3.2](https://app.clickup.com/t/1dffe4jg49z), este sprint |
 | Cambiar la imagen de un producto | `products:edit_details` | [4.2.2](https://app.clickup.com/t/1dffe4jg49y), este sprint |
 | Administrar usuarios y roles, y ver la actividad de los administradores | `users:read`, `users:manage`, `users:assign_roles`, `activity:read` | Al [exigir los permisos](https://app.clickup.com/t/1dffe4jg4a3) |
-| Aprobar o rechazar un reembolso | `orders:approve_refund` | Después del [inicio de sesión](https://app.clickup.com/t/1dffe4jdmpf) |
+| Aprobar o rechazar un reembolso | `orders:approve_refund` | [Después del inicio de sesión](https://app.clickup.com/t/1dffe4jg4h8) |
 | Ver y crear tiendas, y nombrar a su primer administrador | `stores:read`, `stores:create`, `stores:assign_admin` | Sin fecha; hoy solo existe la tienda `default`, que crea `make migrate` |
 
 Dar de alta productos, cambiar precios, editar atributos, políticas y marca ya existen en las APIs,
