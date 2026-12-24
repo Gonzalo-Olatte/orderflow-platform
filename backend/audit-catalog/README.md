@@ -54,7 +54,8 @@ Sin `make`, desde esta carpeta:
   arranque. Una ruta nueva que use otro método o cabecera debe sumarlo en
   `infrastructure/api/origins.py`; una prueba lo exige.
 - Cada petición registra `http.request.started` y `http.request.completed` y devuelve
-  `X-Request-ID` (se acepta el del cliente si es seguro).
+  `X-Request-ID` (se acepta el del cliente si es seguro). El permiso que pide el navegador antes de
+  enviar JSON (`OPTIONS`) lo responde CORS: no se registra ni lleva esa cabecera.
 
 ## Consumidor de eventos
 

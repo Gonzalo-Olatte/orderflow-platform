@@ -1,4 +1,4 @@
-"""Una página de otro sitio no puede usar los servicios desde el navegador de un usuario."""
+"""Una página de otro sitio no obtiene permiso para enviar JSON a las APIs ni para abrir ``/ws``."""
 
 import http.client
 import json

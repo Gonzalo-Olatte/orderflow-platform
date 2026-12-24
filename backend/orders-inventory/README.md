@@ -457,7 +457,8 @@ Antes de redirigir, ejecutar `[Console]::OutputEncoding = [Text.Encoding]::UTF8`
 - **`X-Request-ID`:** se reutiliza el del cliente si tiene de 1 a 128 caracteres
   `A-Z a-z 0-9 . _ : -`; si no, se genera uno. Siempre vuelve en la respuesta y acompaña a todos
   los logs de esa petición (vive en `application/correlation.py`, listo para propagarse como
-  `correlation_id` al publicar eventos).
+  `correlation_id` al publicar eventos). El permiso que pide el navegador antes de enviar JSON
+  (`OPTIONS`) lo responde CORS: no se registra ni lleva esa cabecera.
 - **Casos de uso** (`orders_inventory.use_cases`): cada caso de uso se decora con
   `@logged_use_case("nombre")`, que registra `use_case.invoked` y luego `use_case.succeeded`
   o `use_case.failed` con `outcome` (`domain_error` como `WARNING`, `unexpected_error` como

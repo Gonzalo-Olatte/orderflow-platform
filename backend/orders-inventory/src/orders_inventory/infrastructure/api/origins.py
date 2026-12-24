@@ -1,9 +1,9 @@
 """Orígenes desde los que un navegador puede usar la API (CORS).
 
 ``ALLOWED_ORIGINS`` es una lista separada por comas, por ejemplo
-``http://localhost:4200,https://panel.example.com``. Vacía, no se permite ningún otro origen. Un
-valor que el navegador nunca enviaría tal cual (con ruta, barra final, mayúsculas o ``*``) detiene
-el arranque: si se aceptara, el panel quedaría bloqueado sin explicación.
+``http://localhost:4200,https://panel.example.com``. Vacía, no se permite ningún otro origen. Los
+errores más comunes (``*``, una ruta, la barra final, mayúsculas) detienen el arranque: si se
+aceptaran, el panel quedaría bloqueado sin explicación.
 
 CORS lo aplica el navegador: impide que una página de otro sitio lea las respuestas o envíe
 peticiones con JSON. No reemplaza la autenticación ni limita a clientes que no son navegadores.

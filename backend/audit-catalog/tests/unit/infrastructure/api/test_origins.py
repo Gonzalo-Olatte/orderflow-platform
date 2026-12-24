@@ -9,6 +9,7 @@ from audit_catalog.infrastructure.api.body_limit import MAX_BODY_BYTES
 from audit_catalog.infrastructure.api.origins import (
     METHODS,
     REQUEST_HEADERS,
+    RESPONSE_HEADERS,
     OriginsConfigError,
     allowed_origins,
 )
@@ -99,9 +100,27 @@ def test_every_documented_method_and_header_is_allowed_and_no_other_method(app, 
     }
     assert {method for method, _ in operations} == set(METHODS)
     assert headers <= set(REQUEST_HEADERS)
+    answered = {
+        name
+        for _, operation in operations
+        for response in operation["responses"].values()
+        for name in response.get("headers", {})
+    }
+    assert answered <= set(RESPONSE_HEADERS)
     for method in METHODS:
         asked = preflight(client, PANEL, method, "content-type,x-request-id")
         assert (asked.status_code, asked.headers[ALLOWED]) == (200, PANEL)
+
+
+@pytest.mark.parametrize("content_type", ["text/plain", None])
+def test_json_is_only_read_when_it_is_declared_as_json(client, content_type: str | None):
+    """Declararlo como JSON obliga al navegador a pedir permiso antes de enviarlo."""
+    headers = {} if content_type is None else {"Content-Type": content_type}
+    product = b'{"sku": "TSH-001", "attributes": {}}'
+
+    assert client.post("/catalog/products", content=product, headers=headers).status_code == 422
+    declared = {"Content-Type": "application/json"}
+    assert client.post("/catalog/products", content=product, headers=declared).status_code == 201
 
 
 def test_the_origins_come_from_the_environment(monkeypatch):
