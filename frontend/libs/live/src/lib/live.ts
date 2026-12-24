@@ -48,7 +48,7 @@ export class Live {
 
   private socket: WebSocket | null = null;
   private started = false;
-  /** Reintentos desde la última vez que hubo conexión. */
+  /** Reintentos desde la última conexión que duró al menos un ping. */
   private retries = 0;
   private cursor: Cursor | null = null;
   private acknowledged: Cursor | null = null;
@@ -149,6 +149,8 @@ export class Live {
       }, this.cursor);
       this.ping();
       this.pingTimer = setInterval(() => {
+        // Ya respondió: si no, se habría cortado a los 10 s. Si corta enseguida, la espera sigue creciendo.
+        this.retries = 0;
         this.ping();
       }, PING_INTERVAL_MS);
     };
@@ -166,7 +168,6 @@ export class Live {
     if (this.state() !== 'connected') {
       if (this.state() === 'offline') this.subscriptions.markStale();
       this.currentState.set('connected');
-      this.retries = 0;
     }
     switch (message.type) {
       case 'event':

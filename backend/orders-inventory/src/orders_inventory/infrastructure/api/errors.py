@@ -187,7 +187,9 @@ def document_contract(app: FastAPI) -> None:
                 for parameter in operation.get("parameters", []):
                     if parameter["name"] == "Idempotency-Key":
                         parameter["required"] = True
-                        parameter["schema"] = {"type": "string", "title": "Idempotency-Key"}
+                        schema = parameter["schema"]
+                        schema.pop("anyOf", None)
+                        schema["type"] = "string"
         return document
 
     app.openapi = openapi  # type: ignore[method-assign]

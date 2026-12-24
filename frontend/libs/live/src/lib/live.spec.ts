@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { CartUpdate, EventUpdate, Live, provideLive } from '@orderflow/live';
-import { Observable, Subject, Subscription } from 'rxjs';
+import { Observable, of, Subject, Subscription } from 'rxjs';
 
 const ORDER = '5f877441-6c1e-4d5e-9a3b-0b2c7d4e8f10';
 const RELOAD = { type: 'reload' };
@@ -283,6 +283,56 @@ describe('Live', () => {
       expect(two.received()).toEqual([RELOAD, stockChanged('e2', 'MUG-002')]);
     });
 
+    it('si un producto sale y vuelve antes de la respuesta, se lee por REST', () => {
+      const skus = new Subject<string[]>();
+      const cart = watch(live.cart(skus));
+      const other = watch(live.cart(of(['CAP-003'])));
+      const socket = FakeSocket.last.open();
+      skus.next(['TSH-001']);
+      socket.accept();
+      cart.received();
+      other.received();
+
+      skus.next([]);
+      skus.next(['TSH-001']);
+      expect(socket.accept()).toMatchObject([
+        { skus: ['CAP-003'] },
+        { skus: ['CAP-003', 'TSH-001'] },
+      ]);
+      expect(cart.received()).toEqual([RELOAD]);
+      expect(other.received()).toEqual([]);
+    });
+
+    it('si se acepta un cambio y se rechaza el siguiente, vale el aceptado', () => {
+      const skus = new Subject<string[]>();
+      watch(live.cart(skus));
+      const socket = FakeSocket.last.open();
+      skus.next(['TSH-001']);
+      socket.accept();
+
+      skus.next(['MUG-002']);
+      skus.next(['?']);
+      const [accepted, rejected] = socket.sent();
+      socket.receive({ type: 'subscribed', id: accepted?.id });
+      socket.receive({ type: 'error', id: rejected?.id, code: 'invalid_message' });
+
+      skus.next(['TSH-001']);
+      expect(socket.sent()).toMatchObject([{ type: 'subscribe', skus: ['TSH-001'] }]);
+    });
+
+    it('el rechazo de una lista que ya se reemplazó no cambia nada', () => {
+      const skus = new Subject<string[]>();
+      const cart = watch(live.cart(skus));
+      const socket = FakeSocket.last.open();
+      skus.next(['?']);
+      skus.next(['TSH-001']);
+      const [rejected, accepted] = socket.sent();
+      socket.receive({ type: 'error', id: rejected?.id, code: 'invalid_message' });
+      expect(cart.received()).toEqual([]);
+      socket.receive({ type: 'subscribed', id: accepted?.id });
+      expect(cart.received()).toEqual([RELOAD]);
+    });
+
     it('si se rechaza un cambio, siguen los avisos de la lista anterior', () => {
       const skus = new Subject<string[]>();
       const cart = watch(live.cart(skus));
@@ -347,6 +397,21 @@ describe('Live', () => {
         }
       }
       expect(FakeSocket.last.accept()).toHaveLength(1);
+      expect(order.received()).toEqual([RELOAD]);
+    });
+
+    it('las fallas de la auditoría no gastan los reintentos de una orden que aún no llega', () => {
+      const order = watch(live.order(ORDER));
+      FakeSocket.last.open();
+      for (const seconds of [1, 2, 4]) {
+        reject('store_unavailable');
+        vi.advanceTimersByTime(seconds * 1_000);
+      }
+      for (const seconds of [1, 2, 4]) {
+        reject('order_not_found');
+        vi.advanceTimersByTime(seconds * 1_000);
+      }
+      FakeSocket.last.accept();
       expect(order.received()).toEqual([RELOAD]);
     });
 
@@ -588,8 +653,27 @@ describe('Live', () => {
       expect(live.state()).toBe('connected');
       expect(stock.received()).toEqual([RELOAD]);
 
+      vi.advanceTimersByTime(15_000);
       FakeSocket.last.cut();
       expect(live.state()).toBe('reconnecting');
+    });
+
+    it('si el servidor responde y corta enseguida, la espera crece hasta que una conexión dura', () => {
+      live.start();
+      for (const seconds of [1, 2, 4]) {
+        FakeSocket.last.open().receive({ type: 'pong' });
+        FakeSocket.last.cut();
+        const attempts = FakeSocket.all.length;
+        vi.advanceTimersByTime(seconds * 1_000 - 1);
+        expect(FakeSocket.all).toHaveLength(attempts);
+        vi.advanceTimersByTime(1);
+        expect(FakeSocket.all).toHaveLength(attempts + 1);
+      }
+
+      FakeSocket.last.open().receive({ type: 'pong' });
+      vi.advanceTimersByTime(15_000);
+      reconnect();
+      expect(FakeSocket.all).toHaveLength(5);
     });
 
     it.each([

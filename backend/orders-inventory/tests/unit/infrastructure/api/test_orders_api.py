@@ -174,6 +174,8 @@ def test_openapi_documents_the_order_routes(client):
         assert header["name"] == "Idempotency-Key"
         assert header["required"] is True
         assert header["schema"]["type"] == "string"
+        assert header["schema"]["examples"]
+        assert "anyOf" not in header["schema"]
     assert set(spec["paths"]["/orders/{order_id}/cancellation"]["post"]["responses"]) == {
         "200",
         "400",

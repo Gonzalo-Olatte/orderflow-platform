@@ -31,7 +31,7 @@ function run(command, args, options) {
     throw new Error(`Falta ${command}. Instálalo: https://docs.astral.sh/uv/`);
   }
   if (error) throw error;
-  if (status !== 0) throw new Error(`${command} terminó con el código ${status}`);
+  if (status !== 0) throw new Error(`${command} terminó con el código ${status}\n${stdout}`);
   return stdout;
 }
 

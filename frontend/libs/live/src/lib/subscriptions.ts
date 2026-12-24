@@ -27,6 +27,7 @@ export interface Watcher {
 }
 
 interface Retry {
+  /** Fallas seguidas con el mismo `code`. */
   readonly failures: number;
   readonly code: LiveErrorCode;
   /** No se vuelve a pedir hasta que pase la espera o, si no la hay, hasta que una vista lo pida. */
@@ -39,8 +40,8 @@ interface Retry {
  * mismo: el servidor recibe una sola suscripción, con la unión de los SKU en el carrito.
  *
  * `requested` es lo que el servidor tendrá cuando procese todo lo enviado y `active`, lo que ya
- * confirmó. Una respuesta vale solo si `requested` conserva el mismo objeto que se envió; si no, lo
- * pedido cambió antes de que llegara.
+ * confirmó. Si `requested` ya no conserva el objeto que se envió, la respuesta es de un carrito que
+ * cambió antes de que llegara.
  */
 export class Subscriptions {
   private readonly watchers = new Set<Watcher>();
@@ -49,7 +50,7 @@ export class Subscriptions {
   private readonly requested = new Map<string, Subscription>();
   private readonly active = new Map<string, Subscription>();
   /** Lo enviado que espera respuesta, por el `id` del mensaje. */
-  private readonly pending = new Map<string, ReadonlyMap<string, Subscription>>();
+  private readonly pending = new Map<string, Map<string, Subscription>>();
   private readonly retries = new Map<string, Retry>();
   private send: ((message: ClientMessage) => void) | null = null;
   private resumeId: string | null = null;
@@ -106,7 +107,7 @@ export class Subscriptions {
   }
 
   subscribed(id: string): void {
-    for (const [key, subscription] of this.answered(id)) this.activate(key, subscription);
+    for (const [key, subscription] of this.answered(id)) this.confirm(key, subscription);
   }
 
   resumed({ id, complete, failed }: Resumed): void {
@@ -114,7 +115,7 @@ export class Subscriptions {
     const failures = new Map(failed.map((order) => [orderKey(order.order_id), order.code]));
     for (const [key, subscription] of this.answered(id)) {
       const code = failures.get(key);
-      if (code === undefined) this.activate(key, subscription);
+      if (code === undefined) this.confirm(key, subscription);
       else this.fail(key, code);
     }
   }
@@ -129,7 +130,9 @@ export class Subscriptions {
       this.sync();
       return;
     }
-    for (const [key] of this.answered(id)) this.fail(key, code);
+    for (const [key, subscription] of this.answered(id)) {
+      if (this.requested.get(key) === subscription) this.fail(key, code);
+    }
   }
 
   deliver(notice: EventMessage | PriceChanged | StockChanged): void {
@@ -159,6 +162,7 @@ export class Subscriptions {
       if (wanted.has(key) || this.retries.get(key)?.blocked) continue;
       this.requested.delete(key);
       this.active.delete(key);
+      for (const sent of this.pending.values()) sent.delete(key);
       this.send(
         subscription.channel === 'order'
           ? { type: 'unsubscribe', channel: 'order', order_id: subscription.order_id }
@@ -192,7 +196,7 @@ export class Subscriptions {
     return wanted;
   }
 
-  private track(subscriptions: ReadonlyMap<string, Subscription>): string {
+  private track(subscriptions: Map<string, Subscription>): string {
     const id = String(++this.lastId);
     this.pending.set(id, subscriptions);
     for (const [key, subscription] of subscriptions) this.requested.set(key, subscription);
@@ -200,19 +204,23 @@ export class Subscriptions {
   }
 
   /**
-   * Lo que pedía el mensaje `id`, salvo lo que cambió después de enviarlo. Se revisa de a uno: una
-   * vista puede cambiar lo que sigue mientras se atiende la misma respuesta.
+   * Lo que pedía el mensaje `id`, salvo lo que se dejó de seguir: `sync` lo quita, también mientras
+   * se recorre, porque una vista puede dejar de seguir algo al atender la misma respuesta.
    */
   private *answered(id: string): Generator<[string, Subscription]> {
-    const sent = this.pending.get(id) ?? [];
+    yield* this.pending.get(id) ?? [];
     this.pending.delete(id);
-    for (const [key, subscription] of sent) {
-      if (this.requested.get(key) === subscription) yield [key, subscription];
-    }
   }
 
-  private activate(key: string, subscription: Subscription): void {
+  private confirm(key: string, subscription: Subscription): void {
     this.active.set(key, subscription);
+    if (this.requested.get(key) !== subscription) {
+      // El carrito cambió después: por un momento el servidor no sigue lo que falta en esta lista.
+      for (const watcher of this.watchers) {
+        if (keyOf(watcher) === key && !this.covers(watcher)) this.stale.add(watcher);
+      }
+      return;
+    }
     this.forgetRetry(key);
     this.emit(key, { type: 'reload' }, (watcher) => {
       return this.covers(watcher) && this.stale.delete(watcher);
@@ -228,7 +236,8 @@ export class Subscriptions {
       if (keyOf(watcher) === key) this.stale.add(watcher);
     }
 
-    const failures = this.retries.get(key)?.failures ?? 0;
+    const last = this.retries.get(key);
+    const failures = last?.code === code ? last.failures : 0;
     const delay = retryDelay(code, failures);
     if (delay === null) {
       this.retries.set(key, { failures, code, blocked: true });

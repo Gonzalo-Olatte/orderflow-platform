@@ -82,12 +82,12 @@ live.stock();
 live.cart(toObservable(this.skus)); // la lista completa, cada vez que cambia
 ```
 
-| `update.type`                    | Qué hace la vista                                                                                  |
-| -------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `event`                          | Aplica el evento de la orden o del stock. Descarta por `event_id` los que ya trajo REST.           |
-| `price_changed`, `stock_changed` | Aplica el cambio al producto del carrito.                                                          |
-| `reload`                         | Lee su dato por REST: la suscripción recién quedó activa o se perdieron cambios. Ya está suscrita. |
-| `unavailable`                    | No llegarán avisos. Para "Reintentar", se suscribe de nuevo.                                       |
+| `update.type`                    | Qué hace la vista                                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `event`                          | Aplica el evento de la orden o del stock. Descarta por `event_id` los que ya trajo REST.              |
+| `price_changed`, `stock_changed` | Aplica el cambio al producto del carrito.                                                             |
+| `reload`                         | Lee su dato por REST: la suscripción recién quedó activa o se perdieron cambios. Ya está suscrita.    |
+| `unavailable`                    | No llegan avisos. Para "Reintentar", se suscribe de nuevo. Tras una reconexión puede llegar `reload`. |
 
 `live.state()` es el estado del indicador, `live.lastEventAt()` la hora del último evento y
 `live.retryNow()` el botón "Reintentar ahora". Las reconexiones y la reanudación no requieren nada de

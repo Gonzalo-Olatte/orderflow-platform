@@ -102,7 +102,10 @@ export interface Reload {
   readonly type: 'reload';
 }
 
-/** No llegarán avisos y ya no se reintenta: para volver a probar, hay que suscribirse de nuevo. */
+/**
+ * No llegan avisos y no se reintenta con esta conexión: para volver a probar, hay que suscribirse de
+ * nuevo. Si la conexión se corta, al volver se prueba otra vez y puede llegar `reload`.
+ */
 export interface Unavailable {
   readonly type: 'unavailable';
   readonly code: LiveErrorCode;
