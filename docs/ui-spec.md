@@ -279,6 +279,8 @@ persona, sin cambiar las vistas:
   acción es suya pero ahora no se puede, por ejemplo "Agregar" sin stock.
 - El permiso se suma a las reglas de cada pantalla: "Despachar" pide el permiso y que la orden esté
   pagada.
+- En una orden propia solo se muestran las acciones de cliente (permisos `_own`), aunque la persona
+  también trabaje en la tienda. Se aplica cuando haya inicio de sesión.
 - "Reintentar", "Usar N" y los botones de confirmar de un diálogo usan el permiso de la acción que
   repiten o completan. Copiar, filtrar, desplegar y reconectar no piden permiso.
 - La búsqueda de la barra superior muestra solo resultados de las vistas permitidas.

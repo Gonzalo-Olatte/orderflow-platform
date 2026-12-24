@@ -98,9 +98,10 @@ El reembolso es siempre por el total de la orden, una sola vez y a quien pagó. 
 | Registrar entrega fallida | `orders:fail_delivery` | Solo si el paquete se perdió (`LOST`) | Sí |
 | Recibir devolución | `orders:receive_return` | Siempre, salvo que ya se reembolsara por pérdida | Sí |
 
-**Aprobación contra fraudes.** El reembolso de una devolución o de una pérdida lo aprueba o rechaza, con
-un motivo, alguien con `orders:approve_refund`. Quien registró la devolución o la pérdida no puede
-aprobarla, aunque tenga el permiso. La decisión queda en la línea de tiempo de la orden.
+**Aprobación contra fraudes.** El reembolso de una devolución o de una pérdida lo aprueba o rechaza
+alguien con `orders:approve_refund`; para rechazarlo debe indicar un motivo. Quien registró la
+devolución o la pérdida no puede aprobarla, aunque tenga el permiso. La decisión queda en la línea de
+tiempo de la orden.
 
 **En la v0.4.0 la aprobación todavía no existe:** OrderFlow solicita los tres reembolsos solo. Se
 agrega después del inicio de sesión ([tarea](https://app.clickup.com/t/1dffe4jg4h8)), porque sin él no se
