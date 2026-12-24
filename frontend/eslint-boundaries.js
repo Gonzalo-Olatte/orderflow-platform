@@ -1,6 +1,7 @@
 // Regla de ESLint con los límites de los micro frontends (docs/ui-spec.md §1.1): cada proyecto solo
 // importa sus propios archivos, @orderflow/* por su nombre y paquetes de npm. Revisa todas las formas
-// de importar: import, export … from, import() y tipos import('…').
+// de importar: import, export … from, import(), tipos import('…') e
+// import … = require().
 import { dirname, join, relative } from 'node:path';
 
 const FEDERATION =
@@ -33,7 +34,7 @@ export default {
     },
   },
   create(context) {
-    const file = relative(context.cwd, context.filename).replaceAll('\\', '/');
+    const file = relative(import.meta.dirname, context.filename).replaceAll('\\', '/');
     const check = (node) => {
       if (!node) return;
       const fixed = node.type === 'TemplateLiteral' ? node.quasis[0].value.cooked : node.value;
@@ -48,6 +49,7 @@ export default {
       ExportAllDeclaration: (node) => check(node.source),
       ImportExpression: (node) => check(node.source),
       TSImportType: (node) => check(node.source),
+      TSExternalModuleReference: (node) => check(node.expression),
     };
   },
 };

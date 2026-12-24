@@ -37,6 +37,7 @@ new RuleTester({ languageOptions: { parser: tseslint.parser } }).run('boundaries
       cart('export const page = () => import(`../../../mf-ordenes/src/app/orders-page`);'),
       cart("export type Page = import('../../../mf-ordenes/src/app/orders-page').OrdersPage;"),
       cart("export * from '../../../mf-ordenes/src/app/routes';"),
+      cart("import routes = require('../../../mf-ordenes/src/app/routes');"),
       api("export { Toasts } from '../../../ui/src/lib/toasts';"),
       api("import { Shell } from '../../../../apps/shell/src/app/shell';"),
     ),

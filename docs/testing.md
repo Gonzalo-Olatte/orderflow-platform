@@ -68,7 +68,8 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
   sus pruebas de Vitest por separado. Después, Playwright abre los builds de producción con el shell
   y los cuatro remotos en puertos distintos. Comprueba el aislamiento de fallos: con `mf-carrito`
   caído, las demás vistas funcionan y el carrito muestra su error; un remoto que no contesta no frena
-  el arranque; y "Reintentar", recargar o volver atrás abren la vista cuando el remoto vuelve.
+  el arranque; y "Reintentar" y recargar abren la vista cuando el remoto vuelve. Volver atrás
+  también, salvo que haya fallado la descarga de su código.
 
 Más adelante se suma, dentro del marcador `integration`:
 

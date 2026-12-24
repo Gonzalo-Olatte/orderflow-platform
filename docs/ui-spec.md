@@ -94,8 +94,9 @@ para Angular 20 y 21.
   en el área de contenido el estado de error de §4 con "Reintentar". La barra lateral, la marca, la
   conexión en vivo y los demás remotos siguen funcionando. La barra del navegador conserva la
   dirección pedida. "Reintentar" carga el remoto sin recargar la página; solo si lo que falló fue la
-  descarga de su código la recarga, porque el navegador no vuelve a pedir un módulo que ya falló. Volver atrás o recargar también abre
-  la vista de nuevo, sin mostrar el error anterior.
+  descarga de su código la recarga, porque el navegador no vuelve a pedir un módulo que ya falló.
+  Recargar o volver atrás también intenta abrir la vista de nuevo; si falló la descarga del código,
+  volver atrás no alcanza y hay que recargar, que es lo que hace "Reintentar".
 - Un error al cargar el remoto se captura en la ruta del shell (`withNavigationErrorHandler`). Un error en ejecución dentro de un remoto lo registra el `ErrorHandler` global y muestra
   un toast, sin desmontar la barra lateral ni los demás remotos.
 - Prueba obligatoria (Playwright, en CI): con `mf-carrito` caído, el catálogo, las órdenes y la

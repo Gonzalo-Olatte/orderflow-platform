@@ -8,7 +8,7 @@ import { routes } from './app/routes';
 class Root {}
 
 bootstrapApplication(Root, {
-  providers: [provideRouter(routes, withComponentInputBinding())],
+  providers: [provideRouter(routes, withComponentInputBinding({ queryParams: false }))],
 }).catch((error: unknown) => {
   console.error(error);
 });

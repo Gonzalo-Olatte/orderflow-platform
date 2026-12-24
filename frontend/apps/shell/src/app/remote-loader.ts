@@ -66,7 +66,8 @@ function limitedRoute(route: Route): Route {
     ...(loadChildren && {
       loadChildren: async () => {
         const loaded = await limited(settled(loadChildren()));
-        return Array.isArray(loaded) ? loaded.map(limitedRoute) : loaded;
+        const routes = 'default' in loaded ? loaded.default : loaded;
+        return Array.isArray(routes) ? routes.map(limitedRoute) : routes;
       },
     }),
   };

@@ -290,10 +290,12 @@ describe('código que el remoto descarga al abrir sus rutas', () => {
     expect(await outcome).toMatchObject({ name: 'TimeoutError' });
   });
 
-  it('el límite alcanza a las rutas que se descargan después', async () => {
-    const [parent] = await routesOf([
-      { path: '', loadChildren: () => of([{ path: '', loadComponent: () => never }]) },
-    ]);
+  const later: Routes = [{ path: '', loadComponent: () => never }];
+  it.each([
+    ['como lista', () => of(later)],
+    ['como export default', () => Promise.resolve({ default: later })],
+  ])('el límite alcanza a las rutas que se descargan después, %s', async (_, loadChildren) => {
+    const [parent] = await routesOf([{ path: '', loadChildren }]);
     const [child] = (await parent?.loadChildren?.()) as Routes;
 
     const outcome = Promise.resolve(child?.loadComponent?.()).catch((error: unknown) => error);
@@ -303,12 +305,11 @@ describe('código que el remoto descarga al abrir sus rutas', () => {
   });
 
   it('entrega sin cambios lo que no es una lista de rutas', async () => {
-    const module = { default: [{ path: '', component: Page }] };
     const [parent] = await routesOf([
-      { path: '', loadChildren: () => Promise.resolve(module), loadComponent: () => Page },
+      { path: '', loadChildren: () => Page, loadComponent: () => Page },
     ]);
 
-    expect(await parent?.loadChildren?.()).toBe(module);
+    expect(await parent?.loadChildren?.()).toBe(Page);
     expect(await parent?.loadComponent?.()).toBe(Page);
   });
 });

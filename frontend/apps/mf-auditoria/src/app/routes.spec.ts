@@ -15,7 +15,7 @@ describe('rutas de mf-auditoria', () => {
             { path: 'auditoria', children: routes },
             { path: 'ordenes/:id/auditoria', children: routes },
           ],
-          withComponentInputBinding(),
+          withComponentInputBinding({ queryParams: false }),
           withRouterConfig({ paramsInheritanceStrategy: 'always' }),
         ),
       ],
