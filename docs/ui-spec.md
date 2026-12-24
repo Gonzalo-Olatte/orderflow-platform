@@ -544,7 +544,7 @@ orden, el carrito a los SKU de sus productos (3.9).
 | Estado | Indicador en la barra lateral | Comportamiento |
 |---|---|---|
 | **Conectado** | punto relleno y "En vivo" | Los cambios llegan solos. |
-| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Los datos visibles se mantienen. Al volver, el panel envía `resume` con el último `event_id` recibido, el canal por el que llegó y sus suscripciones (sin `event_id`, se suscribe y lee por REST), y recupera lo perdido sin recargar. Si la respuesta trae `complete: false`, cada vista recarga su dato por REST (ya suscrita). |
+| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria), que vuelve a empezar cuando una conexión dura al menos 15 s. Los datos visibles se mantienen. Al volver, el panel envía `resume` con el último `event_id` recibido, el canal por el que llegó y sus suscripciones (sin `event_id`, se suscribe y lee por REST), y recupera lo perdido sin recargar. Si la respuesta trae `complete: false`, cada vista recarga su dato por REST (ya suscrita). |
 | **Sin conexión** | punto tachado y "Sin conexión"; el banner usa `danger` | Tras 6 intentos fallidos o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". El panel sigue probando solo cada 30 s, y de inmediato al volver la red o la pestaña. |
 
 - El indicador es un botón: al pulsarlo muestra la hora del último evento recibido y, en
@@ -555,7 +555,7 @@ orden, el carrito a los SKU de sus productos (3.9).
   reanudar, para no depender de que el servidor conserve todos los eventos perdidos.
 - El heartbeat (`ping` cada 15 s, `pong`) es transparente para el usuario; solo un `pong`
   faltante pasa a "Reconectando". El servidor cierra con 4408 una conexión que no envía nada en
-  45 s, y con 4429 a un cliente que no lee sus eventos; ambos cierres se tratan como una caída.
+  90 s, y con 4429 a un cliente que no lee sus eventos; ambos cierres se tratan como una caída.
 - Al quedar activa una suscripción nueva, la vista vuelve a leer su dato por REST: un cambio ocurrido
   entre su primera lectura y la suscripción no llegaría por ningún lado.
 

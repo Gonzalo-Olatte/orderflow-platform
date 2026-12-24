@@ -61,7 +61,8 @@ CLOSE_TIMEOUT_SECONDS = 5.0
 
 @dataclass(frozen=True, slots=True)
 class LiveSettings:
-    heartbeat_timeout: float = 45.0
+    heartbeat_timeout: float = 90.0
+    """Mayor que los 61 s que los navegadores dejan entre dos ``ping`` de una pestaña oculta."""
     max_pending: int = 500
     max_subscriptions: int = 50
     max_message_bytes: int = 12_288

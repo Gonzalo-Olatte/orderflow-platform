@@ -229,7 +229,7 @@ def test_hostile_live_messages_get_an_answer_and_disturb_nobody(
                 answers += reply["type"] not in {"event", "price_changed", "stock_changed"}
             is_ack = isinstance(hostile, str) and hostile.startswith('{"type": "ack"')
             assert answers == 1 or (is_ack and answers == 0)
-            # Señal de vida: sin ella, el servidor cierra al observador a los 45 s.
+            # Señal de vida: sin ella, el servidor cierra al observador a los 90 s.
             watcher.send(json.dumps({"type": "ack", "event_id": str(uuid.uuid4())}))
 
         fuzzer.run("mensajes por WebSocket", message, attack, FUZZ_EXAMPLES * 10)

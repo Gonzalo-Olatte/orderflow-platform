@@ -137,7 +137,7 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
                 try:
                     message = receive(ws, timeout=HEARTBEAT_SECONDS)
                 except TimeoutError:
-                    # Como el panel: un ping cada 15 s mantiene viva la conexión (cierra a los 45).
+                    # Como el panel: un ping cada 15 s mantiene viva la conexión (cierra a los 90).
                     ws.send(json.dumps({"type": "ping"}))
                     continue
                 if message["type"] == "event" and message["order_id"] == order_id:

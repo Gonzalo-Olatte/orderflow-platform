@@ -68,4 +68,4 @@ de dominio lo hacía dar por publicado sin que la auditoría lo recibiera. Ver l
   exponerlo, el handshake debe validar el `Origin` contra una lista de orígenes permitidos y, con la
   4.11, el token del usuario.
 - **Operación:** los proxys y balanceadores delante de audit-catalog deben permitir el `Upgrade` y
-  un tiempo de inactividad mayor que el heartbeat (45 s).
+  un tiempo de inactividad mayor que el del servidor (90 s).
