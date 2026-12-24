@@ -15,7 +15,7 @@ Requiere Docker y uv. En Windows se ejecuta en Git Bash.
 
 | Categoría | Qué revisa | Cuándo falla |
 |-----------|------------|--------------|
-| `deps` | Cada `uv.lock` (y `package-lock.json` cuando exista el frontend) contra [OSV](https://osv.dev). | Vulnerabilidad alta o crítica con corrección disponible, o paquete malicioso. Las demás se muestran. |
+| `deps` | Cada `uv.lock` y el `package-lock.json` del panel contra [OSV](https://osv.dev). | Vulnerabilidad alta o crítica con corrección disponible, o paquete malicioso. Las demás se muestran. |
 | `code` | Análisis estático de seguridad del código Python (reglas `S` de Ruff, también en `make lint`). | Cualquier hallazgo sin una excepción explicada, en la línea o en `ruff.toml`. Las pruebas no se analizan. |
 | `secrets` | Credenciales en todo el historial de Git, merges incluidos (Gitleaks). | Cualquier credencial, o si no pudo leer el historial. |
 | `workflows` | Configuración de GitHub Actions (zizmor). | Hallazgo medio o mayor. |

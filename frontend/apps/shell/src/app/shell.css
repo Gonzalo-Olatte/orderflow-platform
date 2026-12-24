@@ -1,0 +1,81 @@
+:host {
+  display: grid;
+  grid-template-columns: 14rem 1fr;
+  min-height: 100vh;
+}
+
+header {
+  padding: 1.25rem 0.75rem;
+  background: #1f2937;
+  color: #ffffff;
+}
+
+.brand {
+  margin: 0 0.75rem 1.25rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+a {
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+a:hover,
+a.active {
+  background: #374151;
+}
+
+a:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+main {
+  width: 100%;
+  max-width: 1200px;
+  padding: 1.5rem;
+}
+
+/* Aparece solo si la carga demora, para que no parpadee en cada cambio de vista. */
+.loading {
+  margin: 0;
+  animation: appear 0s 300ms both;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+@media (width < 760px) {
+  :host {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  header {
+    padding: 0.75rem;
+  }
+
+  .brand {
+    margin-bottom: 0.5rem;
+  }
+
+  nav {
+    flex-flow: row wrap;
+  }
+
+  main {
+    padding: 1rem;
+  }
+}

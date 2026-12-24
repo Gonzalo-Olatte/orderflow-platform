@@ -1,0 +1,6 @@
+{
+  "mf-catalogo": "http://localhost:4201/remoteEntry.json",
+  "mf-carrito": "http://localhost:4202/remoteEntry.json",
+  "mf-ordenes": "http://localhost:4203/remoteEntry.json",
+  "mf-auditoria": "http://localhost:4204/remoteEntry.json"
+}

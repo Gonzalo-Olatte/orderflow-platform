@@ -1,0 +1,4 @@
+{
+  "ordersUrl": "http://localhost:8000",
+  "auditUrl": "http://localhost:8001"
+}

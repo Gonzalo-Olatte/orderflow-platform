@@ -1,0 +1,17 @@
+<header>
+  <p class="brand">OrderFlow</p>
+  <nav aria-label="Principal">
+    @for (link of links; track link.path) {
+      <a [routerLink]="link.path" routerLinkActive="active" ariaCurrentWhenActive="page">
+        {{ link.label }}
+      </a>
+    }
+  </nav>
+</header>
+<main>
+  @if (loading()) {
+    <p class="loading" role="status">Cargando la vista…</p>
+  }
+  <router-outlet />
+</main>
+<of-toast-outlet />

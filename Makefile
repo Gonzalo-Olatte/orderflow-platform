@@ -9,10 +9,10 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api audit-api consume relay expire reconcile verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e security mutation
+.PHONY: help up down migrate seed api audit-api consume relay expire reconcile verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e security mutation panel-install panel panel-lint panel-test panel-e2e
 
 help: ## Lista los comandos disponibles
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
 
 up: ## Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy
 	docker compose up -d --wait
@@ -97,3 +97,18 @@ mutation: ## Mutation testing del dominio de cada servicio (falla si sobrevive u
 		echo "==> $$svc"; \
 		bash scripts/check-mutation.sh $$svc; \
 	done
+
+panel-install: ## Instala las dependencias del panel desde su lockfile (requiere Node, ver frontend/README.md)
+	cd frontend && npm ci
+
+panel: ## Levanta el panel en http://localhost:4200 con sus cuatro remotos (Ctrl+C para detener)
+	cd frontend && npm run dev
+
+panel-lint: ## Prettier y ESLint del panel, con los límites entre micro frontends
+	cd frontend && npm run format:check && npm run lint
+
+panel-test: ## ng test de cada proyecto del panel con cobertura 100%
+	cd frontend && npm test
+
+panel-e2e: ## Construye el panel y lo recorre con Playwright, también con un remoto caído
+	cd frontend && npm run build && npx playwright install chromium && npm run e2e

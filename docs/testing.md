@@ -18,7 +18,7 @@ Ningún cambio entra a `development`, ni se promueve `development` → `QA` → 
 | Mutation testing del dominio           | Ningún mutante del dominio de los dos servicios sobrevive.          |
 | Extremo a extremo                      | Las pruebas de `e2e/` en verde con los procesos reales de ambos servicios. |
 | Seguridad                              | Sin vulnerabilidades conocidas altas con corrección, y todos los ataques en verde ([`security.md`](security.md)). |
-| Frontend (cuando exista)               | `ng test` headless con 100% de cobertura y `ng build`.              |
+| Panel                                  | Prettier, ESLint, `ng test` de cada proyecto con 100% de cobertura, `ng build` y los recorridos de Playwright. |
 
 El check agregador `CI` falla si falla cualquier job; es el que exige la protección de ramas.
 
@@ -64,6 +64,13 @@ El check agregador `CI` falla si falla cualquier job; es el que exige la protecc
   eventos esperan en el outbox, la auditoría responde 503 mientras MongoDB no está, y al volver todo
   la línea de tiempo se completa sin pérdidas ni duplicados y sin que se caiga ningún proceso. No mide cobertura: no tiene código propio.
 
+- **Panel** (`frontend/`, `make panel-test` y `make panel-e2e`): cada aplicación y cada librería corre
+  sus pruebas de Vitest por separado. Después, Playwright abre los builds de producción con el shell
+  y los cuatro remotos en puertos distintos. Comprueba el aislamiento de fallos: con `mf-carrito`
+  caído, las demás vistas funcionan y el carrito muestra su error; un remoto que no contesta no frena
+  el arranque; y "Reintentar" y recargar abren la vista cuando el remoto vuelve. Volver atrás
+  también, salvo que haya fallado la descarga de su código.
+
 Más adelante se suma, dentro del marcador `integration`:
 
 - **Test de concurrencia de sobreventa:** varias reservas simultáneas sobre el mismo SKU nunca dejan
@@ -73,6 +80,9 @@ Más adelante se suma, dentro del marcador `integration`:
 
 - Se mide sobre el paquete de cada servicio (`orders_inventory`, `audit_catalog`) con cobertura de
   ramas. Cualquier valor por debajo de 100% hace fallar Pytest.
+- En el panel se mide con Vitest sobre cada proyecto, también los archivos que ninguna prueba
+  importa. Se excluyen los `index.ts` de las librerías, que solo reexportan, y `main.ts` y
+  `bootstrap.ts`, que arrancan la página en el navegador y los ejercita Playwright.
 - Exclusiones automáticas solo para código que no se ejecuta por diseño: `if TYPE_CHECKING:` y
   cuerpos `...` de los `Protocol`.
 - `# pragma: no cover` solo se acepta con una justificación explícita en la descripción del PR.

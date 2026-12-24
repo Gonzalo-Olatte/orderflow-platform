@@ -11,19 +11,19 @@ construyen contra este documento; cualquier cambio de pantalla o de texto se hac
 
 ## 1. Stack del panel
 
-Versiones vigentes al 16-12-2026; la 4.1 fija las exactas en `package.json`.
+Las versiones exactas están fijadas en [`frontend/package.json`](../frontend/package.json) y su lockfile.
 
 | Pieza | Decisión |
 |---|---|
-| Framework | Angular 22 (estable 22.3), TypeScript 6 en modo estricto |
+| Framework | Angular 22.3, TypeScript 6.0 en modo estricto (Angular 22 todavía no admite TypeScript 7), Node 26 LTS |
 | Componentes | Standalone, sin NgModules; detección de cambios sin zone.js, con `OnPush` (por defecto desde la 22) |
 | Estado | Signals; `resource`/`httpResource` para lecturas; servicios por dominio |
 | Formularios | Signal Forms (estables desde la 22) |
 | Plantillas | Control de flujo `@if`, `@for`, `@defer` para cargar vistas bajo demanda |
-| HTTP | `HttpClient` con Fetch, interceptores para `Idempotency-Key` y errores `{error, detail}` |
+| HTTP | `HttpClient` con Fetch, interceptores para `Idempotency-Key` y errores `{error, detail}`, que llegan a las vistas como `ApiError` |
 | Tiempo real | WebSocket nativo envuelto en un servicio con signals (estados de §6) |
 | Pruebas | Vitest para `ng test` (cobertura 100 %), Playwright para recorridos |
-| Workspace | Workspace del CLI de Angular con un solo `package.json`; Nx queda como opción que la 4.1 evalúa (su ventaja es construir solo lo que cambió) |
+| Workspace | Workspace del CLI de Angular con un solo `package.json`. Se evaluó Nx y se descartó por ahora: su ventaja es construir solo lo que cambió, y los ocho proyectos se construyen y prueban completos en un par de minutos |
 | Estilos | Tailwind CSS v4: los tokens (§3.1 y §3.2) son variables CSS declaradas en `@theme`, así la marca del tenant cambia en ejecución sin recompilar; íconos SVG en línea |
 | Componentes accesibles | En `libs/ui`, sobre Angular CDK (foco, diálogos, menús), compartidos por el shell y los remotos |
 
@@ -36,11 +36,12 @@ ninguna de las dos cosas.
 
 **Herramienta:** `@angular-architects/native-federation` sobre el builder ESBuild de Angular, con
 módulos ES nativos y *import maps*. Se descarta Module Federation de webpack porque el builder de
-webpack está deprecado en Angular 22. La versión de Native Federation para Angular 22 (la 22.x,
-que anuncia un orquestador nuevo en su v4) y su API exacta se confirman en la 4.1 antes de crear el
-workspace.
+webpack está deprecado en Angular 22. Se usa la versión 22.3, que sigue los números de Angular y trae
+el orquestador v4 (`@softarc/native-federation-orchestrator`). El paquete con sufijo `-v4` es solo
+para Angular 20 y 21.
 
-**Piezas** (un workspace Angular en `frontend/`):
+**Piezas** (un workspace Angular en `frontend/`, con las aplicaciones en `apps/` y las librerías en
+`libs/`, que se importan como `@orderflow/ui`, `@orderflow/api` y `@orderflow/live`):
 
 | Proyecto | Tipo | Contenido | Puerto local |
 |---|---|---|---|
@@ -61,7 +62,9 @@ workspace.
   auditoría cargue solo `mf-auditoria` y siga funcionando con `mf-ordenes` caído.
 - Las URLs de los remotos salen de `federation.manifest.json`, que se sirve aparte por entorno
   (local, CI, nube). Cambiar un remoto de versión no exige recompilar el shell.
-- Angular, RxJS, `libs/ui`, `libs/api` y `libs/live` se comparten como *singleton*. El workspace
+- Las direcciones de las dos APIs salen de `config.json`, que también se sirve por entorno.
+- Angular, RxJS, `libs/ui`, `libs/api` y `libs/live` se comparten como *singleton*, siempre en una
+  sola copia y servidas por el shell: ningún remoto depende de archivos de otro remoto. El workspace
   tiene un solo `package.json`, así que un mismo build siempre usa las mismas versiones. El riesgo
   real es desplegar un remoto viejo junto a un shell nuevo. Por eso cada build publica en su
   `remoteEntry.json` la versión del workspace, y el paso de despliegue compara cada remoto contra el
@@ -77,17 +80,24 @@ workspace.
   funcionan aunque `mf-carrito` esté caído.
 - Navegar de un dominio a otro se hace con rutas (por ejemplo, "Ver auditoría" navega a
   `/ordenes/:id/auditoria`), nunca cargando componentes de otro remoto.
+- Una página recibe como `input` los parámetros de su ruta (`:id`). Los de consulta (`?q=`) los lee
+  de `ActivatedRoute`: así `?id=` no puede pasar por un número de orden.
 
 **Aislamiento de fallos:**
 
-- El arranque del shell no depende de los remotos: `initFederation` se llama con el manifiesto y un
-  `remoteEntry.json` inalcanzable se registra y se ignora (se reintenta al entrar a su ruta), nunca
-  detiene el arranque.
+- El arranque del shell no depende de los remotos: `initFederation` registra solo al shell, y cada
+  remoto se registra con `initRemoteEntry` al entrar a su ruta. Pasarle el manifiesto completo haría
+  que el arranque esperara a todos, sin límite de tiempo. Cada paso de la carga espera 10 s como
+  máximo, incluido el código que el remoto descarga al abrir sus propias rutas. Si tarda, el shell
+  avisa "Cargando la vista…".
 - Si un remoto no carga (imagen caída, manifiesto apuntando mal, error al iniciar), el shell muestra
   en el área de contenido el estado de error de §4 con "Reintentar". La barra lateral, la marca, la
-  conexión en vivo y los demás remotos siguen funcionando.
-- Un error al cargar el remoto se captura en la ruta del shell (`loadRemoteModule` con manejo de
-  error). Un error en ejecución dentro de un remoto lo registra el `ErrorHandler` global y muestra
+  conexión en vivo y los demás remotos siguen funcionando. La barra del navegador conserva la
+  dirección pedida. "Reintentar" carga el remoto sin recargar la página; solo si lo que falló fue la
+  descarga de su código la recarga, porque el navegador no vuelve a pedir un módulo que ya falló.
+  Recargar o volver atrás también intenta abrir la vista de nuevo; si falló la descarga del código,
+  volver atrás no alcanza y hay que recargar, que es lo que hace "Reintentar".
+- Un error al cargar el remoto se captura en la ruta del shell (`withNavigationErrorHandler`). Un error en ejecución dentro de un remoto lo registra el `ErrorHandler` global y muestra
   un toast, sin desmontar la barra lateral ni los demás remotos.
 - Prueba obligatoria (Playwright, en CI): con `mf-carrito` caído, el catálogo, las órdenes y la
   auditoría funcionan y el carrito muestra su error.
