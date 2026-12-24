@@ -126,8 +126,8 @@ los criterios de aceptación de tareas que ya existen.
 | Órdenes: lista, creación y detalle | `/ordenes`, `/ordenes/nueva`, `/ordenes/:id` | 4.3 | orders-inventory `/orders` |
 | Línea de tiempo de auditoría | `/auditoria` (buscar una orden) y `/ordenes/:id/auditoria` | 4.4 | audit-catalog `/orders/{id}/timeline` |
 
-Fuera de alcance: inicio de sesión (4.11), administración de tenants y edición de la marca (la marca
-se lee, no se edita desde el panel).
+Fuera de alcance: inicio de sesión y exigencia de permisos (4.11), administración de tenants y edición
+de la marca (la marca se lee, no se edita desde el panel).
 
 ### Reglas de origen de datos
 
@@ -163,9 +163,10 @@ siempre trabaja dentro de un tenant. Al iniciar lee sus políticas y su moneda d
 - **Envío:** `couriers` es la lista de couriers con los que despacha la tienda. Con una lista, el
   formulario de despacho ofrece solo esos; vacía, el courier es texto libre. La API rechaza con 422
   uno que no esté en la lista. No hay costo de envío.
-- **Roles:** hasta la 4.11 el panel muestra juntas las acciones de tienda (ajustar stock, despachar,
-  marcar entregada, registrar entrega fallida, recibir devolución) y las de cliente (carrito, pagar,
-  retracto). Con la 4.11 cada acción se muestra solo al rol que la puede hacer.
+- **Permisos:** cada botón está ligado a un permiso de
+  [`docs/roles-and-permissions.md`](roles-and-permissions.md), que dice qué roles lo tienen (§4.1).
+  Hasta la 4.11 todos están habilitados y el panel muestra juntas las acciones de tienda y las de
+  cliente.
 - **Cómo se resuelve el tenant actual queda abierto** hasta la 4.11 (autenticación). Hasta entonces
   el panel usa el tenant por defecto que también usa audit-catalog.
 
@@ -268,12 +269,48 @@ administrador del tenant (depende de los roles de la 4.11).
   blanco), **con datos**, **vacío** (ilustración del tenant, texto y acción sugerida) y **error**
   (ilustración, `detail` traducido según §8 y botón "Reintentar").
 
+### 4.1 Permisos
+
+Las vistas preguntan por el permiso a un solo servicio del panel (4.1.1), nunca por el rol. **En este
+sprint el servicio responde que sí a todo.** Cuando haya inicio de sesión (4.11) responderá según la
+persona, sin cambiar las vistas:
+
+- Un botón sin permiso **no se muestra**; no aparece deshabilitado. Deshabilitado significa que la
+  acción es suya pero ahora no se puede, por ejemplo "Agregar" sin stock.
+- El permiso se suma a las reglas de cada pantalla: "Despachar" pide el permiso y que la orden esté
+  pagada.
+- En una orden propia solo se muestran las acciones de cliente (permisos `_own`), aunque la persona
+  también trabaje en la tienda. Se aplica cuando haya inicio de sesión.
+- "Reintentar", "Usar N" y los botones de confirmar de un diálogo usan el permiso de la acción que
+  repiten o completan. Copiar, filtrar, desplegar y reconectar no piden permiso.
+- La búsqueda de la barra superior muestra solo resultados de las vistas permitidas.
+- La línea de eventos con los contadores del día (4.9.2) pide `orders:read_timeline`. El simulador "Dos
+  compradores, una chaqueta" pide `orders:create_own`, porque crea órdenes reales.
+- Ocultar un botón es una ayuda, no la protección: la API rechaza igual la petición.
+
+| Entrada de la barra lateral | Permiso |
+|---|---|
+| Catálogo y stock | `catalog:read` |
+| Carrito | `carts:use_own` |
+| Órdenes | `orders:read` o `orders:read_own` |
+| Auditoría | `orders:read_timeline` |
+
+Abrir la ruta de una vista sin su permiso lleva a la primera vista permitida. Si no hay ninguna, como le
+ocurre al administrador de plataforma, el panel muestra "Tu cuenta no tiene vistas en este panel".
+
 ## 5. Pantallas
 
 ### 5.1 Catálogo y stock (`/catalogo`)
 
 Arriba, cuatro indicadores calculados con las filas: unidades disponibles (sobre el total en
 bodega), reservadas, productos con pocas unidades (umbral del tenant) y productos sin stock.
+
+| Botón o dato | Permiso |
+|---|---|
+| Ver la vista | `catalog:read` |
+| Indicadores, barra de stock, unidades en bodega y reservadas | `stock:read`; sin él cada producto dice solo "N disponibles" o "Sin stock", y la vista no se suscribe al canal `stock` |
+| Agregar al carrito | `carts:use_own` |
+| Ajustar stock | `stock:adjust` |
 
 Tabla con una fila por producto, ordenada por SKU:
 
@@ -305,6 +342,12 @@ se mantiene.
   `available`). Deshabilitado si `available` es 0 ("Sin stock").
 
 ### 5.2 Carrito (`/carrito`)
+
+| Botón | Permiso |
+|---|---|
+| Ver la vista, cambiar la cantidad, Quitar, Armar un carrito nuevo | `carts:use_own` |
+| Aceptar nuevo precio, Aplicar precio nuevo | `carts:use_own` |
+| Comprar | `carts:use_own` y `orders:create_own` |
 
 - Muestra productos, cantidades, subtotales, total y la cuenta regresiva del carrito
   ("Tu carrito vence en 1 h 42 min"), contada en el navegador desde `seconds_left` (lo calcula el
@@ -346,6 +389,11 @@ se mantiene.
 
 ### 5.3 Órdenes: lista (`/ordenes`)
 
+| Botón | Permiso |
+|---|---|
+| Ver la lista y abrir una orden | `orders:read` (todas) u `orders:read_own` (solo las propias) |
+| Crear orden | `orders:create_own` |
+
 - Tabla: número corto de orden (8 primeros caracteres, el completo al pasar el cursor y con botón
   copiar), fecha de creación, estado (insignia de color, §5.5), total y una columna "Plazo o motivo":
   "Pagar antes de" en Pendiente de pago, courier y seguimiento en En despacho, "Retracto hasta" en
@@ -356,6 +404,8 @@ se mantiene.
 - **Vacío:** "Aún no hay órdenes" con `images.empty_orders` y botón "Crear orden".
 
 ### 5.4 Órdenes: creación (`/ordenes/nueva`)
+
+Toda la vista, con "Agregar línea" y "Crear orden", pide `orders:create_own`.
 
 - Formulario de líneas: producto (buscador por SKU o nombre que muestra el disponible), cantidad y
   subtotal estimado; botón "Agregar línea" hasta `effective_max_order_lines` (por defecto 150,
@@ -383,7 +433,7 @@ se mantiene.
   Cancelada, No entregada, Devolución en camino y Devuelta reemplazan el indicador por su insignia y
   la fecha.
 - Enlace "Ver auditoría" a la línea de tiempo.
-- **Acciones según el estado:** solo se muestran las válidas.
+- **Acciones según el estado:** solo se muestran las válidas y con permiso (segunda tabla).
 
 | Estado | Insignia | Acciones visibles |
 |---|---|---|
@@ -397,14 +447,27 @@ se mantiene.
 | `RETURNED` | "Devuelta", neutra | — |
 | `CANCELLED` | "Cancelada", `danger` | — |
 
+| Botón | Permiso |
+|---|---|
+| Ver la orden | `orders:read` u `orders:read_own` |
+| Ver auditoría | `orders:read_timeline` |
+| Pagar, Aprobar pago, Rechazar pago | `orders:pay_own` |
+| Cancelar | `orders:cancel` u `orders:cancel_own` |
+| Despachar | `orders:dispatch` |
+| Marcar entregada | `orders:deliver` |
+| Registrar entrega fallida, Registrar pérdida | `orders:fail_delivery` |
+| Recibir devolución | `orders:receive_return` |
+| Retracto | `orders:retract_own` |
+
 - **Pagar:** crea la transacción (`POST /orders/{id}/payment-transactions`) y abre la pasarela
   simulada: diálogo "Pasarela de pago de prueba" con el monto que entregó esa respuesta, "Aprobar
   pago" y "Rechazar pago". La elección se envía a la `url` de la transacción (`{token, approve}`) y
   después se confirma con `POST /orders/{id}/payment` (`{token}`). Cerrar el diálogo sin elegir no
   cobra nada y "Pagar" crea otra transacción. Resultado `ACCEPTED` (200): toast "Pago aprobado".
   `REJECTED` (200): la orden pasa a Cancelada con "Pago rechazado".
-- **Cancelar:** diálogo de confirmación con motivo (Cliente / Tienda). Si estaba pagada: "Se
-  solicitará el reembolso del pago".
+- **Cancelar:** diálogo de confirmación con motivo (Cliente / Tienda). Elegir el motivo pide
+  `orders:cancel`; quien solo tiene `orders:cancel_own` no ve el selector y se envía `CUSTOMER`. Si
+  estaba pagada: "Se solicitará el reembolso del pago".
 - **Despachar:** diálogo con courier y número de seguimiento (máximo 80 caracteres cada uno).
 - **Registrar entrega fallida** (`POST /orders/{id}/fail-delivery`): diálogo con el motivo, `LOST`
   "El courier perdió el paquete", `REFUSED` "El cliente lo rechazó" o `UNREACHABLE` "No se encontró al
@@ -413,8 +476,8 @@ se mantiene.
   bodega". La orden muestra después ese motivo.
 - **Registrar pérdida:** el paquete se perdió en el viaje de vuelta. Misma ruta con `LOST` y
   confirmación "Se solicitará el reembolso".
-- **Retracto:** confirmación "El cliente debe devolver el producto. El reembolso se solicita cuando la
-  bodega lo reciba y lo revise".
+- **Retracto:** confirmación "Debes devolver el producto. El reembolso se solicita cuando la bodega lo
+  reciba y lo revise".
 - **Recibir devolución** (`POST /orders/{id}/receive-return`): confirmación "La orden se marcará como
   devuelta, sus unidades vuelven al stock y se solicitará el reembolso". Si el motivo es `LOST`, omite
   el reembolso, que ya se solicitó.
@@ -438,6 +501,8 @@ se mantiene.
   segundos"; el diálogo queda abierto y "Reintentar" repite el mismo paso, que es seguro.
 
 ### 5.6 Línea de tiempo de auditoría (`/auditoria` y `/ordenes/:id/auditoria`)
+
+Las dos rutas, con "Ver detalle", piden `orders:read_timeline`.
 
 - `/auditoria` (entrada "Auditoría" de la barra lateral) muestra un buscador por número de orden y
   las últimas órdenes vistas en esta sesión; elegir una navega a `/ordenes/:id/auditoria`.
@@ -571,5 +636,6 @@ Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuest
 | `GET /orders` con paginación y filtro por estado | Derivado a planificación |
 | Protocolo `/ws`, reanudación y avisos del carrito | 3.8 y 3.9 |
 | Resolución del tenant actual | 4.11 |
-| Roles (cliente, operador, administrador del tenant, administrador de plataforma con selector de tenant) y tienda para clientes con el tenant por dominio | Propuesta en revisión con Gonzalo; la tienda va a planificación |
+| Exigir los permisos de [`docs/roles-and-permissions.md`](roles-and-permissions.md) y mostrar a cada persona solo lo suyo | Con la 4.11 |
+| Tienda para clientes con el tenant por dominio y selector de tenant para el administrador de plataforma | Va a planificación |
 | Contraste de `primary` contra los fondos del preset en audit-catalog, y preset en `libs/ui` | Tareas nuevas del Sprint 4 (T1 y T2) |

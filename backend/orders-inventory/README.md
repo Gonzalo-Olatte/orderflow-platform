@@ -177,8 +177,9 @@ carga nada.
 
 La plataforma todavía no identifica al tenant de una petición, así que se vende siempre con
 `default`. Lo resuelve una sola dependencia (`current_tenant` en
-`infrastructure/api/dependencies.py`). Tampoco hay roles: hasta que existan, quien llega a la API
-puede cambiar las políticas, igual que los precios y el stock.
+`infrastructure/api/dependencies.py`). Los
+[permisos por rol](../../docs/roles-and-permissions.md) están definidos, pero aún no se exigen: hasta
+entonces, quien llega a la API puede cambiar las políticas, igual que los precios y el stock.
 
 **Actualizar una instalación anterior** (de la v0.2.0 a la v0.3.0):
 

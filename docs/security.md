@@ -76,7 +76,7 @@ obtiene en local con esa semilla.
 | API2 Autenticación | Pendiente | [Tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
 | API3 Autorización a nivel de propiedad | Cubierta en la entrada | Un campo no admitido da 422: [`test_unknown_fields_are_rejected_by_name`](../backend/orders-inventory/tests/unit/infrastructure/api/test_request_limits.py), [`test_price_and_quantity_cannot_be_altered`](../e2e/tests/security/test_business_abuse.py). Quién puede ver cada campo depende de la [tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
 | API4 Consumo de recursos sin límite | Parcial | Topes de cuerpo, líneas, página y mensaje: [`test_resource_limits.py`](../e2e/tests/security/test_resource_limits.py). En el backlog: [límites por cliente](https://app.clickup.com/t/1dffe4jfc2t) y [paginación de productos](https://app.clickup.com/t/1dffe4jfc2v). |
-| API5 Autorización a nivel de función | Pendiente | No hay roles: cualquiera puede ajustar stock o políticas. [Tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
+| API5 Autorización a nivel de función | Pendiente | Los [permisos por rol](roles-and-permissions.md) están definidos, pero aún no se exigen: cualquiera puede ajustar stock o políticas. Tareas: [exigirlos](https://app.clickup.com/t/1dffe4jg4a3) y [probarlos](https://app.clickup.com/t/1dffe4jf9pr). |
 | API6 Flujos de negocio sensibles | Parcial | Sobreventa, doble cobro y devoluciones repetidas: [`test_business_abuse.py`](../e2e/tests/security/test_business_abuse.py). En el backlog: [órdenes sin pagar que retienen stock](https://app.clickup.com/t/1dffe4jfc2u). |
 | API7 SSRF | No aplica | Ningún servicio pide una URL que entregue el cliente. Las de la marca solo se guardan y las muestra el navegador. |
 | API8 Configuración insegura | Cubierta | Errores sin datos internos: [`test_api_fuzz.py`](../e2e/tests/security/test_api_fuzz.py); `workflows`, `secrets` e `images`; puertos solo en `127.0.0.1`. Las APIs no se publican todavía. |
@@ -91,7 +91,7 @@ obtiene en local con esa semilla.
 
 ## Riesgos abiertos
 
-- **Sin autenticación ni roles.** Los servicios no deben exponerse a Internet hasta la
+- **Sin autenticación ni permisos exigidos.** Los servicios no deben exponerse a Internet hasta la
   [tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr).
 - **Sin límites de uso por cliente**: [tarea](https://app.clickup.com/t/1dffe4jfc2t).
 - **Órdenes sin pagar que retienen stock** hasta que vencen: [tarea](https://app.clickup.com/t/1dffe4jfc2u).
