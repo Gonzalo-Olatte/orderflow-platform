@@ -168,8 +168,14 @@ def test_openapi_documents_the_order_routes(client):
     create = spec["paths"]["/orders"]["post"]
     assert set(create["responses"]) == {"201", "400", "404", "409", "413", "422", "503"}
     assert "Idempotent-Replayed" in create["responses"]["201"]["headers"]
-    header = next(p for p in create["parameters"] if p["in"] == "header")
-    assert header["name"] == "Idempotency-Key"
+    checkout = spec["paths"]["/carts/{cart_id}/checkout"]["post"]
+    for operation in (create, checkout):
+        header = next(p for p in operation["parameters"] if p["in"] == "header")
+        assert header["name"] == "Idempotency-Key"
+        assert header["required"] is True
+        assert header["schema"]["type"] == "string"
+        assert header["schema"]["examples"]
+        assert "anyOf" not in header["schema"]
     assert set(spec["paths"]["/orders/{order_id}/cancellation"]["post"]["responses"]) == {
         "200",
         "400",

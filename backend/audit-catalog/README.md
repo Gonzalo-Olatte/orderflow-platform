@@ -721,7 +721,7 @@ Trabaja en su propia base (`audit_catalog_verificacion_…`) y su propio exchang
 llegan a la auditoría real ni a otro recorrido; borra ambos al terminar, con las mismas salvedades
 que el recorrido del catálogo (el exchange queda si es RabbitMQ el que no responde). La API se
 conecta a MongoDB y RabbitMQ a través de proxys TCP que el recorrido corta y restablece, y usa un
-heartbeat de 3 s para no esperar los 45 s reales. Termina con
+heartbeat de 3 s para no esperar los 90 s reales. Termina con
 `Todo como se esperaba.` o con código 1:
 
 ```text

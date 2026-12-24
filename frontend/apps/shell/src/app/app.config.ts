@@ -11,6 +11,7 @@ import {
   withRouterConfig,
 } from '@angular/router';
 import { ApiConfig, provideApi } from '@orderflow/api';
+import { provideLive } from '@orderflow/live';
 import { routes } from './app.routes';
 import { PanelErrorHandler } from './panel-error-handler';
 import { Federation, FEDERATION } from './remote-loader';
@@ -23,6 +24,7 @@ export function appConfig(federation: Federation, api: ApiConfig): ApplicationCo
       { provide: ErrorHandler, useClass: PanelErrorHandler },
       provideBrowserGlobalErrorListeners(),
       provideApi(api),
+      provideLive(api.auditUrl),
       provideRouter(
         routes,
         // Solo los parámetros de la ruta: `?id=…` no debe pasar por un número de orden.

@@ -4,3 +4,5 @@ coverage/
 test-results/
 playwright-report/
 package-lock.json
+# Código generado: npm run api:generate
+libs/api/src/lib/generated/

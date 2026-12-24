@@ -1,4 +1,4 @@
-import { HttpRequest, HttpResponse } from '@angular/common/http';
+import { HttpErrorResponse, HttpRequest } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import {
@@ -6,15 +6,14 @@ import {
   apiErrorInterceptor,
   AuditClient,
   generalMessage,
+  OrderOut,
   OrdersClient,
+  Permissions,
+  PERMISSIONS,
   provideApi,
   REQUEST_TIMEOUT_MS,
 } from '@orderflow/api';
 import { firstValueFrom, throwError } from 'rxjs';
-
-interface Product {
-  sku: string;
-}
 
 function setup() {
   TestBed.configureTestingModule({
@@ -30,7 +29,9 @@ function setup() {
   };
 }
 
-describe('clientes de las APIs', () => {
+const ORDER = { order_id: 'o-1', status: 'PENDING_PAYMENT', total: '9990' } as OrderOut;
+
+describe('clientes generados', () => {
   afterEach(() => {
     TestBed.inject(HttpTestingController).verify();
   });
@@ -38,49 +39,52 @@ describe('clientes de las APIs', () => {
   it('cada cliente llama a su servicio y devuelve la respuesta', async () => {
     const { orders, audit, http } = setup();
 
-    const product = firstValueFrom(orders.request<Product>('GET', '/products/MUG-1'));
-    const page = firstValueFrom(
-      audit.request<Product[]>('GET', '/catalog/products', undefined, { params: { limit: 100 } }),
-    );
-    http.expectOne('https://orders.test/products/MUG-1').flush({ sku: 'MUG-1' });
-    http.expectOne('https://audit.test/catalog/products?limit=100').flush([]);
+    const cart = firstValueFrom(orders.getCart({ cart_id: 'c/1' }));
+    const page = firstValueFrom(audit.listProducts({ limit: 100, after: 'MUG-1' }));
+    http.expectOne('https://orders.test/carts/c%2F1').flush({ cart_id: 'c/1' });
+    http
+      .expectOne('https://audit.test/catalog/products?after=MUG-1&limit=100')
+      .flush({ products: [], next_after: null });
 
-    expect(await product).toEqual({ sku: 'MUG-1' });
-    expect(await page).toEqual([]);
+    expect((await cart).cart_id).toBe('c/1');
+    expect(await page).toEqual({ products: [], next_after: null });
   });
 
-  it('envía el cuerpo, la Idempotency-Key y el tiempo máximo de espera', async () => {
+  it('envía el cuerpo y la Idempotency-Key, y entrega las cabeceras de la respuesta', async () => {
+    const { orders, http } = setup();
+    const body = { items: [{ sku: 'MUG-1', quantity: 2 }] };
+
+    const created = firstValueFrom(
+      orders.createOrder$Response({ 'Idempotency-Key': 'clave-1', body }),
+    );
+    const call = http.expectOne({ method: 'POST', url: 'https://orders.test/orders' });
+    call.flush(ORDER, {
+      status: 201,
+      statusText: 'Created',
+      headers: { 'Idempotent-Replayed': 'true' },
+    });
+
+    expect(call.request.body).toEqual(body);
+    expect(call.request.headers.get('Idempotency-Key')).toBe('clave-1');
+    const response = await created;
+    expect(response.body).toEqual(ORDER);
+    expect(response.headers.get('Idempotent-Replayed')).toBe('true');
+  });
+
+  it('ninguna petición espera sin límite', () => {
     const { orders, http } = setup();
 
-    const order = firstValueFrom(
-      orders.request('POST', '/orders', { lines: [] }, { idempotencyKey: 'clave-1' }),
-    );
-    const { request, flush } = testRequest(http, 'https://orders.test/orders');
-    flush({});
-    await order;
+    orders.listProducts().subscribe();
 
-    expect(request.method).toBe('POST');
-    expect(request.body).toEqual({ lines: [] });
-    expect(request.headers.get('Idempotency-Key')).toBe('clave-1');
+    const { request } = http.expectOne('https://orders.test/products');
     expect(request.timeout).toBe(REQUEST_TIMEOUT_MS);
-  });
-
-  it('no envía Idempotency-Key si no se la piden', async () => {
-    const { orders, http } = setup();
-
-    const products = firstValueFrom(orders.request('GET', '/products'));
-    const { request, flush } = testRequest(http, 'https://orders.test/products');
-    flush([]);
-    await products;
-
-    expect(request.headers.has('Idempotency-Key')).toBe(false);
   });
 
   it('entrega los errores con el código y el detalle de la API', async () => {
     const { orders, http } = setup();
     const body = { error: 'CartPriceChangedError', detail: 'Cambió un precio', changes: [] };
 
-    const checkout = firstValueFrom(orders.request('POST', '/carts/1/checkout'));
+    const checkout = firstValueFrom(orders.checkout({ cart_id: '1', 'Idempotency-Key': 'k' }));
     http
       .expectOne('https://orders.test/carts/1/checkout')
       .flush(body, { status: 409, statusText: 'Conflict' });
@@ -103,7 +107,7 @@ describe('clientes de las APIs', () => {
   ])('acepta una respuesta de error que no es de la API: %s', async (_case, body) => {
     const { audit, http } = setup();
 
-    const timeline = firstValueFrom(audit.request('GET', '/orders/1/timeline'));
+    const timeline = firstValueFrom(audit.orderTimeline({ order_id: '1' }));
     http
       .expectOne('https://audit.test/orders/1/timeline')
       .flush(body, { status: 502, statusText: 'Bad Gateway' });
@@ -119,7 +123,7 @@ describe('clientes de las APIs', () => {
   it('informa estado 0 si no hubo respuesta', async () => {
     const { orders, http } = setup();
 
-    const products = firstValueFrom(orders.request('GET', '/products'));
+    const products = firstValueFrom(orders.listProducts());
     http.expectOne('https://orders.test/products').error(new ProgressEvent('error'));
 
     await expect(products).rejects.toMatchObject({ status: 0, code: null });
@@ -127,11 +131,21 @@ describe('clientes de las APIs', () => {
 });
 
 describe('apiErrorInterceptor', () => {
-  it('no toca un error que no viene de HTTP', async () => {
-    const bug = new TypeError('error de programación');
-    const result = apiErrorInterceptor(new HttpRequest('GET', '/'), () => throwError(() => bug));
+  it.each([
+    ['un error de HTTP pasa a ApiError', new HttpErrorResponse({ status: 500 }), ApiError],
+    ['un error de programación no cambia', new TypeError('error de programación'), TypeError],
+  ])('%s', async (_case, thrown, expected) => {
+    const result = apiErrorInterceptor(new HttpRequest('GET', '/'), () => throwError(() => thrown));
 
-    await expect(firstValueFrom(result)).rejects.toBe(bug);
+    await expect(firstValueFrom(result)).rejects.toBeInstanceOf(expected);
+  });
+});
+
+describe('Permissions', () => {
+  it('habilita todas las acciones mientras no haya inicio de sesión', () => {
+    const permissions = TestBed.inject(Permissions);
+
+    expect(PERMISSIONS.filter((permission) => !permissions.can(permission))).toEqual([]);
   });
 });
 
@@ -145,13 +159,3 @@ describe('generalMessage', () => {
     expect(generalMessage(new ApiError(status, code, 'detalle interno', null))).toBe(message);
   });
 });
-
-function testRequest(http: HttpTestingController, url: string) {
-  const call = http.expectOne(url);
-  return {
-    request: call.request,
-    flush: (body: object) => {
-      call.event(new HttpResponse({ body }));
-    },
-  };
-}

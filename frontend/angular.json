@@ -598,7 +598,7 @@
             "watch": false,
             "coverage": true,
             "coverageInclude": ["libs/api/src/**/*.ts"],
-            "coverageExclude": ["libs/api/src/index.ts"],
+            "coverageExclude": ["libs/api/src/index.ts", "libs/api/src/lib/generated/**"],
             "coverageReporters": ["text", "lcovonly"],
             "coverageThresholds": {
               "statements": 100,

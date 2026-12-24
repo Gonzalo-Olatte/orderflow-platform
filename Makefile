@@ -9,7 +9,7 @@ export UV_ENV_FILE := ../../.env
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help up down migrate seed api audit-api consume relay expire reconcile verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e security mutation panel-install panel panel-lint panel-test panel-e2e
+.PHONY: help up down migrate seed api audit-api consume relay expire reconcile verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e security mutation panel-install panel panel-lint panel-test panel-e2e panel-api
 
 help: ## Lista los comandos disponibles
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
@@ -103,6 +103,9 @@ panel-install: ## Instala las dependencias del panel desde su lockfile (requiere
 
 panel: ## Levanta el panel en http://localhost:4200 con sus cuatro remotos (Ctrl+C para detener)
 	cd frontend && npm run dev
+
+panel-api: ## Genera el cliente TypeScript del panel desde las dos APIs (tras cambiar una ruta o un esquema)
+	cd frontend && npm run api:generate
 
 panel-lint: ## Prettier y ESLint del panel, con los límites entre micro frontends
 	cd frontend && npm run format:check && npm run lint

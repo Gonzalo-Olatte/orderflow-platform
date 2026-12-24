@@ -20,7 +20,7 @@ Las versiones exactas están fijadas en [`frontend/package.json`](../frontend/pa
 | Estado | Signals; `resource`/`httpResource` para lecturas; servicios por dominio |
 | Formularios | Signal Forms (estables desde la 22) |
 | Plantillas | Control de flujo `@if`, `@for`, `@defer` para cargar vistas bajo demanda |
-| HTTP | `HttpClient` con Fetch, interceptores para `Idempotency-Key` y errores `{error, detail}`, que llegan a las vistas como `ApiError` |
+| HTTP | `HttpClient` con Fetch. El cliente de cada API se genera desde su OpenAPI, con `Idempotency-Key` como parámetro obligatorio donde corresponde. Los errores `{error, detail}` llegan a las vistas como `ApiError` |
 | Tiempo real | WebSocket nativo envuelto en un servicio con signals (estados de §6) |
 | Pruebas | Vitest para `ng test` (cobertura 100 %), Playwright para recorridos |
 | Workspace | Workspace del CLI de Angular con un solo `package.json`. Se evaluó Nx y se descartó por ahora: su ventaja es construir solo lo que cambió, y los ocho proyectos se construyen y prueban completos en un par de minutos |
@@ -51,7 +51,7 @@ para Angular 20 y 21.
 | `mf-ordenes` | remoto | Lista, creación y detalle de órdenes (§5.3 a §5.5) | 4203 |
 | `mf-auditoria` | remoto | Línea de tiempo (§5.6) | 4204 |
 | `libs/ui` | librería | Tokens de marca como variables CSS, componentes base (botón, insignia, tabla, estados vacío/error, toast) | — |
-| `libs/api` | librería | Clientes tipados de orders-inventory y audit-catalog, interceptores de `Idempotency-Key` y de errores `{error, detail}` | — |
+| `libs/api` | librería | Clientes de orders-inventory y audit-catalog generados desde su OpenAPI, tiempo máximo de espera, errores `{error, detail}` y permisos (§4.1) | — |
 | `libs/live` | librería | Servicio WebSocket con signals (estados de §6) y suscripciones por canal | — |
 
 **Contrato entre el shell y los remotos:**
@@ -74,7 +74,7 @@ para Angular 20 y 21.
   bundles con hash en el nombre se pueden guardar en caché sin límite.
 - Los remotos no se importan entre sí ni se comunican directamente. Lo compartido pasa por
   servicios de las librerías: la marca y la sesión (las provee el shell), la conexión en vivo (una
-  sola por pestaña, la abre el shell) y el carrito activo (`CartStore` en `libs/api`: id del carrito
+  sola por pestaña) y el carrito activo (`CartStore` en `libs/api`: id del carrito
   y cantidad de productos). El shell lo usa para la insignia de la barra lateral; `mf-catalogo` lo
   usa para "Agregar al carrito" y `mf-carrito` para mostrarlo. Así la insignia y el botón de agregar
   funcionan aunque `mf-carrito` esté caído.
@@ -544,8 +544,8 @@ orden, el carrito a los SKU de sus productos (3.9).
 | Estado | Indicador en la barra lateral | Comportamiento |
 |---|---|---|
 | **Conectado** | punto relleno y "En vivo" | Los cambios llegan solos. |
-| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria). Los datos visibles se mantienen. Al volver, el panel envía `resume` con el último `event_id` recibido, el canal por el que llegó y sus suscripciones (sin `event_id`, se suscribe y lee por REST), y recupera lo perdido sin recargar. Si la respuesta trae `complete: false`, cada vista recarga su dato por REST (ya suscrita). |
-| **Sin conexión** | punto tachado y "Sin conexión"; el banner usa `danger` | Tras 6 intentos fallidos o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". |
+| **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria), que vuelve a empezar cuando una conexión dura al menos 15 s. Los datos visibles se mantienen. Al volver, el panel envía `resume` con el último `event_id` recibido, el canal por el que llegó y sus suscripciones (sin `event_id`, se suscribe y lee por REST), y recupera lo perdido sin recargar. Si la respuesta trae `complete: false`, cada vista recarga su dato por REST (ya suscrita). |
+| **Sin conexión** | punto tachado y "Sin conexión"; el banner usa `danger` | Tras 6 intentos fallidos (cuenta también una conexión que dura menos de 15 s) o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". El panel sigue probando solo cada 30 s, y de inmediato al volver la red o la pestaña. |
 
 - El indicador es un botón: al pulsarlo muestra la hora del último evento recibido y, en
   "Sin conexión", reintenta.
@@ -555,7 +555,9 @@ orden, el carrito a los SKU de sus productos (3.9).
   reanudar, para no depender de que el servidor conserve todos los eventos perdidos.
 - El heartbeat (`ping` cada 15 s, `pong`) es transparente para el usuario; solo un `pong`
   faltante pasa a "Reconectando". El servidor cierra con 4408 una conexión que no envía nada en
-  45 s, y con 4429 a un cliente que no lee sus eventos; ambos cierres se tratan como una caída.
+  90 s, y con 4429 a un cliente que no lee sus eventos; ambos cierres se tratan como una caída.
+- Al quedar activa una suscripción nueva, la vista vuelve a leer su dato por REST: un cambio ocurrido
+  entre su primera lectura y la suscripción no llegaría por ningún lado.
 
 ## 7. Flujos
 

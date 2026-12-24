@@ -195,6 +195,15 @@ jobs:
       - name: Instalar dependencias (lockfile)
         run: npm ci
 
+      - name: Instalar uv (para pedirle su OpenAPI a cada servicio)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/*/uv.lock
+
+      - name: El cliente generado coincide con las APIs
+        run: npm run api:check
+
       - name: Prettier
         run: npm run format:check
 

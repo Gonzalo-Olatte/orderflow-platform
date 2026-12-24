@@ -1,4 +1,12 @@
-export * from './lib/api-client';
 export * from './lib/api-config';
 export * from './lib/api-error';
 export * from './lib/interceptors';
+export * from './lib/permissions';
+
+// Los clientes y los tipos salen de las APIs con `npm run api:generate`.
+export * from './lib/generated/audit/models';
+export { AuditClient } from './lib/generated/audit/services';
+export * from './lib/generated/orders/models';
+export { OrdersClient } from './lib/generated/orders/services';
+// El único tipo con el mismo nombre en las dos APIs, y con la misma forma.
+export type { ErrorResponse } from './lib/generated/orders/models';

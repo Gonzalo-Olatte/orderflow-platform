@@ -43,6 +43,7 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
 - **Orden:** suscribirse exige que la auditoría tenga al menos un evento de ella. Una orden recién
   creada puede tardar unos segundos en tenerlo: ante `order_not_found` el panel reintenta la
   suscripción a los 1, 2 y 4 s mientras muestra "aparecerán en unos segundos" (spec de UI §5.6).
+  Ante `store_unavailable` reintenta sin rendirse, con esperas de 1 a 30 s.
   Repetir una suscripción activa la confirma de nuevo sin volver a consultar la auditoría.
 - **Carrito:** al agregar o quitar productos, el panel vuelve a enviar `subscribe` con `channel`
   `cart` y la lista completa de SKU: reemplaza a la anterior, y los SKU que siguen en el carrito no
@@ -216,12 +217,16 @@ envía el tiempo: su única fuente es la API REST de orders-inventory.
 ## Heartbeat y cierres
 
 - El cliente envía `ping` cada 15 s. Cualquier mensaje cuenta como señal de vida.
-- Si el servidor no recibe nada en **45 s**, cierra con el código **4408**.
+- Si el servidor no recibe nada en **90 s**, cierra con el código **4408**. El margen es por las
+  pestañas ocultas: a los 5 minutos, los navegadores basados en Chromium espacian sus temporizadores
+  y el `ping` sale cada 61 s. Con un tope menor, cada pestaña oculta se cortaría y reconectaría sin
+  parar.
 - Si un cliente acumula **500** mensajes sin poder enviarse (eventos o respuestas: no los está
   leyendo), el servidor lo cierra con **4429** sin esperar a vaciar la cola, en vez de retener
   memoria sin límite. Si tampoco acepta el frame de cierre en 5 s, corta la conexión.
-- Del lado del cliente, un `pong` que no llega a tiempo pasa el indicador a "Reconectando…"
-  (spec de UI §6). Tras cualquier cierre, el cliente reconecta y envía `resume`.
+- Del lado del cliente, si no llega ningún mensaje en los 10 s que siguen a un `ping`, el panel da la
+  conexión por caída: pasa el indicador a "Reconectando…" (spec de UI §6). Tras cualquier cierre,
+  reconecta y envía `resume`.
 
 ## Escalado
 
