@@ -30,7 +30,7 @@ orderflow-platform/
 |------------|-----------------|
 | [`backend/orders-inventory`](backend/orders-inventory) | Stock, órdenes con `Idempotency-Key`, reservas con bloqueo transaccional y eventos de dominio. |
 | [`backend/audit-catalog`](backend/audit-catalog) | Consumo idempotente de eventos, línea de tiempo de auditoría, catálogo con atributos dinámicos y marca de cada tenant. |
-| [`frontend`](frontend) | Catálogo con stock, gestión de órdenes y línea de tiempo de auditoría. |
+| [`frontend`](frontend) | Panel de micro frontends: un shell y un remoto por vista (catálogo, carrito, órdenes y auditoría). |
 | [`docs/adr`](docs/adr) | Registro de decisiones de arquitectura. |
 
 ## Flujo de ramas
@@ -45,7 +45,7 @@ Las tres ramas están protegidas con el ruleset de GitHub versionado en
 [`.github/rulesets/ramas-protegidas.json`](.github/rulesets/ramas-protegidas.json), sin excepciones para nadie:
 
 - Todo cambio entra por Pull Request; no se permiten pushes directos.
-- El check `CI` (flujo de ramas, Ruff, mypy y Pytest con cobertura 100%) debe estar en verde y la rama, al día con su destino.
+- El check `CI` (flujo de ramas, Ruff, mypy, Pytest y pruebas del panel con cobertura 100%) debe estar en verde y la rama, al día con su destino.
 - Las conversaciones de revisión deben quedar resueltas.
 - No se permite force-push ni borrar la rama.
 - Métodos de merge: squash para `feature/` y `fix/`; merge commit para promover `development` → `QA` → `master`.
@@ -87,6 +87,11 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make e2e`              | Crea y cancela una orden con los procesos reales de ambos servicios y verifica su línea de tiempo, también con PostgreSQL, RabbitMQ y MongoDB caídos (requiere `make up`). |
 | `make security`         | Vulnerabilidades conocidas y ataques a los servicios reales, con un resumen por categoría ([`docs/security.md`](docs/security.md); requiere `make up`). |
 | `make mutation`         | Mutation testing del dominio de cada servicio; falla si sobrevive un mutante. |
+| `make panel-install`    | Instala las dependencias del panel ([requiere Node](frontend/README.md#instalar-node)). |
+| `make panel`            | Levanta el panel en <http://localhost:4200> con sus cuatro remotos.      |
+| `make panel-lint`       | Prettier y ESLint del panel, con los límites entre micro frontends.      |
+| `make panel-test`       | `ng test` de cada proyecto del panel con cobertura 100%.                 |
+| `make panel-e2e`        | Construye el panel y lo recorre con Playwright, también con un remoto caído. |
 
 `make` sin argumentos muestra esta lista. Cada comando se detiene en el primer servicio que falla.
 

@@ -1,0 +1,6 @@
+dist/
+coverage/
+.angular/
+test-results/
+playwright-report/
+package-lock.json

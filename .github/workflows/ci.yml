@@ -173,6 +173,46 @@ jobs:
         working-directory: .
         run: docker compose logs --tail=100
 
+  frontend:
+    name: Panel · Angular
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Instalar Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependencias (lockfile)
+        run: npm ci
+
+      - name: Prettier
+        run: npm run format:check
+
+      - name: ESLint y límites entre micro frontends
+        run: npm run lint
+
+      - name: ng test por proyecto (cobertura 100% de líneas y ramas)
+        run: npm test
+
+      - name: ng build por proyecto
+        run: npm run build
+
+      - name: Instalar Chromium
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: Playwright (el panel con los remotos reales, y con uno caído)
+        run: npm run e2e
+
   scan:
     name: Seguridad · vulnerabilidades conocidas
     runs-on: ubuntu-latest
@@ -225,7 +265,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [branch-flow, python, mutation, e2e, scan, attacks]
+    needs: [branch-flow, python, mutation, e2e, frontend, scan, attacks]
     runs-on: ubuntu-latest
     steps:
       - name: Resultado
@@ -235,6 +275,7 @@ jobs:
           PYTHON: ${{ needs.python.result }}
           MUTATION: ${{ needs.mutation.result }}
           E2E: ${{ needs.e2e.result }}
+          FRONTEND: ${{ needs.frontend.result }}
           SCAN: ${{ needs.scan.result }}
           ATTACKS: ${{ needs.attacks.result }}
         run: |
@@ -242,11 +283,13 @@ jobs:
           echo "python: $PYTHON"
           echo "mutation testing: $MUTATION"
           echo "extremo a extremo: $E2E"
+          echo "panel: $FRONTEND"
           echo "vulnerabilidades conocidas: $SCAN"
           echo "ataques: $ATTACKS"
           test "$PYTHON" = "success"
           test "$MUTATION" = "success"
           test "$E2E" = "success"
+          test "$FRONTEND" = "success"
           test "$SCAN" = "success"
           test "$ATTACKS" = "success"
           if [ "$EVENT" = "pull_request" ]; then

@@ -1,0 +1,635 @@
+{
+  "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
+  "version": 1,
+  "cli": {
+    "packageManager": "npm",
+    "analytics": false
+  },
+  "newProjectRoot": "apps",
+  "projects": {
+    "shell": {
+      "projectType": "application",
+      "root": "apps/shell",
+      "sourceRoot": "apps/shell/src",
+      "prefix": "of",
+      "architect": {
+        "build": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "cacheExternalArtifacts": true,
+            "tsConfig": "apps/shell/tsconfig.federation.json"
+          },
+          "configurations": {
+            "production": {
+              "target": "shell:esbuild:production"
+            },
+            "development": {
+              "target": "shell:esbuild:development",
+              "dev": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "target": "shell:serve-original:development",
+            "tsConfig": "apps/shell/tsconfig.federation.json",
+            "rebuildDelay": 500,
+            "cacheExternalArtifacts": true,
+            "dev": true,
+            "devServer": true,
+            "port": 0
+          }
+        },
+        "esbuild": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "apps/shell/src/main.ts",
+            "tsConfig": "apps/shell/tsconfig.app.json",
+            "polyfills": ["es-module-shims"],
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "apps/shell/public"
+              }
+            ],
+            "styles": ["styles.css"]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "300kB",
+                  "maximumError": "500kB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "4kB",
+                  "maximumError": "8kB"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve-original": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "port": 4200
+          },
+          "configurations": {
+            "production": {
+              "buildTarget": "shell:esbuild:production"
+            },
+            "development": {
+              "buildTarget": "shell:esbuild:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "apps/shell/tsconfig.spec.json",
+            "buildTarget": "shell:esbuild:development",
+            "watch": false,
+            "coverage": true,
+            "coverageInclude": ["apps/shell/src/**/*.ts"],
+            "coverageExclude": ["apps/shell/src/main.ts", "apps/shell/src/bootstrap.ts"],
+            "coverageReporters": ["text", "lcovonly"],
+            "coverageThresholds": {
+              "statements": 100,
+              "branches": 100,
+              "functions": 100,
+              "lines": 100
+            }
+          }
+        }
+      }
+    },
+    "mf-catalogo": {
+      "projectType": "application",
+      "root": "apps/mf-catalogo",
+      "sourceRoot": "apps/mf-catalogo/src",
+      "prefix": "of",
+      "architect": {
+        "build": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "cacheExternalArtifacts": true,
+            "tsConfig": "apps/mf-catalogo/tsconfig.federation.json"
+          },
+          "configurations": {
+            "production": {
+              "target": "mf-catalogo:esbuild:production"
+            },
+            "development": {
+              "target": "mf-catalogo:esbuild:development",
+              "dev": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "target": "mf-catalogo:serve-original:development",
+            "tsConfig": "apps/mf-catalogo/tsconfig.federation.json",
+            "rebuildDelay": 500,
+            "cacheExternalArtifacts": true,
+            "dev": true,
+            "devServer": true,
+            "port": 0
+          }
+        },
+        "esbuild": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "apps/mf-catalogo/src/main.ts",
+            "tsConfig": "apps/mf-catalogo/tsconfig.app.json",
+            "polyfills": ["es-module-shims"],
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "apps/mf-catalogo/public"
+              }
+            ],
+            "styles": ["styles.css"]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "300kB",
+                  "maximumError": "500kB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "4kB",
+                  "maximumError": "8kB"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve-original": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "port": 4201
+          },
+          "configurations": {
+            "production": {
+              "buildTarget": "mf-catalogo:esbuild:production"
+            },
+            "development": {
+              "buildTarget": "mf-catalogo:esbuild:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "apps/mf-catalogo/tsconfig.spec.json",
+            "buildTarget": "mf-catalogo:esbuild:development",
+            "watch": false,
+            "coverage": true,
+            "coverageInclude": ["apps/mf-catalogo/src/**/*.ts"],
+            "coverageExclude": [
+              "apps/mf-catalogo/src/main.ts",
+              "apps/mf-catalogo/src/bootstrap.ts"
+            ],
+            "coverageReporters": ["text", "lcovonly"],
+            "coverageThresholds": {
+              "statements": 100,
+              "branches": 100,
+              "functions": 100,
+              "lines": 100
+            }
+          }
+        }
+      }
+    },
+    "mf-carrito": {
+      "projectType": "application",
+      "root": "apps/mf-carrito",
+      "sourceRoot": "apps/mf-carrito/src",
+      "prefix": "of",
+      "architect": {
+        "build": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "cacheExternalArtifacts": true,
+            "tsConfig": "apps/mf-carrito/tsconfig.federation.json"
+          },
+          "configurations": {
+            "production": {
+              "target": "mf-carrito:esbuild:production"
+            },
+            "development": {
+              "target": "mf-carrito:esbuild:development",
+              "dev": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "target": "mf-carrito:serve-original:development",
+            "tsConfig": "apps/mf-carrito/tsconfig.federation.json",
+            "rebuildDelay": 500,
+            "cacheExternalArtifacts": true,
+            "dev": true,
+            "devServer": true,
+            "port": 0
+          }
+        },
+        "esbuild": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "apps/mf-carrito/src/main.ts",
+            "tsConfig": "apps/mf-carrito/tsconfig.app.json",
+            "polyfills": ["es-module-shims"],
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "apps/mf-carrito/public"
+              }
+            ],
+            "styles": ["styles.css"]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "300kB",
+                  "maximumError": "500kB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "4kB",
+                  "maximumError": "8kB"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve-original": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "port": 4202
+          },
+          "configurations": {
+            "production": {
+              "buildTarget": "mf-carrito:esbuild:production"
+            },
+            "development": {
+              "buildTarget": "mf-carrito:esbuild:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "apps/mf-carrito/tsconfig.spec.json",
+            "buildTarget": "mf-carrito:esbuild:development",
+            "watch": false,
+            "coverage": true,
+            "coverageInclude": ["apps/mf-carrito/src/**/*.ts"],
+            "coverageExclude": ["apps/mf-carrito/src/main.ts", "apps/mf-carrito/src/bootstrap.ts"],
+            "coverageReporters": ["text", "lcovonly"],
+            "coverageThresholds": {
+              "statements": 100,
+              "branches": 100,
+              "functions": 100,
+              "lines": 100
+            }
+          }
+        }
+      }
+    },
+    "mf-ordenes": {
+      "projectType": "application",
+      "root": "apps/mf-ordenes",
+      "sourceRoot": "apps/mf-ordenes/src",
+      "prefix": "of",
+      "architect": {
+        "build": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "cacheExternalArtifacts": true,
+            "tsConfig": "apps/mf-ordenes/tsconfig.federation.json"
+          },
+          "configurations": {
+            "production": {
+              "target": "mf-ordenes:esbuild:production"
+            },
+            "development": {
+              "target": "mf-ordenes:esbuild:development",
+              "dev": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "target": "mf-ordenes:serve-original:development",
+            "tsConfig": "apps/mf-ordenes/tsconfig.federation.json",
+            "rebuildDelay": 500,
+            "cacheExternalArtifacts": true,
+            "dev": true,
+            "devServer": true,
+            "port": 0
+          }
+        },
+        "esbuild": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "apps/mf-ordenes/src/main.ts",
+            "tsConfig": "apps/mf-ordenes/tsconfig.app.json",
+            "polyfills": ["es-module-shims"],
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "apps/mf-ordenes/public"
+              }
+            ],
+            "styles": ["styles.css"]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "300kB",
+                  "maximumError": "500kB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "4kB",
+                  "maximumError": "8kB"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve-original": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "port": 4203
+          },
+          "configurations": {
+            "production": {
+              "buildTarget": "mf-ordenes:esbuild:production"
+            },
+            "development": {
+              "buildTarget": "mf-ordenes:esbuild:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "apps/mf-ordenes/tsconfig.spec.json",
+            "buildTarget": "mf-ordenes:esbuild:development",
+            "watch": false,
+            "coverage": true,
+            "coverageInclude": ["apps/mf-ordenes/src/**/*.ts"],
+            "coverageExclude": ["apps/mf-ordenes/src/main.ts", "apps/mf-ordenes/src/bootstrap.ts"],
+            "coverageReporters": ["text", "lcovonly"],
+            "coverageThresholds": {
+              "statements": 100,
+              "branches": 100,
+              "functions": 100,
+              "lines": 100
+            }
+          }
+        }
+      }
+    },
+    "mf-auditoria": {
+      "projectType": "application",
+      "root": "apps/mf-auditoria",
+      "sourceRoot": "apps/mf-auditoria/src",
+      "prefix": "of",
+      "architect": {
+        "build": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "cacheExternalArtifacts": true,
+            "tsConfig": "apps/mf-auditoria/tsconfig.federation.json"
+          },
+          "configurations": {
+            "production": {
+              "target": "mf-auditoria:esbuild:production"
+            },
+            "development": {
+              "target": "mf-auditoria:esbuild:development",
+              "dev": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular-architects/native-federation:build",
+          "options": {
+            "target": "mf-auditoria:serve-original:development",
+            "tsConfig": "apps/mf-auditoria/tsconfig.federation.json",
+            "rebuildDelay": 500,
+            "cacheExternalArtifacts": true,
+            "dev": true,
+            "devServer": true,
+            "port": 0
+          }
+        },
+        "esbuild": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "apps/mf-auditoria/src/main.ts",
+            "tsConfig": "apps/mf-auditoria/tsconfig.app.json",
+            "polyfills": ["es-module-shims"],
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "apps/mf-auditoria/public"
+              }
+            ],
+            "styles": ["styles.css"]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "300kB",
+                  "maximumError": "500kB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "4kB",
+                  "maximumError": "8kB"
+                }
+              ],
+              "outputHashing": "all"
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve-original": {
+          "builder": "@angular/build:dev-server",
+          "options": {
+            "port": 4204
+          },
+          "configurations": {
+            "production": {
+              "buildTarget": "mf-auditoria:esbuild:production"
+            },
+            "development": {
+              "buildTarget": "mf-auditoria:esbuild:development"
+            }
+          },
+          "defaultConfiguration": "development"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "apps/mf-auditoria/tsconfig.spec.json",
+            "buildTarget": "mf-auditoria:esbuild:development",
+            "watch": false,
+            "coverage": true,
+            "coverageInclude": ["apps/mf-auditoria/src/**/*.ts"],
+            "coverageExclude": [
+              "apps/mf-auditoria/src/main.ts",
+              "apps/mf-auditoria/src/bootstrap.ts"
+            ],
+            "coverageReporters": ["text", "lcovonly"],
+            "coverageThresholds": {
+              "statements": 100,
+              "branches": 100,
+              "functions": 100,
+              "lines": 100
+            }
+          }
+        }
+      }
+    },
+    "ui": {
+      "projectType": "library",
+      "root": "libs/ui",
+      "sourceRoot": "libs/ui/src",
+      "prefix": "of",
+      "architect": {
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "libs/ui/tsconfig.spec.json",
+            "buildTarget": "shell:esbuild:development",
+            "watch": false,
+            "coverage": true,
+            "coverageInclude": ["libs/ui/src/**/*.ts"],
+            "coverageExclude": ["libs/ui/src/index.ts"],
+            "coverageReporters": ["text", "lcovonly"],
+            "coverageThresholds": {
+              "statements": 100,
+              "branches": 100,
+              "functions": 100,
+              "lines": 100
+            }
+          }
+        }
+      }
+    },
+    "api": {
+      "projectType": "library",
+      "root": "libs/api",
+      "sourceRoot": "libs/api/src",
+      "prefix": "of",
+      "architect": {
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "libs/api/tsconfig.spec.json",
+            "buildTarget": "shell:esbuild:development",
+            "watch": false,
+            "coverage": true,
+            "coverageInclude": ["libs/api/src/**/*.ts"],
+            "coverageExclude": ["libs/api/src/index.ts"],
+            "coverageReporters": ["text", "lcovonly"],
+            "coverageThresholds": {
+              "statements": 100,
+              "branches": 100,
+              "functions": 100,
+              "lines": 100
+            }
+          }
+        }
+      }
+    },
+    "live": {
+      "projectType": "library",
+      "root": "libs/live",
+      "sourceRoot": "libs/live/src",
+      "prefix": "of",
+      "architect": {
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "libs/live/tsconfig.spec.json",
+            "buildTarget": "shell:esbuild:development",
+            "watch": false,
+            "coverage": true,
+            "coverageInclude": ["libs/live/src/**/*.ts"],
+            "coverageExclude": ["libs/live/src/index.ts"],
+            "coverageReporters": ["text", "lcovonly"],
+            "coverageThresholds": {
+              "statements": 100,
+              "branches": 100,
+              "functions": 100,
+              "lines": 100
+            }
+          }
+        }
+      }
+    }
+  }
+}
