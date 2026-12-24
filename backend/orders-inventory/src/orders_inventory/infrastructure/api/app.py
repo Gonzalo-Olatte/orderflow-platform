@@ -15,7 +15,7 @@ from orders_inventory.infrastructure.api.dependencies import (
     postgres_unit_of_work,
     shared_engine,
 )
-from orders_inventory.infrastructure.api.errors import document_body_errors, register_error_handlers
+from orders_inventory.infrastructure.api.errors import document_contract, register_error_handlers
 from orders_inventory.infrastructure.api.simulated_webpay import simulated_webpay_router
 from orders_inventory.infrastructure.observability.json_logging import configure_logging
 from orders_inventory.infrastructure.observability.request_logging import (
@@ -76,5 +76,5 @@ def create_app(
         """Indica que el servicio está arriba."""
         return {"status": "ok"}
 
-    document_body_errors(app)
+    document_contract(app)
     return app

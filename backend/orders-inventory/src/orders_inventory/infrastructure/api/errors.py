@@ -165,8 +165,13 @@ def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DomainError, domain_error_handler)
 
 
-def document_body_errors(app: FastAPI) -> None:
-    """Declara en OpenAPI lo que toda ruta con cuerpo puede responder antes de validarlo."""
+def document_contract(app: FastAPI) -> None:
+    """Completa en OpenAPI lo que FastAPI no puede deducir del código.
+
+    Toda ruta con cuerpo puede responder ``BODY_ERRORS`` antes de validarlo. ``Idempotency-Key`` es
+    obligatoria: las rutas la reciben opcional solo para responder 400 con un mensaje propio, y sin
+    esta corrección un cliente generado dejaría omitirla.
+    """
     generate = app.openapi
 
     def openapi() -> dict[str, Any]:
@@ -179,6 +184,10 @@ def document_body_errors(app: FastAPI) -> None:
                         operation["responses"].setdefault(
                             status, {"description": description, "content": content}
                         )
+                for parameter in operation.get("parameters", []):
+                    if parameter["name"] == "Idempotency-Key":
+                        parameter["required"] = True
+                        parameter["schema"] = {"type": "string", "title": "Idempotency-Key"}
         return document
 
     app.openapi = openapi  # type: ignore[method-assign]

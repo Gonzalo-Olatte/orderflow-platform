@@ -13,7 +13,7 @@ pantalla y por qué se eligió esta arquitectura está en [`docs/ui-spec.md`](..
 | `apps/mf-ordenes`   | Órdenes                                                                    | 4203   |
 | `apps/mf-auditoria` | Línea de tiempo de auditoría                                               | 4204   |
 | `libs/ui`           | Componentes compartidos (`@orderflow/ui`)                                  |        |
-| `libs/api`          | Peticiones a las dos APIs y sus errores como `ApiError` (`@orderflow/api`) |        |
+| `libs/api`          | Cliente generado de las dos APIs, `ApiError` y permisos (`@orderflow/api`) |        |
 | `libs/live`         | Conexión en vivo (`@orderflow/live`)                                       |        |
 
 Las cuatro vistas todavía muestran un mensaje de "en construcción": esta es la base sobre la que se
@@ -39,6 +39,8 @@ Desde `frontend/`. Entre paréntesis, el equivalente con `make` desde la raíz.
 | ---------------------- | --------------------------------------------------------------------------------- |
 | `npm ci`               | Instala las dependencias del lockfile (`make panel-install`).                     |
 | `npm run dev`          | Shell y remotos con recarga automática en <http://localhost:4200> (`make panel`). |
+| `npm run api:generate` | Genera el cliente de las APIs desde su código (`make panel-api`).                 |
+| `npm run api:check`    | Falla si ese cliente no coincide con las APIs. Lo corre el CI.                    |
 | `npm run lint`         | ESLint, límites entre micro frontends y tipos (`make panel-lint` suma Prettier).  |
 | `npm run format`       | Aplica Prettier.                                                                  |
 | `npm test`             | `ng test` de cada proyecto con cobertura 100 % (`make panel-test`).               |
@@ -49,6 +51,53 @@ Desde `frontend/`. Entre paréntesis, el equivalente con `make` desde la raíz.
 
 La primera vez, Playwright necesita su navegador: `npx playwright install chromium`. Para usar uno ya
 instalado: `PLAYWRIGHT_CHANNEL=msedge npm run e2e` (o `chrome`).
+
+## Cliente de las APIs
+
+`libs/api/src/lib/generated` se genera con [ng-openapi-gen](https://github.com/cyclosproject/ng-openapi-gen)
+y no se edita a mano. Al cambiar una ruta o un esquema de orders-inventory o audit-catalog, corre
+`npm run api:generate` e incluye el resultado en el mismo PR: si falta, el CI falla. Necesita
+[uv](https://docs.astral.sh/uv/) y no necesita las APIs ni sus bases levantadas.
+
+```ts
+import { ApiError, OrdersClient } from '@orderflow/api';
+
+orders.createOrder({ 'Idempotency-Key': key, body: { items: [{ sku: 'TSH-001', quantity: 2 }] } });
+```
+
+- Cada ruta es un método con el nombre de su función en Python (`create_order` → `createOrder`).
+- `createOrder$Response` entrega además las cabeceras, como `Idempotent-Replayed`.
+- Toda petición espera 15 s como máximo y todo error de HTTP llega como `ApiError`.
+
+## Conexión en vivo
+
+`Live` mantiene una conexión con [`/ws`](../docs/live-protocol.md) por pestaña. Cada vista sigue lo que
+muestra y deja de seguirlo al destruirse:
+
+```ts
+import { Live } from '@orderflow/live';
+
+live.order(id).pipe(takeUntilDestroyed()).subscribe((update) => { … });
+live.stock();
+live.cart(toObservable(this.skus)); // la lista completa, cada vez que cambia
+```
+
+| `update.type`                    | Qué hace la vista                                                                                  |
+| -------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `event`                          | Aplica el evento de la orden o del stock. Descarta por `event_id` los que ya trajo REST.           |
+| `price_changed`, `stock_changed` | Aplica el cambio al producto del carrito.                                                          |
+| `reload`                         | Lee su dato por REST: la suscripción recién quedó activa o se perdieron cambios. Ya está suscrita. |
+| `unavailable`                    | No llegarán avisos. Para "Reintentar", se suscribe de nuevo.                                       |
+
+`live.state()` es el estado del indicador, `live.lastEventAt()` la hora del último evento y
+`live.retryNow()` el botón "Reintentar ahora". Las reconexiones y la reanudación no requieren nada de
+la vista.
+
+## Permisos
+
+`Permissions.can('stock:adjust')` dice si se muestra un botón. Responde siempre que sí hasta que exista
+el inicio de sesión. Los nombres son los de [`docs/roles-and-permissions.md`](../docs/roles-and-permissions.md):
+`npm run lint` falla si la lista del panel y la del documento difieren.
 
 ## Configuración por entorno
 

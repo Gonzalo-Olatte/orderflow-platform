@@ -220,8 +220,9 @@ envía el tiempo: su única fuente es la API REST de orders-inventory.
 - Si un cliente acumula **500** mensajes sin poder enviarse (eventos o respuestas: no los está
   leyendo), el servidor lo cierra con **4429** sin esperar a vaciar la cola, en vez de retener
   memoria sin límite. Si tampoco acepta el frame de cierre en 5 s, corta la conexión.
-- Del lado del cliente, un `pong` que no llega a tiempo pasa el indicador a "Reconectando…"
-  (spec de UI §6). Tras cualquier cierre, el cliente reconecta y envía `resume`.
+- Del lado del cliente, si no llega ningún mensaje en los 10 s que siguen a un `ping`, el panel da la
+  conexión por caída: pasa el indicador a "Reconectando…" (spec de UI §6). Tras cualquier cierre,
+  reconecta y envía `resume`.
 
 ## Escalado
 

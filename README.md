@@ -89,6 +89,7 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make mutation`         | Mutation testing del dominio de cada servicio; falla si sobrevive un mutante. |
 | `make panel-install`    | Instala las dependencias del panel ([requiere Node](frontend/README.md#instalar-node)). |
 | `make panel`            | Levanta el panel en <http://localhost:4200> con sus cuatro remotos.      |
+| `make panel-api`        | Genera el cliente TypeScript del panel desde las dos APIs.               |
 | `make panel-lint`       | Prettier y ESLint del panel, con los límites entre micro frontends.      |
 | `make panel-test`       | `ng test` de cada proyecto del panel con cobertura 100%.                 |
 | `make panel-e2e`        | Construye el panel y lo recorre con Playwright, también con un remoto caído. |

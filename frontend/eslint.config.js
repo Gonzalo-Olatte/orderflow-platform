@@ -5,7 +5,16 @@ import tseslint from 'typescript-eslint';
 import boundaries from './eslint-boundaries.js';
 
 export default defineConfig(
-  { ignores: ['dist/', 'coverage/', '.angular/', 'test-results/', 'playwright-report/'] },
+  {
+    ignores: [
+      'dist/',
+      'coverage/',
+      '.angular/',
+      'test-results/',
+      'playwright-report/',
+      'libs/api/src/lib/generated/',
+    ],
+  },
   {
     files: ['**/*.ts'],
     extends: [
