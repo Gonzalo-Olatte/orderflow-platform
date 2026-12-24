@@ -280,7 +280,10 @@ persona, sin cambiar las vistas:
 - El permiso se suma a las reglas de cada pantalla: "Despachar" pide el permiso y que la orden esté
   pagada.
 - "Reintentar", "Usar N" y los botones de confirmar de un diálogo usan el permiso de la acción que
-  repiten o completan. Copiar, buscar, filtrar, desplegar y reconectar no piden permiso.
+  repiten o completan. Copiar, filtrar, desplegar y reconectar no piden permiso.
+- La búsqueda de la barra superior muestra solo resultados de las vistas permitidas.
+- La línea de eventos con los contadores del día (4.9.2) pide `orders:read_timeline`. El simulador "Dos
+  compradores, una chaqueta" pide `orders:create_own`, porque crea órdenes reales.
 - Ocultar un botón es una ayuda, no la protección: la API rechaza igual la petición.
 
 | Entrada de la barra lateral | Permiso |
@@ -290,7 +293,8 @@ persona, sin cambiar las vistas:
 | Órdenes | `orders:read` o `orders:read_own` |
 | Auditoría | `orders:read_timeline` |
 
-Abrir la ruta de una vista sin su permiso lleva a la primera vista permitida.
+Abrir la ruta de una vista sin su permiso lleva a la primera vista permitida. Si no hay ninguna, como le
+ocurre al administrador de plataforma, el panel muestra "Tu cuenta no tiene vistas en este panel".
 
 ## 5. Pantallas
 
@@ -302,7 +306,7 @@ bodega), reservadas, productos con pocas unidades (umbral del tenant) y producto
 | Botón o dato | Permiso |
 |---|---|
 | Ver la vista | `catalog:read` |
-| Indicadores, unidades en bodega y reservadas | `stock:read`; sin él solo se ven las disponibles |
+| Indicadores, barra de stock, unidades en bodega y reservadas | `stock:read`; sin él cada producto dice solo "N disponibles" o "Sin stock", y la vista no se suscribe al canal `stock` |
 | Agregar al carrito | `carts:use_own` |
 | Ajustar stock | `stock:adjust` |
 
@@ -341,7 +345,7 @@ se mantiene.
 |---|---|
 | Ver la vista, cambiar la cantidad, Quitar, Armar un carrito nuevo | `carts:use_own` |
 | Aceptar nuevo precio, Aplicar precio nuevo | `carts:use_own` |
-| Comprar | `orders:create_own` |
+| Comprar | `carts:use_own` y `orders:create_own` |
 
 - Muestra productos, cantidades, subtotales, total y la cuenta regresiva del carrito
   ("Tu carrito vence en 1 h 42 min"), contada en el navegador desde `seconds_left` (lo calcula el
@@ -470,8 +474,8 @@ Toda la vista, con "Agregar línea" y "Crear orden", pide `orders:create_own`.
   bodega". La orden muestra después ese motivo.
 - **Registrar pérdida:** el paquete se perdió en el viaje de vuelta. Misma ruta con `LOST` y
   confirmación "Se solicitará el reembolso".
-- **Retracto:** confirmación "El cliente debe devolver el producto. El reembolso se solicita cuando la
-  bodega lo reciba y lo revise".
+- **Retracto:** confirmación "Debes devolver el producto. El reembolso se solicita cuando la bodega lo
+  reciba y lo revise".
 - **Recibir devolución** (`POST /orders/{id}/receive-return`): confirmación "La orden se marcará como
   devuelta, sus unidades vuelven al stock y se solicitará el reembolso". Si el motivo es `LOST`, omite
   el reembolso, que ya se solicitó.
