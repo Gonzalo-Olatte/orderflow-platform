@@ -103,8 +103,9 @@ export interface Reload {
 }
 
 /**
- * No llegan avisos y no se reintenta con esta conexión: para volver a probar, hay que suscribirse de
- * nuevo. Si la conexión se corta, al volver se prueba otra vez y puede llegar `reload`.
+ * El servidor rechazó lo pedido y no se reintenta: para volver a probar, hay que suscribirse de nuevo.
+ * En el carrito pueden seguir llegando avisos de la lista anterior. Puede llegar `reload` después, si
+ * la conexión se corta y vuelve o si otra vista de lo mismo prueba con éxito.
  */
 export interface Unavailable {
   readonly type: 'unavailable';

@@ -558,6 +558,25 @@ describe('Live', () => {
       expect(stock.received()).toEqual([RELOAD]);
     });
 
+    it('si se rechaza el resume, no olvida el carrito que cambió después de enviarlo', () => {
+      withCursor(live);
+      const skus = new Subject<string[]>();
+      const cart = watch(live.cart(skus));
+      skus.next(['?']);
+      const socket = reconnect();
+      skus.next(['MUG-002']);
+      skus.next(['?', 'MUG-002']);
+      const [resume, accepted, rejected] = socket.sent();
+      socket.receive({ type: 'error', id: resume?.id, code: 'invalid_message' });
+      expect(socket.sent()).toMatchObject([{ type: 'subscribe', channel: 'stock' }]);
+      socket.receive({ type: 'subscribed', id: accepted?.id });
+      socket.receive({ type: 'error', id: rejected?.id, code: 'invalid_message' });
+
+      // El servidor quedó con la lista aceptada: hay que quitarla.
+      cart.stop();
+      expect(socket.sent()).toEqual([{ type: 'unsubscribe', channel: 'cart' }]);
+    });
+
     it('sin un evento desde donde reanudar, se suscribe y lee por REST', () => {
       const stock = watch(live.stock());
       FakeSocket.last.open().accept();

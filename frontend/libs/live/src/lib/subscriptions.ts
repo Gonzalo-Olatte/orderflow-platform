@@ -122,10 +122,10 @@ export class Subscriptions {
 
   error(id: string, code: LiveErrorCode): void {
     if (id === this.resumeId) {
-      // Un `resume` rechazado no suscribe nada: se pide todo de nuevo, de a uno.
-      this.pending.clear();
-      this.requested.clear();
-      this.active.clear();
+      // Un `resume` rechazado no suscribe nada: se pide de nuevo, de a uno, lo que no cambió después.
+      for (const [key, subscription] of this.answered(id)) {
+        if (this.requested.get(key) === subscription) this.requested.delete(key);
+      }
       this.markStale();
       this.sync();
       return;

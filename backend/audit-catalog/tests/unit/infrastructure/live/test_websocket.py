@@ -242,6 +242,11 @@ def test_resubscribing_to_an_order_does_not_read_the_store_again():
         assert ask(ws, subscribe)["type"] == "subscribed"
 
 
+def test_a_hidden_tab_stays_connected():
+    # A los 5 minutos oculta, el navegador deja pasar un ``ping`` cada 61 s.
+    assert LiveSettings().heartbeat_timeout > 61
+
+
 def test_a_silent_client_is_closed():
     current = live(LiveSettings(heartbeat_timeout=0.1))
     with current.client, current.connect() as ws:
