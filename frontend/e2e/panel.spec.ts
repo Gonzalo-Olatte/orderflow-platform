@@ -100,26 +100,91 @@ test.describe('"Reintentar" abre la vista cuando el remoto vuelve', () => {
   }
 });
 
-test('un remoto que no contesta no bloquea el arranque ni las demás vistas', async ({ page }) => {
-  await page.clock.install();
-  await page.route('http://localhost:4202/**', () => undefined);
-  await page.goto('/');
-  await expect(heading(page)).toHaveText('Catálogo y stock');
+test.describe('un remoto que no contesta no bloquea el arranque ni las demás vistas', () => {
+  const cases = [
+    { step: 'su índice', stuck: /:4202\/remoteEntry\.json/ },
+    { step: 'sus rutas', stuck: /:4202\/routes-/ },
+    { step: 'la página', stuck: /:4202\/cart-page-/ },
+  ];
+  for (const { step, stuck } of cases) {
+    test(`se cuelga ${step}`, async ({ page }) => {
+      await page.clock.install();
+      await page.route(stuck, () => undefined);
+      await page.goto('/');
+      await expect(heading(page)).toHaveText('Catálogo y stock');
 
-  const request = page.waitForRequest('http://localhost:4202/remoteEntry.json');
-  await openFromNav(page, 'Carrito');
-  await request;
-  await page.clock.runFor(10_000);
+      const request = page.waitForRequest(stuck);
+      await openFromNav(page, 'Carrito');
+      await request;
+      await expect(page.getByText('Cargando la vista…')).toBeVisible();
+      await page.clock.runFor(10_000);
 
-  await expect(heading(page)).toHaveText(VIEW_ERROR);
-  await expectOtherViewsWork(page);
+      await expect(heading(page)).toHaveText(VIEW_ERROR);
+      await expectOtherViewsWork(page);
+    });
+  }
 });
 
-test('si el panel no puede arrancar, lo dice en la página', async ({ page }) => {
-  await page.route('**/config.json', (route) => route.fulfill({ status: 503 }));
-  await page.goto('/');
+test('al volver atrás, una vista que ya se recuperó se abre sin mostrar el error', async ({
+  page,
+}) => {
+  await page.route('http://localhost:4202/**', (route) => route.abort());
+  await page.goto('/carrito');
+  await expect(heading(page)).toHaveText(VIEW_ERROR);
+  await openFromNav(page, 'Órdenes');
+  await expect(heading(page)).toHaveText('Órdenes');
 
-  await expect(page.getByText('No pudimos abrir el panel.')).toBeVisible();
+  await page.unroute('http://localhost:4202/**');
+  await page.goBack();
+
+  await expect(heading(page)).toHaveText('Carrito');
+  await expect(page).toHaveURL(/\/carrito$/);
+});
+
+test('volver atrás también funciona después de dos vistas caídas seguidas', async ({ page }) => {
+  const down = /:420[23]\//;
+  await page.route(down, (route) => route.abort());
+  await page.goto('/');
+  for (const [view, url] of [
+    ['Carrito', /\/carrito$/],
+    ['Órdenes', /\/ordenes$/],
+  ] as const) {
+    await openFromNav(page, view);
+    // El título del error es el mismo en las dos: la dirección dice cuál falló.
+    await expect(page).toHaveURL(url);
+    await expect(heading(page)).toHaveText(VIEW_ERROR);
+  }
+  await openFromNav(page, 'Auditoría');
+  await expect(heading(page)).toHaveText('Auditoría');
+  await page.unroute(down);
+
+  await page.goBack();
+  await expect(heading(page)).toHaveText('Órdenes');
+  await page.goBack();
+  await expect(heading(page)).toHaveText('Carrito');
+  await expect(page).toHaveURL(/\/carrito$/);
+});
+
+test('un parámetro de la dirección no pasa por número de orden', async ({ page }) => {
+  await page.goto('/auditoria?id=zzz');
+  await expect(heading(page)).toHaveText('Auditoría');
+});
+
+test.describe('si el panel no puede arrancar, lo dice en la página', () => {
+  const message = 'No pudimos abrir el panel.';
+
+  test('la configuración responde con un error', async ({ page }) => {
+    await page.route('**/config.json', (route) => route.fulfill({ status: 503 }));
+    await page.goto('/');
+    await expect(page.getByText(message)).toBeVisible();
+  });
+
+  test('la configuración no contesta', async ({ page }) => {
+    await page.route('**/config.json', () => undefined);
+    await page.goto('/');
+    // El límite de 10 s lo cuenta el navegador: el reloj de la prueba no puede adelantarlo.
+    await expect(page.getByText(message)).toBeVisible({ timeout: 25_000 });
+  });
 });
 
 for (const { port, title } of [

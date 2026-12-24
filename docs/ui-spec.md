@@ -80,18 +80,22 @@ para Angular 20 y 21.
   funcionan aunque `mf-carrito` esté caído.
 - Navegar de un dominio a otro se hace con rutas (por ejemplo, "Ver auditoría" navega a
   `/ordenes/:id/auditoria`), nunca cargando componentes de otro remoto.
+- Una página recibe como `input` los parámetros de su ruta (`:id`). Los de consulta (`?q=`) los lee
+  de `ActivatedRoute`: así `?id=` no puede pasar por un número de orden.
 
 **Aislamiento de fallos:**
 
 - El arranque del shell no depende de los remotos: `initFederation` registra solo al shell, y cada
   remoto se registra con `initRemoteEntry` al entrar a su ruta. Pasarle el manifiesto completo haría
   que el arranque esperara a todos, sin límite de tiempo. Cada paso de la carga espera 10 s como
-  máximo.
+  máximo, incluido el código que el remoto descarga al abrir sus propias rutas. Si tarda, el shell
+  avisa "Cargando la vista…".
 - Si un remoto no carga (imagen caída, manifiesto apuntando mal, error al iniciar), el shell muestra
   en el área de contenido el estado de error de §4 con "Reintentar". La barra lateral, la marca, la
   conexión en vivo y los demás remotos siguen funcionando. La barra del navegador conserva la
   dirección pedida. "Reintentar" carga el remoto sin recargar la página; solo si lo que falló fue la
-  descarga de su código la recarga, porque el navegador no vuelve a pedir un módulo que ya falló.
+  descarga de su código la recarga, porque el navegador no vuelve a pedir un módulo que ya falló. Volver atrás o recargar también abre
+  la vista de nuevo, sin mostrar el error anterior.
 - Un error al cargar el remoto se captura en la ruta del shell (`withNavigationErrorHandler`). Un error en ejecución dentro de un remoto lo registra el `ErrorHandler` global y muestra
   un toast, sin desmontar la barra lateral ni los demás remotos.
 - Prueba obligatoria (Playwright, en CI): con `mf-carrito` caído, el catálogo, las órdenes y la

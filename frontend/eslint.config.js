@@ -2,22 +2,7 @@ import eslint from '@eslint/js';
 import angular from 'angular-eslint';
 import { defineConfig } from 'eslint/config';
 import tseslint from 'typescript-eslint';
-
-// Límites de los micro frontends (docs/ui-spec.md §1.1): una aplicación solo importa sus propios
-// archivos y @orderflow/*; una librería nunca importa una aplicación.
-const boundary = (message, ...group) => ({ group, message });
-const APPS = boundary(
-  'Los remotos y el shell no se importan entre sí: lo compartido va en libs/.',
-  '**/apps/**',
-  '**/mf-*/**',
-  '**/mf-*',
-  '**/shell/**',
-);
-const LIB_SOURCES = boundary(
-  'Importa la librería por su nombre: @orderflow/<librería>.',
-  '**/libs/**',
-  '@orderflow/*/*',
-);
+import boundaries from './eslint-boundaries.js';
 
 export default defineConfig(
   { ignores: ['dist/', 'coverage/', '.angular/', 'test-results/', 'playwright-report/'] },
@@ -29,6 +14,7 @@ export default defineConfig(
       tseslint.configs.stylisticTypeChecked,
       angular.configs.tsRecommended,
     ],
+    plugins: { orderflow: { rules: { boundaries } } },
     processor: angular.processInlineTemplates,
     languageOptions: {
       parserOptions: {
@@ -43,15 +29,7 @@ export default defineConfig(
         'error',
         { type: 'element', prefix: 'of', style: 'kebab-case' },
       ],
-      'no-restricted-imports': ['error', { patterns: [APPS, LIB_SOURCES] }],
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            'ImportExpression > Literal[value=/(^|\\u002F)(apps|libs|shell|mf-[a-z]+)\\u002F/]',
-          message: 'Un import() tampoco puede salir de la aplicación: usa rutas o @orderflow/*.',
-        },
-      ],
+      'orderflow/boundaries': 'error',
     },
   },
   {

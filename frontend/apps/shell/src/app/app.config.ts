@@ -25,7 +25,8 @@ export function appConfig(federation: Federation, api: ApiConfig): ApplicationCo
       provideApi(api),
       provideRouter(
         routes,
-        withComponentInputBinding(),
+        // Solo los parámetros de la ruta: `?id=…` no debe pasar por un número de orden.
+        withComponentInputBinding({ queryParams: false }),
         withRouterConfig({ paramsInheritanceStrategy: 'always' }),
         withNavigationErrorHandler((event) => inject(ViewFailure).handle(event)),
       ),

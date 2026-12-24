@@ -19,38 +19,43 @@ export class ViewFailure {
   private readonly router = inject(Router);
   private readonly location = inject(Location);
   private readonly page = inject(PAGE);
-  private last: 'none' | 'retry' | 'reload' = 'none';
-
-  get happened(): boolean {
-    return this.last !== 'none';
-  }
+  private needsReload = false;
+  private justFailed = false;
 
   handle(event: NavigationError): RedirectCommand {
     console.error(event.error);
     // El navegador recuerda un módulo que no pudo descargar: solo lo pide de nuevo al recargar.
-    this.last = event.error instanceof RemoteUnreachableError ? 'retry' : 'reload';
+    this.needsReload = !(event.error instanceof RemoteUnreachableError);
+    this.justFailed = true;
     return new RedirectCommand(this.router.parseUrl(`/${VIEW_ERROR_PATH}`), {
       browserUrl: event.url,
     });
   }
 
+  /** Indica si la navegación en curso viene de una falla, una sola vez por falla. */
+  takeFailure(): boolean {
+    const failed = this.justFailed;
+    this.justFailed = false;
+    return failed;
+  }
+
   retry(): void {
-    if (this.last === 'reload') {
+    if (this.needsReload) {
       this.page.reload();
     } else {
-      void this.router.navigateByUrl(this.location.path());
+      void this.router.navigateByUrl(this.location.path(true));
     }
   }
 }
 
 /**
- * Al recargar, Angular recuerda que estaba en la página de error. Como en la página nueva todavía no
- * falló nada, se abre la vista de la barra del navegador.
+ * El navegador guarda la página de error en su historial. Al volver atrás o recargar no se muestra
+ * ese error viejo: se abre de nuevo la vista que está en la barra.
  */
 export const onlyAfterFailure: CanActivateFn = () => {
-  if (inject(ViewFailure).happened) {
+  if (inject(ViewFailure).takeFailure()) {
     return true;
   }
-  const requested = inject(Location).path();
+  const requested = inject(Location).path(true);
   return inject(Router).parseUrl(requested.startsWith(`/${VIEW_ERROR_PATH}`) ? '/' : requested);
 };

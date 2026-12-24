@@ -1,8 +1,8 @@
 import type { NativeFederationResult } from '@angular-architects/native-federation';
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable, InjectionToken } from '@angular/core';
-import type { Routes } from '@angular/router';
-import { firstValueFrom, from, timeout } from 'rxjs';
+import type { Route, Routes } from '@angular/router';
+import { firstValueFrom, from, isObservable, Observable, timeout } from 'rxjs';
 
 export type RemoteName = 'mf-catalogo' | 'mf-carrito' | 'mf-ordenes' | 'mf-auditoria';
 
@@ -37,7 +37,7 @@ export class RemoteLoader {
     const module = await limited(
       this.federation.loadRemoteModule<{ routes: Routes }>(remote, './routes'),
     );
-    return module.routes;
+    return module.routes.map(limitedRoute);
   }
 
   private async register(remote: RemoteName): Promise<void> {
@@ -54,4 +54,24 @@ export class RemoteLoader {
 
 function limited<T>(step: Promise<T>): Promise<T> {
   return firstValueFrom(from(step).pipe(timeout(REMOTE_TIMEOUT_MS)));
+}
+
+/** El remoto también descarga código al abrir sus rutas: esas descargas tienen el mismo límite. */
+function limitedRoute(route: Route): Route {
+  const { children, loadChildren, loadComponent } = route;
+  return {
+    ...route,
+    ...(children && { children: children.map(limitedRoute) }),
+    ...(loadComponent && { loadComponent: () => limited(settled(loadComponent())) }),
+    ...(loadChildren && {
+      loadChildren: async () => {
+        const loaded = await limited(settled(loadChildren()));
+        return Array.isArray(loaded) ? loaded.map(limitedRoute) : loaded;
+      },
+    }),
+  };
+}
+
+function settled<T>(loaded: T | Promise<T> | Observable<T>): Promise<T> {
+  return isObservable(loaded) ? firstValueFrom(loaded) : Promise.resolve(loaded);
 }

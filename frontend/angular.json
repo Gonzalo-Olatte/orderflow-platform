@@ -39,7 +39,8 @@
             "cacheExternalArtifacts": true,
             "dev": true,
             "devServer": true,
-            "port": 0
+            "port": 0,
+            "outputPath": "dist/dev/shell"
           }
         },
         "esbuild": {
@@ -147,7 +148,8 @@
             "cacheExternalArtifacts": true,
             "dev": true,
             "devServer": true,
-            "port": 0
+            "port": 0,
+            "outputPath": "dist/dev/mf-catalogo"
           }
         },
         "esbuild": {
@@ -258,7 +260,8 @@
             "cacheExternalArtifacts": true,
             "dev": true,
             "devServer": true,
-            "port": 0
+            "port": 0,
+            "outputPath": "dist/dev/mf-carrito"
           }
         },
         "esbuild": {
@@ -366,7 +369,8 @@
             "cacheExternalArtifacts": true,
             "dev": true,
             "devServer": true,
-            "port": 0
+            "port": 0,
+            "outputPath": "dist/dev/mf-ordenes"
           }
         },
         "esbuild": {
@@ -474,7 +478,8 @@
             "cacheExternalArtifacts": true,
             "dev": true,
             "devServer": true,
-            "port": 0
+            "port": 0,
+            "outputPath": "dist/dev/mf-auditoria"
           }
         },
         "esbuild": {

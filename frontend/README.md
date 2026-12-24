@@ -39,7 +39,7 @@ Desde `frontend/`. Entre paréntesis, el equivalente con `make` desde la raíz.
 | ---------------------- | --------------------------------------------------------------------------------- |
 | `npm ci`               | Instala las dependencias del lockfile (`make panel-install`).                     |
 | `npm run dev`          | Shell y remotos con recarga automática en <http://localhost:4200> (`make panel`). |
-| `npm run lint`         | ESLint, con los límites entre micro frontends (`make panel-lint`, con Prettier).  |
+| `npm run lint`         | ESLint, límites entre micro frontends y tipos (`make panel-lint` suma Prettier).  |
 | `npm run format`       | Aplica Prettier.                                                                  |
 | `npm test`             | `ng test` de cada proyecto con cobertura 100 % (`make panel-test`).               |
 | `npm test -- shell ui` | Solo esos proyectos. También sirve con `build` y `dev`.                           |
@@ -59,7 +59,7 @@ Dos archivos se sirven junto al shell y se pueden reemplazar sin recompilar nada
 
 ## Reglas
 
-- Un remoto importa sus propios archivos y `@orderflow/*`, nunca otro remoto ni el shell. ESLint lo
-  comprueba.
+- Un remoto importa sus propios archivos y `@orderflow/*`, nunca otro remoto ni el shell. Lo comprueba
+  una regla propia de ESLint, [`eslint-boundaries.js`](eslint-boundaries.js), que tiene sus pruebas.
 - Para ir de una vista a otra se navega a su ruta.
 - Las dependencias van con versión exacta. Angular y Native Federation se actualizan juntos.

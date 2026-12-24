@@ -45,6 +45,18 @@ main {
   padding: 1.5rem;
 }
 
+/* Aparece solo si la carga demora, para que no parpadee en cada cambio de vista. */
+.loading {
+  margin: 0;
+  animation: appear 0s 300ms both;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
 @media (width < 760px) {
   :host {
     grid-template-columns: minmax(0, 1fr);

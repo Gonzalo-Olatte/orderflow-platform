@@ -3,8 +3,9 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { Component, DOCUMENT, ErrorHandler } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Title } from '@angular/platform-browser';
-import { Router, Routes } from '@angular/router';
+import { Route, Router, Routes } from '@angular/router';
 import { ApiError } from '@orderflow/api';
+import { of } from 'rxjs';
 import { appConfig } from './app.config';
 import { Federation, FEDERATION, REMOTE_TIMEOUT_MS, RemoteLoader } from './remote-loader';
 import { Shell } from './shell';
@@ -46,16 +47,19 @@ function setup() {
   });
   const http = TestBed.inject(HttpTestingController);
   const router = TestBed.inject(Router);
+  // En la aplicación lo activa el arranque: sin esto, el router no se entera de "atrás".
+  router.setUpLocationChangeListener();
   const fixture = TestBed.createComponent(Shell);
   const element = fixture.nativeElement as HTMLElement;
 
   /** Espera a que termine la navegación en curso, respondiendo el manifiesto cuando se pida. */
-  const settle = async (manifest: object) => {
+  const settle = async (manifest: object, arrived: () => void = () => undefined) => {
     await vi.waitFor(() => {
       http.match('federation.manifest.json').forEach((request) => {
         request.flush(manifest);
       });
       expect(router.currentNavigation()).toBeNull();
+      arrived();
     }, WAIT);
     await fixture.whenStable();
   };
@@ -72,6 +76,13 @@ function setup() {
       await settle(manifest);
     },
     press,
+    back: async (expected: string) => {
+      TestBed.inject(Location).back();
+      // El router empieza a navegar un instante después de que cambia la dirección.
+      await settle(MANIFEST, () => {
+        expect(router.url).toBe(expected);
+      });
+    },
     pressAndSettle: async (selector: string) => {
       press(selector);
       await settle(MANIFEST);
@@ -183,21 +194,31 @@ describe('remoto que no carga', () => {
     expect(panel.heading()).toBe(remote);
   });
 
-  it('al volver atrás, "Reintentar" abre la vista de la barra y no la última que falló', async () => {
+  it('al volver atrás intenta abrir la vista de nuevo, sin mostrar el error anterior', async () => {
     const panel = setup();
     panel.federation.initRemoteEntry.mockRejectedValue(new Error('sin respuesta'));
     await panel.open('/carrito');
     await panel.open('/ordenes');
+    expect(panel.heading()).toBe('No pudimos abrir esta vista');
     expect(TestBed.inject(Location).path()).toBe('/ordenes');
-
-    TestBed.inject(Location).back();
-    await vi.waitFor(() => {
-      expect(TestBed.inject(Location).path()).toBe('/carrito');
-    }, WAIT);
     panel.federation.initRemoteEntry.mockResolvedValue(undefined);
+    await panel.open('/auditoria');
+
+    await panel.back('/ordenes');
+    expect(panel.heading()).toBe('mf-ordenes');
+
+    await panel.back('/carrito');
+    expect(panel.heading()).toBe('mf-carrito');
+  });
+
+  it('"Reintentar" conserva la dirección completa', async () => {
+    const panel = setup();
+    panel.federation.initRemoteEntry.mockRejectedValueOnce(new Error('sin respuesta'));
+    await panel.open('/carrito?origen=correo#total');
+
     await panel.pressAndSettle('main button');
 
-    expect(panel.heading()).toBe('mf-carrito');
+    expect(TestBed.inject(Router).url).toBe('/carrito?origen=correo#total');
   });
 
   it.each([
@@ -226,6 +247,69 @@ describe('remoto que no carga', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('código que el remoto descarga al abrir sus rutas', () => {
+  @Component({ template: '' })
+  class Page {}
+  const never = new Promise<never>(() => undefined);
+
+  async function routesOf(routes: Routes) {
+    const federation = fakeFederation();
+    federation.loadRemoteModule.mockResolvedValue({ routes });
+    TestBed.configureTestingModule({
+      providers: [
+        appConfig(federation as unknown as Federation, { ordersUrl: '', auditUrl: '' }).providers,
+        provideHttpClientTesting(),
+      ],
+    });
+    const loaded = TestBed.inject(RemoteLoader).routes('mf-carrito');
+    TestBed.inject(HttpTestingController).expectOne('federation.manifest.json').flush(MANIFEST);
+    return loaded;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['loadComponent', { path: '', loadComponent: () => never }],
+    ['loadChildren', { path: '', loadChildren: () => never }],
+  ])('%s también deja de esperar', async (load, route: Route) => {
+    const [parent] = await routesOf([{ path: '', children: [route] }]);
+    const limited = parent?.children?.[0]?.[load as 'loadComponent' | 'loadChildren'];
+
+    const outcome = Promise.resolve(limited?.()).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(REMOTE_TIMEOUT_MS);
+
+    expect(await outcome).toMatchObject({ name: 'TimeoutError' });
+  });
+
+  it('el límite alcanza a las rutas que se descargan después', async () => {
+    const [parent] = await routesOf([
+      { path: '', loadChildren: () => of([{ path: '', loadComponent: () => never }]) },
+    ]);
+    const [child] = (await parent?.loadChildren?.()) as Routes;
+
+    const outcome = Promise.resolve(child?.loadComponent?.()).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(REMOTE_TIMEOUT_MS);
+
+    expect(await outcome).toMatchObject({ name: 'TimeoutError' });
+  });
+
+  it('entrega sin cambios lo que no es una lista de rutas', async () => {
+    const module = { default: [{ path: '', component: Page }] };
+    const [parent] = await routesOf([
+      { path: '', loadChildren: () => Promise.resolve(module), loadComponent: () => Page },
+    ]);
+
+    expect(await parent?.loadChildren?.()).toBe(module);
+    expect(await parent?.loadComponent?.()).toBe(Page);
   });
 });
 

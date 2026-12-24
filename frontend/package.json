@@ -11,7 +11,7 @@
     "dev": "node scripts/projects.mjs serve",
     "build": "node scripts/projects.mjs build",
     "test": "node scripts/projects.mjs test",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "node --test eslint-boundaries.test.js && eslint . --max-warnings=0 && tsc -p tsconfig.e2e.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "preview": "node scripts/preview.mjs",

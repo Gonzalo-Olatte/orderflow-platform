@@ -16,6 +16,7 @@ export const routes: Routes = [
     path: VIEW_ERROR_PATH,
     component: ViewErrorPage,
     canActivate: [onlyAfterFailure],
+    runGuardsAndResolvers: 'always',
     title: 'Vista no disponible · OrderFlow',
   },
   { path: '**', component: NotFoundPage, title: 'Página no encontrada · OrderFlow' },

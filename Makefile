@@ -12,7 +12,7 @@ endif
 .PHONY: help up down migrate seed api audit-api consume relay expire reconcile verify-catalog verify-brand verify-live lint format test test-unit test-integration e2e security mutation panel-install panel panel-lint panel-test panel-e2e
 
 help: ## Lista los comandos disponibles
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-17s %s\n", $$1, $$2}'
 
 up: ## Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy
 	docker compose up -d --wait

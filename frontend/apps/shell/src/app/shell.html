@@ -9,6 +9,9 @@
   </nav>
 </header>
 <main>
+  @if (loading()) {
+    <p class="loading" role="status">Cargando la vista…</p>
+  }
   <router-outlet />
 </main>
 <of-toast-outlet />

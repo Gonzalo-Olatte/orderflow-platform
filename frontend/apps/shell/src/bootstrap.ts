@@ -5,7 +5,10 @@ import { appConfig } from './app/app.config';
 import { Shell } from './app/shell';
 
 export async function bootstrap(federation: NativeFederationResult): Promise<void> {
-  const response = await fetch('config.json', { cache: 'no-cache' });
+  const response = await fetch('config.json', {
+    cache: 'no-cache',
+    signal: AbortSignal.timeout(10_000),
+  });
   if (!response.ok) {
     throw new Error(`config.json respondió ${String(response.status)}`);
   }
