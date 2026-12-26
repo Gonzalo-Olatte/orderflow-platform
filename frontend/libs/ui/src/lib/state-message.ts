@@ -7,7 +7,7 @@ import { Component, input, output } from '@angular/core';
     <h1>{{ heading() }}</h1>
     <p>{{ message() }}</p>
     @if (actionLabel(); as label) {
-      <button type="button" (click)="action.emit()">{{ label }}</button>
+      <button type="button" class="primary" (click)="action.emit()">{{ label }}</button>
     }
   `,
   styles: `
@@ -15,6 +15,11 @@ import { Component, input, output } from '@angular/core';
       display: block;
       padding: 3rem 1rem;
       text-align: center;
+    }
+
+    p {
+      margin: 0.75rem 0 1.25rem;
+      color: var(--muted);
     }
   `,
 })

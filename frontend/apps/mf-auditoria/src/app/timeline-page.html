@@ -1,0 +1,113 @@
+@let orderId = id();
+@if (orderId === undefined) {
+  <div class="page">
+    <h1>Auditoría</h1>
+    <label class="card find">
+      <of-icon name="search" [size]="18" />
+      <input
+        #query
+        aria-label="Número de orden"
+        placeholder="Pega un número de orden completo"
+        (keydown.enter)="search(query.value)"
+      />
+      <button type="button" class="primary" (click)="search(query.value)">
+        Ver línea de tiempo
+      </button>
+    </label>
+    <h2>Órdenes recientes</h2>
+    <div class="recent">
+      @for (item of recent(); track item.order_id) {
+        @let view = statusOf(item);
+        <a class="card" [routerLink]="['/ordenes', item.order_id, 'auditoria']">
+          <span class="mono muted">{{ item.order_id.slice(0, 8) }}</span>
+          <b>{{ title(item) }}</b>
+          <of-badge [tone]="view.tone">{{ view.label }}</of-badge>
+        </a>
+      } @empty {
+        @if (recent()) {
+          <p class="muted">Aún no hay órdenes.</p>
+        } @else {
+          <div class="card skeleton"></div>
+        }
+      }
+    </div>
+  </div>
+} @else if (failure(); as failure) {
+  <of-state-message
+    [heading]="'Auditoría de la orden ' + orderId.slice(0, 8)"
+    [message]="failure"
+    actionLabel="Reintentar"
+    (action)="load()"
+  />
+} @else {
+  <div class="page">
+    <h1>Auditoría de la orden {{ orderId.slice(0, 8) }}</h1>
+    <div class="columns">
+      <section class="card timeline" aria-label="Línea de tiempo">
+        <ol>
+          @for (event of events(); track event.event_id) {
+            <li [class]="event.tone">
+              <span class="rail"
+                ><span class="mark"><of-icon [name]="event.icon" [size]="22" /></span
+              ></span>
+              <div class="body">
+                <div class="between">
+                  <h2>{{ event.label }}</h2>
+                  <b class="when">{{ store.exact(event.occurred_at) }}</b>
+                </div>
+                <p class="muted">{{ event.detail }}</p>
+                <div class="row">
+                  <span class="mono muted">{{ event.event_type }}</span>
+                  <button
+                    type="button"
+                    class="quiet more"
+                    [attr.aria-expanded]="open() === event.event_id"
+                    (click)="open.set(open() === event.event_id ? null : event.event_id)"
+                  >
+                    {{ open() === event.event_id ? 'Ocultar detalle' : 'Ver detalle' }}
+                  </button>
+                  @if (event.gap) {
+                    <span class="gap">{{ event.gap }}</span>
+                  }
+                </div>
+                @if (open() === event.event_id) {
+                  <pre>{{ event.json }}</pre>
+                }
+              </div>
+            </li>
+          }
+        </ol>
+        @if (events() === null) {
+          <div class="skeleton" role="status" aria-label="Cargando los eventos"></div>
+        }
+      </section>
+      @if (order(); as order) {
+        <aside class="page" aria-label="Resumen de la orden">
+          <section class="card">
+            <div class="photos">
+              @for (line of order.lines.slice(0, 2); track line.sku) {
+                <div><of-product-photo [sku]="line.sku" [name]="name(line.sku)" /></div>
+              }
+            </div>
+            <div class="summary">
+              <div class="between">
+                <strong>{{ store.money(order.total) }}</strong>
+                @if (status(); as status) {
+                  <of-badge [tone]="status.tone">{{ status.label }}</of-badge>
+                }
+              </div>
+              <p class="muted">{{ title(order) }}</p>
+              <a class="button" [routerLink]="['/ordenes', order.order_id]">Ver la orden</a>
+            </div>
+          </section>
+          @if (total(); as total) {
+            <section class="card summary">
+              <b class="muted">Del primer al último evento</b>
+              <strong>{{ total }}</strong>
+            </section>
+          }
+        </aside>
+      }
+    </div>
+  </div>
+}

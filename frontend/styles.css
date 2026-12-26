@@ -1,4 +1,34 @@
-/* Base común del shell y de los remotos abiertos solos. El tema visual se define en libs/ui. */
+/* Tema del panel, común al shell y a los remotos. La marca del tenant llena --primary, --bg, etc.
+   al iniciar (libs/api, Store). Los colores de estado son fijos: significan lo mismo en toda tienda. */
+:root {
+  color-scheme: light;
+  --brand: #1f3a5f;
+  --on-brand: #ffffff;
+  --primary: var(--brand);
+  --on-primary: var(--on-brand);
+  --accent: #2f80ed;
+  --bg: #f0f0f4;
+  --card: #ffffff;
+  --text: #17171c;
+  --muted: #5b5d6b;
+  --line: #e2e2e9;
+  --font: system-ui, sans-serif;
+  --radius: 22px;
+  --radius-control: 12px;
+  --soft: color-mix(in srgb, var(--text) 6%, var(--card));
+  --track: color-mix(in srgb, var(--text) 10%, var(--card));
+  --reserved: #9a9ca8;
+  --ok: #1e7b45;
+  --ok-bg: #e3f3e9;
+  --warn: #8a5a00;
+  --warn-bg: #fff1cc;
+  --bad: #b3261e;
+  --bad-bg: #fce6e3;
+  --info: #1f5fa8;
+  --info-bg: #e3eefb;
+  --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
 *,
 *::before,
 *::after {
@@ -7,27 +37,251 @@
 
 body {
   margin: 0;
-  background: #f5f6f8;
-  color: #1f2937;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
 }
 
-button {
-  padding: 0.6rem 1rem;
-  border: 0;
-  border-radius: 0.5rem;
-  background: #1f2937;
-  color: #ffffff;
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+h2 {
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+button,
+input,
+select {
   font: inherit;
+}
+
+button,
+.button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--soft);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 14px;
   cursor: pointer;
 }
 
-button:focus-visible {
-  outline: 2px solid #1f2937;
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+button:hover,
+.button:hover {
+  filter: brightness(0.96);
+}
+
+.primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.quiet {
+  background: transparent;
+  color: var(--muted);
+}
+
+button:disabled {
+  background: var(--soft);
+  color: var(--muted);
+  cursor: not-allowed;
+  filter: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
+}
+
+.card {
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.between {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 13px;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.ok {
+  --tone: var(--ok);
+  --tone-bg: var(--ok-bg);
+}
+
+.warn {
+  --tone: var(--warn);
+  --tone-bg: var(--warn-bg);
+}
+
+.bad {
+  --tone: var(--bad);
+  --tone-bg: var(--bad-bg);
+}
+
+.info {
+  --tone: var(--info);
+  --tone-bg: var(--info-bg);
+}
+
+.neutral {
+  --tone: var(--muted);
+  --tone-bg: var(--soft);
+}
+
+.tone {
+  color: var(--tone);
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--tone-bg);
+  font-size: 14px;
+}
+
+.notice > span {
+  flex: 1 1 220px;
+}
+
+.example {
+  padding: 2px 8px;
+  border: 1px dashed var(--muted);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.field input,
+.field select {
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--text);
+}
+
+.skeleton {
+  min-height: 180px;
+  background: linear-gradient(100deg, var(--card) 40%, var(--soft) 50%, var(--card) 60%) 0 0 / 300%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
 
 .boot {
   padding: 1.5rem;
+}
+
+/* Solo para comparar en la revisión del diseño: el oscuro derivado de la marca del tenant. */
+:root[data-dark] {
+  color-scheme: dark;
+  --primary: color-mix(in oklab, var(--brand) 45%, white);
+  --on-primary: #16161b;
+  --bg: #111115 !important;
+  --card: #1d1d24 !important;
+  --text: #f4f4f7 !important;
+  --muted: #a9abb8 !important;
+  --line: #32323c !important;
+  --reserved: #747688;
+  --ok: #4ade80;
+  --ok-bg: #17301f;
+  --warn: #fbbf24;
+  --warn-bg: #35290f;
+  --bad: #fca5a5;
+  --bad-bg: #3a1c1e;
+  --info: #8cbdff;
+  --info-bg: #182a42;
 }

@@ -1,0 +1,138 @@
+@let current = cart.cart();
+@if (cart.expired()) {
+  <of-state-message
+    heading="Tu carrito venció por inactividad"
+    message="Podemos armar uno nuevo con los mismos productos y los precios de hoy."
+    actionLabel="Armar un carrito nuevo"
+    (action)="run(cart.renew())"
+  />
+} @else if (!current?.items?.length) {
+  <div class="page empty">
+    <h1>Carrito</h1>
+    <p class="muted">Tu carrito está vacío.</p>
+    <a class="button primary" routerLink="/catalogo">Ir al catálogo</a>
+  </div>
+} @else if (current) {
+  <div class="page">
+    <h1>Carrito</h1>
+    <div class="columns">
+      <div class="page items">
+        @for (item of current.items; track item.sku) {
+          @let note = stockNote(item);
+          <article class="card item">
+            <div class="photo"><of-product-photo [sku]="item.sku" [name]="item.name" /></div>
+            <div class="body">
+              <div class="between">
+                <div>
+                  <h2>{{ item.name }}</h2>
+                  <span class="muted small">{{ store.money(item.unit_price) }} cada uno</span>
+                </div>
+                <b class="amount">{{ store.money(item.subtotal) }}</b>
+              </div>
+              @if (item.price_change) {
+                <div
+                  class="notice"
+                  [class]="item.price_change === 'UP' ? 'warn' : 'ok'"
+                  role="status"
+                >
+                  @if (item.price_change === 'UP') {
+                    <span>
+                      El precio de <b>{{ item.name }}</b> subió de
+                      {{ store.money(item.unit_price) }} a
+                      <b>{{ store.money(item.current_price) }}</b> desde que lo agregaste. Acéptalo
+                      para continuar con la compra.
+                    </span>
+                  } @else {
+                    <span>
+                      ¡Buenas noticias! El precio de <b>{{ item.name }}</b> bajó de
+                      {{ store.money(item.unit_price) }} a
+                      <b>{{ store.money(item.current_price) }}</b>.
+                    </span>
+                  }
+                  <button type="button" class="strong" (click)="run(cart.acceptPrice(item.sku))">
+                    {{
+                      item.price_change === 'UP' ? 'Aceptar nuevo precio' : 'Aplicar precio nuevo'
+                    }}
+                  </button>
+                </div>
+              }
+              <div class="row controls">
+                <div class="quantity">
+                  <button
+                    type="button"
+                    aria-label="Quitar uno"
+                    [disabled]="busy() || item.quantity === 1"
+                    (click)="run(cart.change(item.sku, item.quantity - 1))"
+                  >
+                    −
+                  </button>
+                  <b>{{ item.quantity }}</b>
+                  <button
+                    type="button"
+                    aria-label="Agregar uno"
+                    [disabled]="busy()"
+                    (click)="run(cart.change(item.sku, item.quantity + 1))"
+                  >
+                    +
+                  </button>
+                </div>
+                <b class="small tone" [class]="note.tone">{{ note.text }}</b>
+                <button type="button" class="quiet" (click)="run(cart.remove(item.sku))">
+                  Quitar
+                </button>
+              </div>
+            </div>
+          </article>
+        }
+      </div>
+      <aside class="page" aria-label="Resumen de la compra">
+        <section class="card expiry" [class]="(minutesLeft() ?? 0) < 10 ? 'warn' : 'ok'">
+          <svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true">
+            <circle class="track" cx="40" cy="40" r="33" />
+            <circle
+              cx="40"
+              cy="40"
+              r="33"
+              [attr.stroke-dasharray]="ring()"
+              transform="rotate(-90 40 40)"
+            />
+          </svg>
+          <p>
+            <span class="muted">Tu carrito vence en</span>
+            <strong>{{ timeLeft() }}</strong>
+          </p>
+        </section>
+        <section class="card total">
+          @for (item of current.items; track item.sku) {
+            <div class="between small">
+              <span class="muted">{{ item.quantity }} × {{ item.name }}</span>
+              <span>{{ store.money(item.subtotal) }}</span>
+            </div>
+          }
+          <div class="between sum">
+            <b>Total</b>
+            <strong>{{ store.money(current.total ?? 0) }}</strong>
+          </div>
+          @if (failure(); as failure) {
+            <p class="notice bad" role="alert">{{ failure }}</p>
+          }
+          <button
+            type="button"
+            class="primary buy"
+            [disabled]="busy() || current.price_changes"
+            (click)="run(buy())"
+          >
+            {{ busy() ? 'Un momento…' : 'Comprar' }}
+          </button>
+          <span class="muted small note">
+            {{
+              current.price_changes
+                ? 'Acepta los precios nuevos para continuar'
+                : 'Las unidades se reservan al comprar.'
+            }}
+          </span>
+        </section>
+      </aside>
+    </div>
+  </div>
+}

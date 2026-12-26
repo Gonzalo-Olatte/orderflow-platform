@@ -8,6 +8,8 @@ import { apiErrorInterceptor, timeoutInterceptor } from './interceptors';
 export interface ApiConfig {
   readonly ordersUrl: string;
   readonly auditUrl: string;
+  /** Muestra la barra para revisar el diseño. Solo lo activa el arranque de la revisión. */
+  readonly review?: boolean;
 }
 
 /** Registra HttpClient con los interceptores del panel y las direcciones de las dos APIs. */

@@ -41,17 +41,19 @@ export class Toasts {
   styles: `
     :host {
       position: fixed;
+      z-index: 20;
       right: 1rem;
-      bottom: 1rem;
+      bottom: 5.5rem;
       max-width: min(24rem, calc(100vw - 2rem));
     }
 
     p {
       margin: 0.5rem 0 0;
       padding: 0.75rem 1rem;
-      border-radius: 0.5rem;
-      background: #1f2937;
-      color: #ffffff;
+      border-radius: 14px;
+      font-weight: 600;
+      background: var(--text);
+      color: var(--card);
     }
   `,
 })

@@ -1,0 +1,193 @@
+@if (failure(); as failure) {
+  <of-state-message
+    heading="Catálogo y stock"
+    [message]="failure"
+    actionLabel="Reintentar"
+    (action)="load()"
+  />
+} @else {
+  <div class="page">
+    <h1>Catálogo y stock</h1>
+    @if (items() === null) {
+      <div class="grid" role="status" aria-label="Cargando los productos">
+        @for (box of [1, 2, 3, 4]; track box) {
+          <div class="card skeleton"></div>
+        }
+      </div>
+    } @else if (!query()) {
+      <div class="grid summary">
+        @if (urgent(); as item) {
+          <article class="card hero">
+            <of-product-photo [sku]="item.sku" [name]="item.name" />
+            <of-badge class="over" [tone]="item.level" icon="alert">Lo más urgente</of-badge>
+            <div class="caption">
+              <div>
+                <h2>{{ item.name }}</h2>
+                <p class="muted">
+                  @if (item.available > 0) {
+                    Quedan <b class="warn tone">{{ item.available }}</b> disponibles y
+                    {{ item.reserved }} en órdenes
+                  } @else {
+                    Sin unidades disponibles, {{ item.reserved }} en órdenes
+                  }
+                </p>
+              </div>
+              <button type="button" class="primary" (click)="openAdjust(item)">
+                Ajustar stock
+              </button>
+            </div>
+          </article>
+        }
+        <section class="card kpi">
+          <h2>Disponibles</h2>
+          <strong>{{ totals().available }}</strong>
+          <div class="foot">
+            <div class="bar big">
+              <span
+                class="ok"
+                [style.width.%]="(totals().available / totals().onHand) * 100"
+              ></span>
+              <span
+                class="held"
+                [style.width.%]="(totals().reserved / totals().onHand) * 100"
+              ></span>
+            </div>
+            <span class="muted small">de {{ totals().onHand }} unidades en bodega</span>
+          </div>
+        </section>
+        <section class="card kpi">
+          <h2>Reservadas</h2>
+          <strong>{{ totals().reserved }}</strong>
+          <span class="foot muted small">en órdenes por pagar o por despachar</span>
+        </section>
+        @for (group of [low(), out()]; track $index) {
+          <section
+            class="card kpi"
+            [class]="group.length === 0 ? 'neutral' : $first ? 'warn' : 'bad'"
+            [class.toned]="group.length > 0"
+          >
+            <h2 class="tone">{{ $first ? 'Pocas unidades' : 'Sin stock' }}</h2>
+            <strong>{{ group.length }}</strong>
+            <div class="foot thumbs">
+              @for (item of group.slice(0, 3); track item.sku) {
+                <span><of-product-photo [sku]="item.sku" [name]="item.name" /></span>
+              }
+            </div>
+          </section>
+        }
+      </div>
+    }
+    @if (noAttributes()) {
+      <div class="notice warn" role="status">
+        <span>Los detalles de los productos no están disponibles. El precio y el stock sí.</span>
+        <button type="button" (click)="loadAttributes()">Reintentar</button>
+      </div>
+    }
+    @if (items() !== null) {
+      <div class="row">
+        @for (option of filters(); track option.id) {
+          <button
+            type="button"
+            class="filter"
+            [attr.aria-pressed]="filter() === option.id"
+            (click)="filter.set(option.id)"
+          >
+            {{ option.label }} · {{ option.count }}
+          </button>
+        }
+        @if (query()) {
+          <span class="muted">Resultados de "{{ query() }}"</span>
+          <button type="button" class="quiet" (click)="clearSearch()">Quitar búsqueda</button>
+        }
+      </div>
+      <div class="grid">
+        @for (item of shown(); track item.sku) {
+          <article class="card product">
+            <div class="photo">
+              <of-product-photo [sku]="item.sku" [name]="item.name" />
+              <of-badge class="over" [tone]="item.level" [icon]="item.icon">{{
+                item.label
+              }}</of-badge>
+            </div>
+            <div class="body">
+              <div class="between">
+                <div>
+                  <h2>{{ item.name }}</h2>
+                  <span class="muted small">{{ item.sku }}</span>
+                </div>
+                <b class="price">{{ store.money(item.price) }}</b>
+              </div>
+              <div class="row tags">
+                @for (attribute of item.attributes.slice(0, 3); track attribute) {
+                  <span>{{ attribute }}</span>
+                }
+              </div>
+              <div>
+                <div class="bar">
+                  <span [class]="item.level" [style.width.%]="item.availablePct"></span>
+                  <span class="held" [style.width.%]="item.reservedPct"></span>
+                </div>
+                <p class="muted small">
+                  <b>{{ item.available }}</b> disponibles · {{ item.reserved }}
+                  {{ item.reserved === 1 ? 'reservada' : 'reservadas' }}
+                </p>
+              </div>
+              <div class="actions">
+                @if (permissions.can('carts:use_own')) {
+                  <button
+                    type="button"
+                    class="primary"
+                    [disabled]="item.available === 0 || adding() === item.sku"
+                    (click)="add(item)"
+                  >
+                    {{ item.available === 0 ? 'Sin stock' : 'Agregar' }}
+                  </button>
+                }
+                @if (permissions.can('stock:adjust')) {
+                  <button
+                    type="button"
+                    class="square"
+                    [attr.aria-label]="'Ajustar stock de ' + item.name"
+                    title="Ajustar stock"
+                    (click)="openAdjust(item)"
+                  >
+                    <of-icon name="adjust" [size]="18" />
+                  </button>
+                }
+              </div>
+            </div>
+          </article>
+        } @empty {
+          <p class="muted">Ningún producto coincide.</p>
+        }
+      </div>
+    }
+  </div>
+}
+@if (adjusting(); as product) {
+  <of-dialog [heading]="'Ajustar stock de ' + product.name" (closed)="adjusting.set(null)">
+    <label class="field">
+      Unidades que entran o salen de la bodega
+      <input
+        #units
+        type="number"
+        step="1"
+        placeholder="Por ejemplo 10 o -3"
+        (input)="change.set(+units.value)"
+      />
+    </label>
+    <p class="muted">
+      En bodega pasará de {{ product.on_hand }} a <b>{{ product.on_hand + change() }}</b>. Hay
+      {{ product.reserved }} reservadas.
+    </p>
+    @if (adjustError(); as error) {
+      <p class="notice bad" role="alert">{{ error }}</p>
+    }
+    <div class="row">
+      <button type="button" class="primary" [disabled]="change() === 0" (click)="adjust(product)">
+        Guardar ajuste
+      </button>
+      <button type="button" (click)="adjusting.set(null)">Volver</button>
+    </div>
+  </of-dialog>
+}

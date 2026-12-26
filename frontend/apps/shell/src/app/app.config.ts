@@ -15,6 +15,7 @@ import { provideLive } from '@orderflow/live';
 import { routes } from './app.routes';
 import { PanelErrorHandler } from './panel-error-handler';
 import { Federation, FEDERATION } from './remote-loader';
+import { REVIEW } from './review-bar';
 import { ViewFailure } from './view-failure';
 
 export function appConfig(federation: Federation, api: ApiConfig): ApplicationConfig {
@@ -25,6 +26,7 @@ export function appConfig(federation: Federation, api: ApiConfig): ApplicationCo
       provideBrowserGlobalErrorListeners(),
       provideApi(api),
       provideLive(api.auditUrl),
+      { provide: REVIEW, useValue: api.review === true },
       provideRouter(
         routes,
         // Solo los parámetros de la ruta: `?id=…` no debe pasar por un número de orden.

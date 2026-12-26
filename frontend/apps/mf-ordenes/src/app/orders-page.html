@@ -1,0 +1,222 @@
+@if (failure(); as failure) {
+  <of-state-message
+    heading="Órdenes"
+    [message]="failure"
+    actionLabel="Reintentar"
+    (action)="load()"
+  />
+} @else {
+  <div class="page">
+    <div class="between">
+      <h1>Órdenes</h1>
+      <a class="button primary" routerLink="/catalogo">Comprar en el catálogo</a>
+    </div>
+    <div class="tiles">
+      @for (tile of tiles(); track tile.status) {
+        <button
+          type="button"
+          class="card"
+          [class]="tile.tone"
+          [attr.aria-pressed]="status() === tile.status"
+          (click)="status.set(status() === tile.status ? null : tile.status)"
+        >
+          <strong>{{ tile.count }}</strong>
+          <span class="tone">{{ tile.label }}</span>
+        </button>
+      }
+    </div>
+    @if (!loaded()) {
+      <div class="card skeleton" role="status" aria-label="Cargando las órdenes"></div>
+    }
+    <div class="columns">
+      <div class="list">
+        @for (row of shown(); track row.order.order_id) {
+          @let view = statusView(row.order);
+          <a
+            class="card order"
+            [routerLink]="['/ordenes', row.order.order_id]"
+            [attr.aria-current]="row === selected() ? 'true' : null"
+          >
+            <span class="photos">
+              @for (line of row.order.lines.slice(0, 3); track line.sku) {
+                <span><of-product-photo [sku]="line.sku" [name]="name(line.sku)" /></span>
+              }
+            </span>
+            <span class="what">
+              <b>{{ title(row.order) }}</b>
+              <span class="muted small">
+                <span class="mono">{{ row.order.order_id.slice(0, 8) }}</span>
+                @if (row.known.createdAt) {
+                  · {{ store.date(row.known.createdAt) }}, {{ store.time(row.known.createdAt) }}
+                }
+              </span>
+            </span>
+            <span class="state">
+              <of-badge [tone]="view.tone">{{ view.label }}</of-badge>
+              <span class="muted small">{{ note(row.order) }}</span>
+            </span>
+            <b class="amount">{{ store.money(row.order.total) }}</b>
+          </a>
+        } @empty {
+          @if (loaded()) {
+            <p class="muted">No hay órdenes en este estado.</p>
+          }
+        }
+      </div>
+      @if (selected(); as row) {
+        @let order = row.order;
+        @let view = statusView(order);
+        <section class="card detail" [class.first]="id()" aria-label="Orden elegida">
+          <div class="between">
+            <div>
+              <span class="muted small">Orden</span>
+              <h2 class="number" [title]="order.order_id">{{ order.order_id.slice(0, 8) }}</h2>
+            </div>
+            <of-badge [tone]="view.tone">{{ view.label }}</of-badge>
+          </div>
+          @if (view.step >= 0) {
+            <ol [class]="view.tone">
+              @for (step of steps; track step) {
+                <li
+                  [class.reached]="$index <= view.step"
+                  [attr.aria-current]="$index === view.step ? 'step' : null"
+                >
+                  {{ step }}
+                </li>
+              }
+            </ol>
+          }
+          @for (line of order.lines; track line.sku) {
+            <div class="line">
+              <span class="thumb"
+                ><of-product-photo [sku]="line.sku" [name]="name(line.sku)"
+              /></span>
+              <span class="what">
+                <b>{{ name(line.sku) }}</b>
+                <span class="muted small"
+                  >{{ line.quantity }} × {{ store.money(line.unit_price) }}</span
+                >
+              </span>
+              <b>{{ store.money(line.subtotal) }}</b>
+            </div>
+          }
+          <div class="between sum" [class]="view.tone">
+            <b class="tone">{{ note(order) }}</b>
+            <strong>{{ store.money(order.total) }}</strong>
+          </div>
+          <div class="row actions">
+            @for (option of actions(); track option.id) {
+              <button
+                type="button"
+                [class.primary]="$first && option.id !== 'retract'"
+                (click)="open(option)"
+              >
+                {{ option.label }}
+              </button>
+            }
+            <a class="button" [routerLink]="['/ordenes', order.order_id, 'auditoria']"
+              >Ver auditoría</a
+            >
+          </div>
+          @if (row.known.key) {
+            <div class="row key">
+              <span class="mono muted">Idempotency-Key {{ row.known.key }}</span>
+              <button type="button" class="quiet" (click)="copy(row.known.key)">Copiar</button>
+            </div>
+          }
+        </section>
+      }
+    </div>
+  </div>
+}
+@if (action(); as current) {
+  <of-dialog
+    [heading]="current.id === 'pay' ? 'Pasarela de pago de prueba' : current.label"
+    (closed)="action.set(null)"
+  >
+    @switch (current.id) {
+      @case ('pay') {
+        @if (transaction(); as transaction) {
+          <p>
+            Monto a pagar <strong>{{ store.money(transaction.amount) }}</strong>
+          </p>
+        }
+        <div class="row">
+          <button
+            type="button"
+            class="primary"
+            [disabled]="busy() || !transaction()"
+            (click)="answer(true)"
+          >
+            Aprobar pago
+          </button>
+          <button type="button" [disabled]="busy() || !transaction()" (click)="answer(false)">
+            Rechazar pago
+          </button>
+        </div>
+      }
+      @case ('cancel') {
+        <p class="muted">Las unidades reservadas vuelven al stock.</p>
+        <label class="field">
+          ¿Quién cancela?
+          <select #reason>
+            <option value="CUSTOMER">Cliente</option>
+            <option value="STORE">Tienda</option>
+          </select>
+        </label>
+        <button type="button" class="primary" [disabled]="busy()" (click)="confirm(reason.value)">
+          Cancelar la orden
+        </button>
+      }
+      @case ('dispatch') {
+        <label class="field">Courier <input #courier maxlength="80" value="Chilexpress" /></label>
+        <label class="field">Número de seguimiento <input #tracking maxlength="80" /></label>
+        <button
+          type="button"
+          class="primary"
+          [disabled]="busy()"
+          (click)="confirm(courier.value, tracking.value)"
+        >
+          Despachar
+        </button>
+      }
+      @case ('fail') {
+        <p class="muted">Úsalo solo si el courier ya no hará más intentos.</p>
+        <label class="field">
+          Motivo
+          <select #cause>
+            <option value="UNREACHABLE">No se encontró al cliente</option>
+            <option value="REFUSED">El cliente lo rechazó</option>
+            <option value="LOST">El courier perdió el paquete</option>
+          </select>
+        </label>
+        <button type="button" class="primary" [disabled]="busy()" (click)="confirm(cause.value)">
+          Registrar
+        </button>
+      }
+      @default {
+        <p class="muted">
+          @switch (current.id) {
+            @case ('deliver') {
+              Empieza a correr el plazo de retracto.
+            }
+            @case ('retract') {
+              Debes devolver el producto. El reembolso se solicita cuando la bodega lo reciba y lo
+              revise.
+            }
+            @default {
+              Sus unidades vuelven al stock.
+            }
+          }
+        </p>
+        <button type="button" class="primary" [disabled]="busy()" (click)="confirm()">
+          Confirmar
+        </button>
+      }
+    }
+    @if (actionError(); as error) {
+      <p class="notice bad" role="alert">{{ error }}</p>
+    }
+    <button type="button" (click)="action.set(null)">Volver</button>
+  </of-dialog>
+}

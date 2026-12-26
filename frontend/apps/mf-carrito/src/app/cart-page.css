@@ -1,0 +1,131 @@
+.empty {
+  align-items: flex-start;
+}
+
+.items {
+  flex: 2 1 460px;
+  gap: 16px;
+}
+
+aside {
+  flex: 1 1 300px;
+  gap: 16px;
+}
+
+.item {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+}
+
+.photo {
+  position: relative;
+  flex: 1 0 176px;
+  max-width: 176px;
+  min-height: 176px;
+}
+
+.photo of-product-photo {
+  position: absolute;
+  inset: 0;
+}
+
+.body {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+}
+
+.amount {
+  font-size: 21px;
+}
+
+.strong {
+  background: var(--text);
+  color: var(--card);
+}
+
+.controls {
+  margin-top: auto;
+}
+
+.controls .quiet {
+  margin-left: auto;
+}
+
+.quantity {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-control);
+  background: var(--soft);
+}
+
+.quantity button {
+  width: 44px;
+  padding: 0;
+  background: transparent;
+  font-size: 20px;
+}
+
+.quantity b {
+  min-width: 24px;
+  text-align: center;
+}
+
+.expiry {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 22px;
+}
+
+.expiry p {
+  display: flex;
+  flex-direction: column;
+}
+
+.expiry strong {
+  font-size: 26px;
+  letter-spacing: -0.02em;
+}
+
+circle {
+  fill: none;
+  stroke: var(--tone);
+  stroke-linecap: round;
+  stroke-width: 9;
+}
+
+.track {
+  stroke: var(--track);
+}
+
+.total {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+}
+
+.sum {
+  align-items: baseline;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.sum strong {
+  font-size: 32px;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.buy {
+  min-height: 54px;
+  font-size: 17px;
+}
+
+.note {
+  text-align: center;
+}
