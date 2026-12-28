@@ -9,7 +9,9 @@
   <div class="page">
     <div class="between head">
       <h1>Órdenes</h1>
-      <a class="button primary" routerLink="/catalogo">Comprar en el catálogo</a>
+      @if (permissions.can('carts:use_own')) {
+        <a class="button primary" routerLink="/catalogo">Comprar en el catálogo</a>
+      }
     </div>
     <div class="tiles">
       @for (tile of tiles(); track tile.status) {
@@ -127,15 +129,17 @@
             @for (option of actions(); track option.id) {
               <button
                 type="button"
-                [class.primary]="$first && option.id !== 'retract'"
+                [class.primary]="$first && option.id !== 'retract' && option.id !== 'cancel'"
                 (click)="open(option)"
               >
                 {{ option.label }}
               </button>
             }
-            <a class="button" [routerLink]="['/ordenes', order.order_id, 'auditoria']"
-              >Ver auditoría</a
-            >
+            @if (permissions.can('orders:read_timeline')) {
+              <a class="button" [routerLink]="['/ordenes', order.order_id, 'auditoria']"
+                >Ver auditoría</a
+              >
+            }
           </div>
           @if (row.known.key) {
             <div class="row key">
@@ -180,7 +184,9 @@
           ¿Quién cancela?
           <select #reason>
             <option value="CUSTOMER">Cliente</option>
-            <option value="STORE">Tienda</option>
+            @if (permissions.can('orders:cancel')) {
+              <option value="STORE">Tienda</option>
+            }
           </select>
         </label>
         <button type="button" class="primary" [disabled]="busy()" (click)="confirm(reason.value)">

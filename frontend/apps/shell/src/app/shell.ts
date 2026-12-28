@@ -1,6 +1,6 @@
 import { Component, computed, DOCUMENT, effect, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { CartStore, Store } from '@orderflow/api';
+import { CartStore, Permission, Permissions, Store } from '@orderflow/api';
 import { Live, LIVE_STATE_LABELS } from '@orderflow/live';
 import { Icon, IconName, Look, ToastOutlet } from '@orderflow/ui';
 import { REVIEW, ReviewBar } from './review-bar';
@@ -18,6 +18,7 @@ export class Shell {
   protected readonly store = inject(Store);
   protected readonly cart = inject(CartStore);
   protected readonly live = inject(Live);
+  protected readonly permissions = inject(Permissions);
   protected readonly review = inject(REVIEW);
 
   protected readonly loading = computed(() => this.router.currentNavigation() !== null);
@@ -26,12 +27,20 @@ export class Shell {
     const at = this.live.lastEventAt();
     return at === null ? 'sin cambios aún' : `último ${this.store.time(at)}`;
   });
-  protected readonly links: readonly { path: string; label: string; icon: IconName }[] = [
-    { path: '/catalogo', label: 'Catálogo y stock', icon: 'catalog' },
-    { path: '/carrito', label: 'Carrito', icon: 'cart' },
-    { path: '/ordenes', label: 'Órdenes', icon: 'orders' },
-    { path: '/auditoria', label: 'Auditoría', icon: 'clock' },
+  private readonly allLinks: readonly {
+    path: string;
+    label: string;
+    icon: IconName;
+    any: readonly Permission[];
+  }[] = [
+    { path: '/catalogo', label: 'Catálogo y stock', icon: 'catalog', any: ['catalog:read'] },
+    { path: '/carrito', label: 'Carrito', icon: 'cart', any: ['carts:use_own'] },
+    { path: '/ordenes', label: 'Órdenes', icon: 'orders', any: ['orders:read', 'orders:read_own'] },
+    { path: '/auditoria', label: 'Auditoría', icon: 'clock', any: ['orders:read_timeline'] },
   ];
+  protected readonly links = computed(() =>
+    this.allLinks.filter(({ any }) => any.some((permission) => this.permissions.can(permission))),
+  );
 
   constructor() {
     inject(Look);

@@ -169,13 +169,8 @@
   margin-top: auto;
 }
 
-.actions .primary {
+.actions button {
   flex: 1;
-}
-
-.square {
-  width: 44px;
-  padding: 0;
 }
 
 .over {
@@ -183,6 +178,78 @@
   top: 12px;
   left: 12px;
   background: var(--card);
+}
+
+/* Toda la tarjeta abre la ficha; el nombre es el botón que lee un lector de pantalla. */
+.product {
+  position: relative;
+}
+
+.open {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.open::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.product .actions {
+  position: relative;
+  z-index: 1;
+}
+
+.sheet {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 24px;
+}
+
+.sheet-photo {
+  min-height: 300px;
+  overflow: hidden;
+}
+
+.sheet-text {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sheet-text .between {
+  flex-wrap: wrap;
+}
+
+.sheet-text .figure {
+  font-size: 38px;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  margin: 0;
+}
+
+dt,
+dd {
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--track);
+}
+
+dt {
+  padding-right: 24px;
+  color: var(--muted);
+}
+
+dd {
+  font-weight: 600;
 }
 
 /* B: cada producto es una etiqueta colgante, con su ojal y su código de barras legible. */

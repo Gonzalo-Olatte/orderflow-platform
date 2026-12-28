@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, signal } from '@angular/core';
 import { Permission } from './permission-names';
 
 export { PERMISSIONS, type Permission } from './permission-names';
@@ -11,8 +11,15 @@ export { PERMISSIONS, type Permission } from './permission-names';
  */
 @Injectable({ providedIn: 'root' })
 export class Permissions {
-  /** Siempre sí hasta que exista el inicio de sesión (4.11). */
-  can(_permission: Permission): boolean {
-    return true;
+  private readonly granted = signal<ReadonlySet<Permission> | null>(null);
+
+  /** Siempre sí hasta que exista el inicio de sesión (4.11), salvo que se haya elegido un rol. */
+  can(permission: Permission): boolean {
+    return this.granted()?.has(permission) ?? true;
+  }
+
+  /** Deja solo estos permisos; `null` los permite todos. Hoy lo usa la revisión del diseño. */
+  limitTo(permissions: readonly Permission[] | null): void {
+    this.granted.set(permissions && new Set(permissions));
   }
 }

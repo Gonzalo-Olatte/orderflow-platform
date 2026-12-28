@@ -4,7 +4,12 @@ import { afterNextRender, Component, ElementRef, input, output, viewChild } from
 @Component({
   selector: 'of-dialog',
   template: `
-    <dialog #dialog (cancel)="$event.preventDefault(); closed.emit()" [attr.aria-label]="heading()">
+    <dialog
+      #dialog
+      [class.wide]="wide()"
+      (cancel)="$event.preventDefault(); closed.emit()"
+      [attr.aria-label]="heading()"
+    >
       <h2>{{ heading() }}</h2>
       <ng-content />
     </dialog>
@@ -20,6 +25,10 @@ import { afterNextRender, Component, ElementRef, input, output, viewChild } from
       box-shadow: 0 24px 60px rgb(0 0 0 / 30%);
     }
 
+    .wide {
+      width: min(940px, calc(100vw - 32px));
+    }
+
     dialog[open] {
       display: flex;
       flex-direction: column;
@@ -33,12 +42,16 @@ import { afterNextRender, Component, ElementRef, input, output, viewChild } from
 })
 export class Dialog {
   readonly heading = input.required<string>();
+  readonly wide = input(false);
   readonly closed = output();
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
   constructor() {
     afterNextRender(() => {
-      this.dialog().nativeElement.showModal();
+      const dialog = this.dialog().nativeElement;
+      dialog.showModal();
+      // El foco va al primer botón; en el celular eso deja el título fuera de la vista.
+      dialog.scrollTop = 0;
     });
   }
 }

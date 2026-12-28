@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -16,7 +17,6 @@ import {
   Badge,
   Barcode,
   Dialog,
-  Icon,
   IconName,
   Look,
   ProductPhoto,
@@ -35,9 +35,15 @@ const LEVELS: Readonly<Record<Level, { label: string; icon: IconName }>> = {
   bad: { label: 'Sin stock', icon: 'cross' },
 };
 
+/** Ficha del producto: la descripción es un atributo más del catálogo flexible. */
+interface Details {
+  readonly description: string;
+  readonly attributes: readonly { readonly name: string; readonly value: string }[];
+}
+
 @Component({
   selector: 'of-catalog-page',
-  imports: [Badge, Barcode, Dialog, Icon, ProductPhoto, StateMessage, Units],
+  imports: [Badge, Barcode, Dialog, NgTemplateOutlet, ProductPhoto, StateMessage, Units],
   templateUrl: './catalog-page.html',
   styleUrl: './catalog-page.css',
 })
@@ -53,7 +59,7 @@ export class CatalogPage {
   private readonly params = toSignal(inject(ActivatedRoute).queryParamMap);
 
   private readonly products = signal<readonly ProductOut[] | null>(null);
-  private readonly attributes = signal<ReadonlyMap<string, readonly string[]> | null>(null);
+  private readonly attributes = signal<ReadonlyMap<string, Details> | null>(null);
   protected readonly noAttributes = signal(false);
   protected readonly failure = signal<string | null>(null);
   protected readonly filter = signal<Filter>('all');
@@ -73,7 +79,8 @@ export class CatalogPage {
           ...product,
           level,
           ...LEVELS[level],
-          attributes: this.attributes()?.get(product.sku) ?? [],
+          description: this.attributes()?.get(product.sku)?.description ?? '',
+          attributes: this.attributes()?.get(product.sku)?.attributes ?? [],
         };
       }) ?? null,
   );
@@ -103,6 +110,12 @@ export class CatalogPage {
     );
   });
 
+  private readonly openSku = signal<string | null>(null);
+  /** Producto abierto, siempre con su stock al día. */
+  protected readonly opened = computed(() =>
+    this.items()?.find(({ sku }) => sku === this.openSku()),
+  );
+
   protected readonly adjusting = signal<ProductOut | null>(null);
   protected readonly change = signal(0);
   protected readonly adjustError = signal<string | null>(null);
@@ -126,13 +139,20 @@ export class CatalogPage {
   }
 
   protected async loadAttributes(): Promise<void> {
-    const found = new Map<string, readonly string[]>();
+    const found = new Map<string, Details>();
     try {
       let after: string | undefined;
       do {
         const page = await firstValueFrom(this.audit.listProducts({ limit: 100, after }));
         for (const { sku, attributes } of page.products) {
-          found.set(sku, Object.values(attributes).map(String));
+          const { descripcion, ...rest } = attributes;
+          found.set(sku, {
+            description: typeof descripcion === 'string' ? descripcion : '',
+            attributes: Object.entries(rest).map(([name, value]) => ({
+              name: name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' '),
+              value: Array.isArray(value) ? value.join(', ') : String(value),
+            })),
+          });
         }
         after = page.next_after ?? undefined;
       } while (after !== undefined);
@@ -154,6 +174,7 @@ export class CatalogPage {
   }
 
   protected openAdjust(product: ProductOut): void {
+    this.openSku.set(null);
     this.change.set(0);
     this.adjustError.set(null);
     this.adjusting.set(product);
@@ -175,14 +196,8 @@ export class CatalogPage {
     }
   }
 
-  protected show(sku: string): void {
-    this.filter.set('all');
-    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    setTimeout(() => {
-      document
-        .getElementById(sku)
-        ?.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
-    });
+  protected show(sku: string | null): void {
+    this.openSku.set(sku);
   }
 
   protected clearSearch(): void {

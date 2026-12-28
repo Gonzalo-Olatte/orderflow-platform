@@ -71,7 +71,7 @@ export class OrdersPage {
 
   private readonly client = inject(OrdersClient);
   private readonly known = inject(KnownOrders);
-  private readonly permissions = inject(Permissions);
+  protected readonly permissions = inject(Permissions);
   private readonly router = inject(Router);
   private readonly toasts = inject(Toasts);
   protected readonly look = inject(Look);
@@ -106,7 +106,11 @@ export class OrdersPage {
   protected readonly actions = computed(() =>
     (BY_STATUS[this.selected()?.order.status ?? ''] ?? [])
       .map((action) => ACTIONS[action])
-      .filter(({ permission }) => this.permissions.can(permission)),
+      .filter(
+        ({ id, permission }) =>
+          this.permissions.can(permission) ||
+          (id === 'cancel' && this.permissions.can('orders:cancel_own')),
+      ),
   );
 
   protected readonly action = signal<ActionView | null>(null);

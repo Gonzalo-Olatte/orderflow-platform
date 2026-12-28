@@ -11,7 +11,7 @@
     }
   </div>
   <nav aria-label="Principal">
-    @for (link of links; track link.path) {
+    @for (link of links(); track link.path) {
       <a [routerLink]="link.path" routerLinkActive="active" ariaCurrentWhenActive="page">
         <of-icon [name]="link.icon" />
         <span>{{ link.label }}</span>
@@ -40,13 +40,15 @@
         (search)="search(query.value)"
       />
     </label>
-    <p class="today" aria-label="Eventos de hoy">
-      <span class="example">Ejemplo</span>
-      <b>Hoy</b>
-      <span><b>5</b> órdenes</span>
-      <span><b>3</b> pagos</span>
-      <span class="bad"><b class="tone">1</b> rechazo por stock</span>
-    </p>
+    @if (permissions.can('orders:read_timeline')) {
+      <p class="today" aria-label="Eventos de hoy">
+        <span class="example">Ejemplo</span>
+        <b>Hoy</b>
+        <span><b>5</b> órdenes</span>
+        <span><b>3</b> pagos</span>
+        <span class="bad"><b class="tone">1</b> rechazo por stock</span>
+      </p>
+    }
   </div>
   @if (live.state() === 'offline') {
     <div class="notice bad" role="status">
