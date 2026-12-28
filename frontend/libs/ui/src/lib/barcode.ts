@@ -1,0 +1,85 @@
+import { Component, computed, input } from '@angular/core';
+
+// Code 39: nueve trazos por carácter (barra, espacio, barra…); 1 es un trazo ancho.
+const CODE: Readonly<Record<string, string>> = {
+  '0': '000110100',
+  '1': '100100001',
+  '2': '001100001',
+  '3': '101100000',
+  '4': '000110001',
+  '5': '100110000',
+  '6': '001110000',
+  '7': '000100101',
+  '8': '100100100',
+  '9': '001100100',
+  A: '100001001',
+  B: '001001001',
+  C: '101001000',
+  D: '000011001',
+  E: '100011000',
+  F: '001011000',
+  G: '000001101',
+  H: '100001100',
+  I: '001001100',
+  J: '000011100',
+  K: '100000011',
+  L: '001000011',
+  M: '101000010',
+  N: '000010011',
+  O: '100010010',
+  P: '001010010',
+  Q: '000000111',
+  R: '100000110',
+  S: '001000110',
+  T: '000010110',
+  U: '110000001',
+  V: '011000001',
+  W: '111000000',
+  X: '010010001',
+  Y: '110010000',
+  Z: '011010000',
+  '-': '010000101',
+  '*': '010010100',
+};
+
+/** Código de barras Code 39 con el texto recibido. */
+@Component({
+  selector: 'of-barcode',
+  host: { 'aria-hidden': 'true' },
+  template: `<svg [attr.viewBox]="'0 0 ' + drawing().width + ' 40'" preserveAspectRatio="none">
+    <path [attr.d]="drawing().path" />
+  </svg>`,
+  styles: `
+    :host {
+      display: block;
+      padding: 0 8px;
+      background: #ffffff;
+    }
+
+    svg {
+      display: block;
+      width: 100%;
+      height: var(--barcode, 44px);
+    }
+
+    path {
+      fill: #000000;
+    }
+  `,
+})
+export class Barcode {
+  readonly value = input.required<string>();
+  protected readonly drawing = computed(() => {
+    let x = 0;
+    let path = '';
+    for (const char of `*${this.value().toUpperCase()}*`) {
+      for (const [index, wide] of (CODE[char] ?? '').split('').entries()) {
+        const width = wide === '1' ? 3 : 1;
+        if (index % 2 === 0) path += `M${String(x)} 0h${String(width)}v40h-${String(width)}z`;
+        x += width;
+      }
+      x += 1;
+    }
+    return { path, width: x - 1 };
+  });
+}

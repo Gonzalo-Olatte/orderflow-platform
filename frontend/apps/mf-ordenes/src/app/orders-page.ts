@@ -16,7 +16,16 @@ import {
   Store,
 } from '@orderflow/api';
 import { Live } from '@orderflow/live';
-import { Badge, Dialog, ProductPhoto, StateMessage, Toasts } from '@orderflow/ui';
+import {
+  Badge,
+  Barcode,
+  Dialog,
+  Journey,
+  Look,
+  ProductPhoto,
+  StateMessage,
+  Toasts,
+} from '@orderflow/ui';
 import { catchError, EMPTY, firstValueFrom, interval, Observable, switchMap } from 'rxjs';
 
 type Action = 'pay' | 'cancel' | 'dispatch' | 'deliver' | 'fail' | 'retract' | 'receive';
@@ -53,7 +62,7 @@ interface Row {
 
 @Component({
   selector: 'of-orders-page',
-  imports: [Badge, Dialog, ProductPhoto, RouterLink, StateMessage],
+  imports: [Badge, Barcode, Dialog, Journey, ProductPhoto, RouterLink, StateMessage],
   templateUrl: './orders-page.html',
   styleUrl: './orders-page.css',
 })
@@ -65,6 +74,7 @@ export class OrdersPage {
   private readonly permissions = inject(Permissions);
   private readonly router = inject(Router);
   private readonly toasts = inject(Toasts);
+  protected readonly look = inject(Look);
   protected readonly store = inject(Store);
   protected readonly statusView = statusView;
   protected readonly steps = ['Pendiente de pago', 'Pagada', 'En despacho', 'Entregada'];
@@ -122,6 +132,10 @@ export class OrdersPage {
 
   protected name(sku: string): string {
     return this.names().get(sku) ?? sku;
+  }
+
+  protected units(order: OrderOut): number {
+    return order.lines.reduce((sum, line) => sum + line.quantity, 0);
   }
 
   protected title(order: OrderOut): string {
@@ -202,7 +216,7 @@ export class OrdersPage {
       const request = action && requests[action.id];
       if (!request) return;
       const order = await firstValueFrom(request(id));
-      const units = order.lines.reduce((sum, line) => sum + line.quantity, 0);
+      const units = this.units(order);
       this.done(
         action.id === 'cancel'
           ? `Orden cancelada. Volvieron al stock: ${String(units)}`

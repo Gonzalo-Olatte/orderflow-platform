@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Component, inject, InjectionToken, signal } from '@angular/core';
 import { CartStore, OrdersClient, Store } from '@orderflow/api';
-import { Toasts } from '@orderflow/ui';
+import { Look, Toasts } from '@orderflow/ui';
 import { firstValueFrom } from 'rxjs';
 
 /** `review` de config.json: solo lo activa el arranque de la revisión del diseño. */
@@ -25,8 +25,24 @@ const BRAND_KEY = 'orderflow.review.brand';
         }
       </select>
     </label>
-    <button type="button" (click)="toggleDark()" [attr.aria-pressed]="dark()">
-      {{ dark() ? 'Ver en claro' : 'Ver en oscuro' }}
+    <span class="looks" role="group" aria-label="Dirección visual">
+      <button
+        type="button"
+        (click)="look.name.set('unidad')"
+        [attr.aria-pressed]="look.name() === 'unidad'"
+      >
+        A · Cada unidad
+      </button>
+      <button
+        type="button"
+        (click)="look.name.set('guia')"
+        [attr.aria-pressed]="look.name() === 'guia'"
+      >
+        B · Guía de despacho
+      </button>
+    </span>
+    <button type="button" (click)="look.dark.set(!look.dark())">
+      {{ look.dark() ? 'Ver en claro' : 'Ver en oscuro' }}
     </button>
     <button type="button" (click)="raisePrice()">Subir un precio del carrito</button>
     <button type="button" (click)="toggleLive()">
@@ -63,6 +79,16 @@ const BRAND_KEY = 'orderflow.review.brand';
       font-size: 13px;
       font-weight: 600;
     }
+
+    .looks {
+      display: flex;
+      gap: 2px;
+    }
+
+    [aria-pressed='true'] {
+      background: #ffffff;
+      color: #17171c;
+    }
   `,
 })
 export class ReviewBar {
@@ -78,7 +104,7 @@ export class ReviewBar {
     { id: 'tienda-puerto', name: 'Tienda Puerto' },
   ];
   protected readonly current = ReviewBar.savedBrand();
-  protected readonly dark = signal(false);
+  protected readonly look = inject(Look);
   protected readonly liveOn = signal(true);
 
   constructor() {
@@ -94,11 +120,6 @@ export class ReviewBar {
   protected useBrand(id: string): void {
     localStorage.setItem(BRAND_KEY, id);
     void this.store.load(id);
-  }
-
-  protected toggleDark(): void {
-    this.dark.update((dark) => !dark);
-    document.documentElement.toggleAttribute('data-dark', this.dark());
   }
 
   protected async raisePrice(): Promise<void> {

@@ -8,9 +8,6 @@ import { OrdersClient } from './generated/orders/services';
 /** Hasta la 4.11 el panel trabaja siempre con el tenant por defecto. */
 export const DEFAULT_TENANT = 'default';
 
-const CARD_RADIUS = { none: '0', small: '10px', medium: '16px', large: '22px' };
-const CONTROL_RADIUS = { none: '0', small: '4px', medium: '8px', large: '12px' };
-
 /** La tienda actual: su marca (audit-catalog), y su moneda, zona horaria y formatos (orders-inventory). */
 @Injectable({ providedIn: 'root' })
 export class Store {
@@ -73,22 +70,9 @@ export class Store {
 
   private apply(brand: BrandOut): void {
     this.brand.set(brand);
-    const { colors } = brand;
-    const variables = {
-      '--brand': colors.primary,
-      '--on-brand': colors.on_primary,
-      '--accent': colors.accent,
-      '--bg': colors.background,
-      '--card': colors.surface,
-      '--text': colors.text,
-      '--muted': colors.text_muted,
-      '--line': colors.border,
-      '--font': brand.typography.font_family,
-      '--radius': CARD_RADIUS[brand.radius],
-      '--radius-control': CONTROL_RADIUS[brand.radius],
-    };
-    for (const [name, value] of Object.entries(variables)) {
-      this.document.documentElement.style.setProperty(name, value);
-    }
+    // La tienda aporta su color y su logo; fondos, textos, formas y letras son del tema (ui-spec §3.2).
+    const { style } = this.document.documentElement;
+    style.setProperty('--brand', brand.colors.primary);
+    style.setProperty('--on-brand', brand.colors.on_primary);
   }
 }

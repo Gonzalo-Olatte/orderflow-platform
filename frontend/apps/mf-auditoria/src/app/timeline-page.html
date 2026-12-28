@@ -56,6 +56,14 @@
                   <b class="when">{{ store.exact(event.occurred_at) }}</b>
                 </div>
                 <p class="muted">{{ event.detail }}</p>
+                @if (look.name() === 'unidad' && units() > 0) {
+                  <of-units
+                    [free]="event.fate === 'free' ? units() : 0"
+                    [held]="event.fate === 'held' ? units() : 0"
+                    [gone]="event.fate === 'gone' ? units() : 0"
+                    [limit]="24"
+                  />
+                }
                 <div class="row">
                   <span class="mono muted">{{ event.event_type }}</span>
                   <button

@@ -21,7 +21,7 @@ export type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'neutral';
       gap: 6px;
       width: fit-content;
       padding: 5px 11px;
-      border-radius: 10px;
+      border-radius: 3px;
       background: var(--tone-bg);
       color: var(--tone);
       font-size: 12px;

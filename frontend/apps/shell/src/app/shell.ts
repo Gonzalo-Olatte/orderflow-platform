@@ -2,7 +2,7 @@ import { Component, computed, DOCUMENT, effect, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { CartStore, Store } from '@orderflow/api';
 import { Live, LIVE_STATE_LABELS } from '@orderflow/live';
-import { Icon, IconName, ToastOutlet } from '@orderflow/ui';
+import { Icon, IconName, Look, ToastOutlet } from '@orderflow/ui';
 import { REVIEW, ReviewBar } from './review-bar';
 
 const ORDER_ID = /^[0-9a-f]{8}-?([0-9a-f]{4}-?){3}[0-9a-f]{12}$/i;
@@ -34,6 +34,7 @@ export class Shell {
   ];
 
   constructor() {
+    inject(Look);
     const icon = inject(DOCUMENT).querySelector<HTMLLinkElement>('link[rel="icon"]');
     effect(() => {
       const logo = this.store.brand()?.icons.logo;

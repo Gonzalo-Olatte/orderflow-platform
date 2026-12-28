@@ -7,75 +7,54 @@
   />
 } @else {
   <div class="page">
-    <h1>Catálogo y stock</h1>
+    @if (items() === null || query()) {
+      <h1>Catálogo y stock</h1>
+    }
     @if (items() === null) {
       <div class="grid" role="status" aria-label="Cargando los productos">
         @for (box of [1, 2, 3, 4]; track box) {
           <div class="card skeleton"></div>
         }
       </div>
+    } @else if (!query() && look.name() === 'unidad') {
+      <section class="wall" aria-label="Unidades en bodega">
+        <h1>{{ totals().available }} unidades libres, {{ totals().reserved }} apartadas</h1>
+        <p>
+          Cada pieza es una unidad real de la bodega. Al comprar, se raya; al despachar, desaparece.
+        </p>
+        <div class="shelf">
+          @for (item of items(); track item.sku) {
+            <button type="button" class="lot" (click)="show(item.sku)">
+              <of-units [free]="item.available" [held]="item.reserved" />
+              <span>{{ item.name }}</span>
+              <b>{{ item.available === 0 ? 'Agotado' : item.available + ' libres' }}</b>
+            </button>
+          }
+        </div>
+      </section>
     } @else if (!query()) {
-      <div class="grid summary">
+      <h1>Catálogo y stock</h1>
+      <section class="card manifest" aria-label="Resumen de la bodega">
+        <div>
+          <span>Unidades libres</span><strong class="figure">{{ totals().available }}</strong>
+        </div>
+        <div>
+          <span>Apartadas en órdenes</span><strong class="figure">{{ totals().reserved }}</strong>
+        </div>
+        <div>
+          <span>Pocas unidades</span><strong class="figure">{{ low().length }}</strong>
+        </div>
+        <div>
+          <span>Sin stock</span><strong class="figure">{{ out().length }}</strong>
+        </div>
         @if (urgent(); as item) {
-          <article class="card hero">
-            <of-product-photo [sku]="item.sku" [name]="item.name" />
-            <of-badge class="over" [tone]="item.level" icon="alert">Lo más urgente</of-badge>
-            <div class="caption">
-              <div>
-                <h2>{{ item.name }}</h2>
-                <p class="muted">
-                  @if (item.available > 0) {
-                    Quedan <b class="warn tone">{{ item.available }}</b> disponibles y
-                    {{ item.reserved }} en órdenes
-                  } @else {
-                    Sin unidades disponibles, {{ item.reserved }} en órdenes
-                  }
-                </p>
-              </div>
-              <button type="button" class="primary" (click)="openAdjust(item)">
-                Ajustar stock
-              </button>
-            </div>
-          </article>
-        }
-        <section class="card kpi">
-          <h2>Disponibles</h2>
-          <strong>{{ totals().available }}</strong>
-          <div class="foot">
-            <div class="bar big">
-              <span
-                class="ok"
-                [style.width.%]="(totals().available / totals().onHand) * 100"
-              ></span>
-              <span
-                class="held"
-                [style.width.%]="(totals().reserved / totals().onHand) * 100"
-              ></span>
-            </div>
-            <span class="muted small">de {{ totals().onHand }} unidades en bodega</span>
+          <div class="first">
+            <span>Reponer primero</span>
+            <b>{{ item.name }}</b>
+            <button type="button" class="primary" (click)="openAdjust(item)">Ajustar stock</button>
           </div>
-        </section>
-        <section class="card kpi">
-          <h2>Reservadas</h2>
-          <strong>{{ totals().reserved }}</strong>
-          <span class="foot muted small">en órdenes por pagar o por despachar</span>
-        </section>
-        @for (group of [low(), out()]; track $index) {
-          <section
-            class="card kpi"
-            [class]="group.length === 0 ? 'neutral' : $first ? 'warn' : 'bad'"
-            [class.toned]="group.length > 0"
-          >
-            <h2 class="tone">{{ $first ? 'Pocas unidades' : 'Sin stock' }}</h2>
-            <strong>{{ group.length }}</strong>
-            <div class="foot thumbs">
-              @for (item of group.slice(0, 3); track item.sku) {
-                <span><of-product-photo [sku]="item.sku" [name]="item.name" /></span>
-              }
-            </div>
-          </section>
         }
-      </div>
+      </section>
     }
     @if (noAttributes()) {
       <div class="notice warn" role="status">
@@ -102,7 +81,7 @@
       </div>
       <div class="grid">
         @for (item of shown(); track item.sku) {
-          <article class="card product">
+          <article class="card product" [id]="item.sku">
             <div class="photo">
               <of-product-photo [sku]="item.sku" [name]="item.name" />
               <of-badge class="over" [tone]="item.level" [icon]="item.icon">{{
@@ -122,16 +101,18 @@
                   <span>{{ attribute }}</span>
                 }
               </div>
-              <div>
-                <div class="bar">
-                  <span [class]="item.level" [style.width.%]="item.availablePct"></span>
-                  <span class="held" [style.width.%]="item.reservedPct"></span>
-                </div>
-                <p class="muted small">
-                  <b>{{ item.available }}</b> disponibles · {{ item.reserved }}
-                  {{ item.reserved === 1 ? 'reservada' : 'reservadas' }}
-                </p>
-              </div>
+              @if (look.name() === 'unidad') {
+                <of-units [free]="item.available" [held]="item.reserved" />
+              } @else {
+                <of-barcode [value]="item.sku" />
+              }
+              <p class="count">
+                <strong class="figure">{{ item.available }}</strong>
+                <span class="muted small">
+                  {{ item.available === 1 ? 'libre' : 'libres' }}<br />{{ item.reserved }}
+                  {{ item.reserved === 1 ? 'apartada' : 'apartadas' }}
+                </span>
+              </p>
               <div class="actions">
                 @if (permissions.can('carts:use_own')) {
                   <button

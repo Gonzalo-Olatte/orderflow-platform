@@ -12,7 +12,8 @@ header {
   gap: 6px;
   height: 100vh;
   padding: 24px 16px;
-  background: var(--card);
+  background: var(--field);
+  color: var(--on-field);
 }
 
 .brand {
@@ -36,7 +37,6 @@ header {
 }
 
 .brand span {
-  color: var(--muted);
   font-size: 12px;
 }
 
@@ -59,27 +59,27 @@ nav a {
 }
 
 nav a:hover {
-  background: var(--soft);
+  background: color-mix(in srgb, var(--on-field) 14%, transparent);
 }
 
 nav a.active {
-  background: var(--primary);
-  color: var(--on-primary);
+  background: var(--on-field);
+  color: var(--field);
 }
 
 .count {
   min-width: 24px;
   margin-left: auto;
   padding: 2px 7px;
-  border-radius: 12px;
-  background: var(--soft);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--on-field) 18%, transparent);
   font-size: 12px;
   text-align: center;
 }
 
 .active .count {
-  background: var(--on-primary);
-  color: var(--primary);
+  background: var(--field);
+  color: var(--on-field);
 }
 
 .live {
@@ -88,12 +88,13 @@ nav a.active {
   gap: 10px;
   margin-top: auto;
   padding: 0 14px;
+  background: transparent;
+  color: inherit;
   font-weight: 600;
 }
 
 .last {
   margin-left: auto;
-  color: var(--muted);
   font-size: 12px;
   font-weight: 400;
 }
@@ -103,19 +104,17 @@ nav a.active {
   flex: none;
   width: 11px;
   height: 11px;
-  border: 2px solid var(--ok);
+  border: 2px solid currentColor;
   border-radius: 50%;
-  background: var(--ok);
+  background: currentColor;
 }
 
 .reconnecting .dot {
-  border-color: var(--warn);
   background: transparent;
   animation: pulse 1s ease-in-out infinite alternate;
 }
 
 .offline .dot {
-  border-color: var(--bad);
   background: transparent;
 }
 
@@ -125,7 +124,7 @@ nav a.active {
   left: -4px;
   width: 15px;
   height: 2px;
-  background: var(--bad);
+  background: currentColor;
   content: '';
   rotate: -45deg;
 }
@@ -141,7 +140,7 @@ main {
   flex-direction: column;
   gap: 20px;
   width: 100%;
-  max-width: 1400px;
+  max-width: 1480px;
   padding: 20px 28px 96px;
 }
 
@@ -160,7 +159,8 @@ main {
   gap: 10px;
   max-width: 440px;
   padding: 0 16px;
-  border-radius: 14px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-control);
   background: var(--card);
   color: var(--muted);
 }
@@ -196,6 +196,60 @@ main {
   color: var(--tone);
 }
 
+/* B: la barra es la cinta de embalaje, con el borde cortado. */
+:host-context([data-look='guia']) header {
+  padding-right: 26px;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    calc(100% - 10px) 2.5%,
+    100% 5%,
+    calc(100% - 10px) 7.5%,
+    100% 10%,
+    calc(100% - 10px) 12.5%,
+    100% 15%,
+    calc(100% - 10px) 17.5%,
+    100% 20%,
+    calc(100% - 10px) 22.5%,
+    100% 25%,
+    calc(100% - 10px) 27.5%,
+    100% 30%,
+    calc(100% - 10px) 32.5%,
+    100% 35%,
+    calc(100% - 10px) 37.5%,
+    100% 40%,
+    calc(100% - 10px) 42.5%,
+    100% 45%,
+    calc(100% - 10px) 47.5%,
+    100% 50%,
+    calc(100% - 10px) 52.5%,
+    100% 55%,
+    calc(100% - 10px) 57.5%,
+    100% 60%,
+    calc(100% - 10px) 62.5%,
+    100% 65%,
+    calc(100% - 10px) 67.5%,
+    100% 70%,
+    calc(100% - 10px) 72.5%,
+    100% 75%,
+    calc(100% - 10px) 77.5%,
+    100% 80%,
+    calc(100% - 10px) 82.5%,
+    100% 85%,
+    calc(100% - 10px) 87.5%,
+    100% 90%,
+    calc(100% - 10px) 92.5%,
+    100% 95%,
+    calc(100% - 10px) 97.5%,
+    100% 100%,
+    0 100%
+  );
+}
+
+:host-context([data-look='guia']) .today {
+  color: var(--text);
+}
+
 /* Aparece solo si la carga demora, para que no parpadee en cada cambio de vista. */
 .loading {
   animation: appear 0s 300ms both;
@@ -213,11 +267,11 @@ main {
     grid-template-rows: auto 1fr;
   }
 
-  header {
+  :host-context([data-look]) header {
     z-index: 5;
+    clip-path: none;
     height: auto;
     padding: 10px 12px;
-    box-shadow: 0 1px 0 var(--line);
   }
 
   .brand {

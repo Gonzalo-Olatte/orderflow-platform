@@ -12,7 +12,18 @@ import {
   Store,
 } from '@orderflow/api';
 import { Live } from '@orderflow/live';
-import { Badge, Dialog, Icon, IconName, ProductPhoto, StateMessage, Toasts } from '@orderflow/ui';
+import {
+  Badge,
+  Barcode,
+  Dialog,
+  Icon,
+  IconName,
+  Look,
+  ProductPhoto,
+  StateMessage,
+  Toasts,
+  Units,
+} from '@orderflow/ui';
 import { firstValueFrom } from 'rxjs';
 
 type Level = 'ok' | 'warn' | 'bad';
@@ -26,7 +37,7 @@ const LEVELS: Readonly<Record<Level, { label: string; icon: IconName }>> = {
 
 @Component({
   selector: 'of-catalog-page',
-  imports: [Badge, Dialog, Icon, ProductPhoto, StateMessage],
+  imports: [Badge, Barcode, Dialog, Icon, ProductPhoto, StateMessage, Units],
   templateUrl: './catalog-page.html',
   styleUrl: './catalog-page.css',
 })
@@ -36,6 +47,7 @@ export class CatalogPage {
   private readonly cart = inject(CartStore);
   private readonly toasts = inject(Toasts);
   private readonly router = inject(Router);
+  protected readonly look = inject(Look);
   protected readonly store = inject(Store);
   protected readonly permissions = inject(Permissions);
   private readonly params = toSignal(inject(ActivatedRoute).queryParamMap);
@@ -61,8 +73,6 @@ export class CatalogPage {
           ...product,
           level,
           ...LEVELS[level],
-          availablePct: (product.available / Math.max(product.on_hand, 1)) * 100,
-          reservedPct: (product.reserved / Math.max(product.on_hand, 1)) * 100,
           attributes: this.attributes()?.get(product.sku) ?? [],
         };
       }) ?? null,
@@ -163,6 +173,16 @@ export class CatalogPage {
           : message(error),
       );
     }
+  }
+
+  protected show(sku: string): void {
+    this.filter.set('all');
+    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => {
+      document
+        .getElementById(sku)
+        ?.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
+    });
   }
 
   protected clearSearch(): void {

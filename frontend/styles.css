@@ -1,32 +1,77 @@
-/* Tema del panel, común al shell y a los remotos. La marca del tenant llena --primary, --bg, etc.
-   al iniciar (libs/api, Store). Los colores de estado son fijos: significan lo mismo en toda tienda. */
+/* Tema del panel, común al shell y a los remotos. La tienda llena --brand y --on-brand al iniciar
+   (libs/api, Store); todo lo demás lo fija el tema. Los colores de estado significan lo mismo en
+   toda tienda. Hay dos direcciones en revisión: "unidad" y "guia". */
 :root {
   color-scheme: light;
   --brand: #1f3a5f;
   --on-brand: #ffffff;
   --primary: var(--brand);
   --on-primary: var(--on-brand);
-  --accent: #2f80ed;
-  --bg: #f0f0f4;
-  --card: #ffffff;
-  --text: #17171c;
-  --muted: #5b5d6b;
-  --line: #e2e2e9;
-  --font: system-ui, sans-serif;
-  --radius: 22px;
-  --radius-control: 12px;
-  --soft: color-mix(in srgb, var(--text) 6%, var(--card));
-  --track: color-mix(in srgb, var(--text) 10%, var(--card));
-  --reserved: #9a9ca8;
-  --ok: #1e7b45;
-  --ok-bg: #e3f3e9;
-  --warn: #8a5a00;
-  --warn-bg: #fff1cc;
-  --bad: #b3261e;
-  --bad-bg: #fce6e3;
-  --info: #1f5fa8;
-  --info-bg: #e3eefb;
+  --accent: var(--text);
+  --soft: color-mix(in srgb, var(--text) 7%, var(--card));
+  --track: color-mix(in srgb, var(--text) 14%, var(--card));
+  --ok: #17693a;
+  --ok-bg: #ddf0e3;
+  --warn: #805200;
+  --warn-bg: #ffeab8;
+  --bad: #ac1f18;
+  --bad-bg: #fbdfdb;
+  --info: #1a5699;
+  --info-bg: #dbe9fa;
   --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  /* Cada unidad: piezas de cartón sobre el color de la tienda. */
+  --bg: #ffffff;
+  --card: #ffffff;
+  --text: #15151a;
+  --muted: #5a5b66;
+  --line: #15151a;
+  --font: 'Archivo', system-ui, sans-serif;
+  --display: 'Archivo', system-ui, sans-serif;
+  --radius: 3px;
+  --radius-control: 3px;
+  --field: var(--brand);
+  --on-field: var(--on-brand);
+}
+
+:root[data-look='guia'] {
+  --bg: #cfa673;
+  --card: #ffffff;
+  --text: #1a1511;
+  --muted: #5f564e;
+  --line: #1a1511;
+  --font: 'Barlow', system-ui, sans-serif;
+  --display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --radius: 10px;
+  --radius-control: 6px;
+}
+
+:root[data-scheme='dark'] {
+  color-scheme: dark;
+  --primary: color-mix(in oklab, var(--brand) 82%, white);
+  --on-primary: var(--on-brand);
+  --bg: #121216;
+  --card: #121216;
+  --text: #f3f3f5;
+  --muted: #a8a9b5;
+  --line: #f3f3f5;
+  --field: color-mix(in oklab, var(--brand) 52%, #0b0b0e);
+  --on-field: #ffffff;
+  --ok: #5fd38c;
+  --ok-bg: #15301f;
+  --warn: #f5c04a;
+  --warn-bg: #372a0c;
+  --bad: #ff9d94;
+  --bad-bg: #401b18;
+  --info: #8fc0ff;
+  --info-bg: #172b45;
+}
+
+:root[data-look='guia'][data-scheme='dark'] {
+  --bg: #17120d;
+  --card: #2a2119;
+  --text: #f6ecdf;
+  --muted: #bdab97;
+  --line: #f6ecdf;
 }
 
 *,
@@ -51,11 +96,26 @@ p {
   margin: 0;
 }
 
-h1 {
-  font-size: 32px;
+h1,
+.figure {
+  font-family: var(--display);
   font-weight: 800;
+  font-stretch: 118%;
   letter-spacing: -0.02em;
-  line-height: 1.1;
+  line-height: 1.02;
+}
+
+h1 {
+  font-size: clamp(30px, 3.6vw, 50px);
+}
+
+[data-look='guia'] :is(h1, .figure) {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+[data-look='guia'] h1 {
+  font-size: clamp(38px, 4.6vw, 64px);
 }
 
 h2 {
@@ -263,25 +323,4 @@ button:disabled {
 
 .boot {
   padding: 1.5rem;
-}
-
-/* Solo para comparar en la revisión del diseño: el oscuro derivado de la marca del tenant. */
-:root[data-dark] {
-  color-scheme: dark;
-  --primary: color-mix(in oklab, var(--brand) 45%, white);
-  --on-primary: #16161b;
-  --bg: #111115 !important;
-  --card: #1d1d24 !important;
-  --text: #f4f4f7 !important;
-  --muted: #a9abb8 !important;
-  --line: #32323c !important;
-  --reserved: #747688;
-  --ok: #4ade80;
-  --ok-bg: #17301f;
-  --warn: #fbbf24;
-  --warn-bg: #35290f;
-  --bad: #fca5a5;
-  --bad-bg: #3a1c1e;
-  --info: #8cbdff;
-  --info-bg: #182a42;
 }

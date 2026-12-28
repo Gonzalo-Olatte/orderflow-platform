@@ -1,3 +1,9 @@
+.find,
+aside > section,
+.recent a {
+  border: 1.5px solid var(--line);
+}
+
 .find {
   display: flex;
   align-items: center;
@@ -37,7 +43,7 @@
 
 .timeline {
   flex: 1.7 1 460px;
-  padding: 26px 26px 10px;
+  padding: 10px 0;
 }
 
 aside {
@@ -93,7 +99,7 @@ li:last-child .rail::after {
   justify-content: center;
   width: 48px;
   height: 48px;
-  border-radius: 15px;
+  border-radius: var(--radius);
   background: var(--tone-bg);
   color: var(--tone);
 }
@@ -104,8 +110,14 @@ li:last-child .rail::after {
   padding-bottom: 20px;
 }
 
+of-units {
+  --unit: 18px;
+
+  margin: 8px 0 2px;
+}
+
 .body h2 {
-  font-size: 18px;
+  font-size: 20px;
 }
 
 .when {
@@ -120,7 +132,7 @@ li:last-child .rail::after {
 .gap {
   margin-left: auto;
   padding: 4px 10px;
-  border-radius: 9px;
+  border-radius: 3px;
   background: var(--soft);
   color: var(--muted);
   font-size: 12px;
@@ -130,9 +142,9 @@ li:last-child .rail::after {
 pre {
   margin: 4px 0 0;
   padding: 16px;
-  border-radius: 14px;
-  background: #14161c;
-  color: #e6edf3;
+  border-radius: var(--radius);
+  background: var(--soft);
+  color: var(--text);
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.6;
@@ -161,4 +173,21 @@ pre {
 .summary strong {
   font-size: 28px;
   letter-spacing: -0.02em;
+}
+
+:host-context([data-look='guia']) .timeline {
+  padding: 26px 26px 10px;
+  border: 2px solid var(--line);
+}
+
+:host-context([data-look='guia']) li + li .body {
+  padding-top: 14px;
+  border-top: 3px dashed var(--track);
+}
+
+:host-context([data-look='guia']) .body h2,
+:host-context([data-look='guia']) .when {
+  font-family: var(--display);
+  font-size: 26px;
+  line-height: 1.05;
 }

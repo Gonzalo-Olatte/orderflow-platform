@@ -129,3 +129,9 @@ circle {
 .note {
   text-align: center;
 }
+
+.item,
+.expiry,
+.total {
+  border: 1.5px solid var(--line);
+}

@@ -14,7 +14,17 @@ import {
   TimelineEvent,
 } from '@orderflow/api';
 import { Live } from '@orderflow/live';
-import { Badge, Icon, IconName, ProductPhoto, StateMessage, Tone } from '@orderflow/ui';
+import {
+  Badge,
+  Icon,
+  IconName,
+  Look,
+  ProductPhoto,
+  StateMessage,
+  Tone,
+  Units,
+  UnitState,
+} from '@orderflow/ui';
 import { catchError, EMPTY, firstValueFrom, switchMap } from 'rxjs';
 
 const EVENTS: Readonly<Record<string, readonly [label: string, icon: IconName, tone: Tone]>> = {
@@ -29,9 +39,17 @@ const EVENTS: Readonly<Record<string, readonly [label: string, icon: IconName, t
   RefundRequested: ['Reembolso solicitado', 'card', 'warn'],
 };
 
+/** Qué pasa con las unidades de la orden en cada evento: siguen apartadas, salen o vuelven. */
+const FATES: Readonly<Record<string, UnitState>> = {
+  OrderCreated: 'held',
+  OrderPaid: 'held',
+  OrderCancelled: 'free',
+  OrderReturned: 'free',
+};
+
 @Component({
   selector: 'of-timeline-page',
-  imports: [Badge, Icon, ProductPhoto, RouterLink, StateMessage],
+  imports: [Badge, Icon, ProductPhoto, RouterLink, StateMessage, Units],
   templateUrl: './timeline-page.html',
   styleUrl: './timeline-page.css',
 })
@@ -43,6 +61,7 @@ export class TimelinePage {
   private readonly orders = inject(OrdersClient);
   private readonly known = inject(KnownOrders);
   private readonly router = inject(Router);
+  protected readonly look = inject(Look);
   protected readonly store = inject(Store);
 
   private readonly names = signal<ReadonlyMap<string, string>>(new Map());
@@ -55,6 +74,9 @@ export class TimelinePage {
     const order = this.order();
     return order && statusView(order);
   });
+  protected readonly units = computed(() =>
+    (this.order()?.lines ?? []).reduce((sum, line) => sum + line.quantity, 0),
+  );
   protected readonly events = computed(
     () =>
       this.timeline()?.map((event, index, all) => {
@@ -69,6 +91,7 @@ export class TimelinePage {
           label,
           icon,
           tone,
+          fate: FATES[event.event_type] ?? 'gone',
           detail: this.sentence(event),
           gap: next && `${elapsed(event.occurred_at, next.occurred_at)} después`,
           json: JSON.stringify(event, null, 2),

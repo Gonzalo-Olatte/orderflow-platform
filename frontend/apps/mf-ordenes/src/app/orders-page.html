@@ -7,7 +7,7 @@
   />
 } @else {
   <div class="page">
-    <div class="between">
+    <div class="between head">
       <h1>Órdenes</h1>
       <a class="button primary" routerLink="/catalogo">Comprar en el catálogo</a>
     </div>
@@ -20,7 +20,7 @@
           [attr.aria-pressed]="status() === tile.status"
           (click)="status.set(status() === tile.status ? null : tile.status)"
         >
-          <strong>{{ tile.count }}</strong>
+          <strong class="figure">{{ tile.count }}</strong>
           <span class="tone">{{ tile.label }}</span>
         </button>
       }
@@ -56,6 +56,14 @@
               <span class="muted small">{{ note(row.order) }}</span>
             </span>
             <b class="amount">{{ store.money(row.order.total) }}</b>
+            @if (look.name() === 'unidad' && view.step >= 0) {
+              <of-journey
+                class="trip"
+                [small]="true"
+                [step]="view.step"
+                [units]="units(row.order)"
+              />
+            }
           </a>
         } @empty {
           @if (loaded()) {
@@ -70,11 +78,22 @@
           <div class="between">
             <div>
               <span class="muted small">Orden</span>
-              <h2 class="number" [title]="order.order_id">{{ order.order_id.slice(0, 8) }}</h2>
+              <h2 class="number figure" [title]="order.order_id">
+                {{ order.order_id.slice(0, 8) }}
+              </h2>
             </div>
-            <of-badge [tone]="view.tone">{{ view.label }}</of-badge>
+            @if (look.name() === 'unidad') {
+              <of-badge [tone]="view.tone">{{ view.label }}</of-badge>
+            } @else {
+              <span class="stamp tone" [class]="view.tone">{{ view.label }}</span>
+            }
           </div>
-          @if (view.step >= 0) {
+          @if (look.name() === 'guia') {
+            <of-barcode [value]="order.order_id.slice(0, 8)" />
+          }
+          @if (look.name() === 'unidad' && view.step >= 0) {
+            <of-journey [step]="view.step" [units]="units(order)" />
+          } @else if (view.step >= 0) {
             <ol [class]="view.tone">
               @for (step of steps; track step) {
                 <li
