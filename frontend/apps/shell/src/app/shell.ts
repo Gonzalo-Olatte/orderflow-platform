@@ -11,7 +11,7 @@ import {
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { CartStore, Permission, Permissions, Store } from '@orderflow/api';
 import { Live, LIVE_STATE_LABELS } from '@orderflow/live';
-import { Icon, SchemeSwitch, ToastOutlet } from '@orderflow/ui';
+import { Icon, Scheme, SchemeSwitch, ToastOutlet } from '@orderflow/ui';
 import { REVIEW, ReviewBar } from './review-bar';
 
 const ORDER_ID = /^[0-9a-f]{8}-?([0-9a-f]{4}-?){3}[0-9a-f]{12}$/i;
@@ -61,6 +61,8 @@ export class Shell {
   );
 
   constructor() {
+    // El modo guardado se aplica al abrir el panel, no al abrir la cuenta.
+    inject(Scheme);
     const icon = inject(DOCUMENT).querySelector<HTMLLinkElement>('link[rel="icon"]');
     effect(() => {
       const logo = this.store.brand()?.icons.logo;
