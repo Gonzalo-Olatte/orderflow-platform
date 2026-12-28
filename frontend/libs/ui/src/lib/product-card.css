@@ -1,0 +1,146 @@
+:host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 2px solid var(--line);
+}
+
+.photo {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-bottom: 2px solid var(--line);
+}
+
+of-product-photo {
+  transition: transform 0.5s ease;
+}
+
+:host(:hover) of-product-photo {
+  transform: scale(1.04);
+}
+
+of-badge {
+  position: absolute;
+  bottom: 10px;
+  left: 12px;
+  background: var(--card);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+
+h2,
+.price {
+  font-family: var(--display);
+  font-size: 24px;
+  line-height: 1;
+}
+
+.open {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.open::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  padding: 3px 9px;
+  border-radius: 3px;
+  background: var(--soft);
+  font-size: 12px;
+}
+
+of-barcode {
+  margin-top: auto;
+}
+
+.count {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px -16px 0;
+  padding: 14px 16px 0;
+}
+
+.count strong {
+  font-size: 64px;
+  line-height: 0.9;
+}
+
+.actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+}
+
+/* Celular: la foto pasa al costado y el código de barras queda en la ficha. */
+@media (width < 600px) {
+  :host {
+    display: grid;
+    grid-template-columns: 116px minmax(0, 1fr);
+  }
+
+  .photo {
+    aspect-ratio: auto;
+    border-right: 2px solid var(--line);
+    border-bottom: 0;
+  }
+
+  of-badge {
+    right: 6px;
+    bottom: 6px;
+    left: 6px;
+    justify-content: center;
+    width: auto;
+    padding: 4px;
+    font-size: 11px;
+  }
+
+  .body {
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .between {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  of-barcode {
+    display: none;
+  }
+
+  .count {
+    margin: 0 -12px;
+    padding: 10px 12px 0;
+  }
+
+  .count strong {
+    font-size: 40px;
+  }
+}

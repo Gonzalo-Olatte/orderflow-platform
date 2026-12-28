@@ -1,4 +1,61 @@
-/* Base común del shell y de los remotos abiertos solos. El tema visual se define en libs/ui. */
+@import '@fontsource/barlow/latin-400.css';
+@import '@fontsource/barlow/latin-600.css';
+@import '@fontsource/barlow/latin-700.css';
+@import '@fontsource/barlow-condensed/latin-700.css';
+
+/* Tema del panel, común al shell y a los remotos. La tienda llena --brand y --on-brand al iniciar
+   (libs/api, Store); todo lo demás lo fija el tema. Los colores de estado significan lo mismo en
+   toda tienda. La forma es la de una guía de despacho: cartón, etiqueta, línea de corte y timbre. */
+:root {
+  color-scheme: light;
+  --brand: #1f3a5f;
+  --on-brand: #ffffff;
+  --primary: var(--brand);
+  --on-primary: var(--on-brand);
+  --accent: var(--text);
+  --soft: color-mix(in srgb, var(--text) 7%, var(--card));
+  --track: color-mix(in srgb, var(--text) 14%, var(--card));
+  --ok: #17693a;
+  --ok-bg: #ddf0e3;
+  --warn: #805200;
+  --warn-bg: #ffeab8;
+  --bad: #ac1f18;
+  --bad-bg: #fbdfdb;
+  --info: #1a5699;
+  --info-bg: #dbe9fa;
+  --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --bg: #cfa673;
+  --card: #ffffff;
+  --text: #1a1511;
+  --muted: #453d36;
+  --line: #1a1511;
+  --font: 'Barlow', system-ui, sans-serif;
+  --display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --radius: 10px;
+  --radius-control: 6px;
+  --field: var(--brand);
+  --on-field: var(--on-brand);
+}
+
+:root[data-scheme='dark'] {
+  color-scheme: dark;
+  --bg: #17120d;
+  --card: #2a2119;
+  --text: #f6ecdf;
+  --muted: #bdab97;
+  --line: #f6ecdf;
+  --field: color-mix(in oklab, var(--brand) 45%, #0b0b0e);
+  --on-field: #ffffff;
+  --ok: #5fd38c;
+  --ok-bg: #15301f;
+  --warn: #f5c04a;
+  --warn-bg: #372a0c;
+  --bad: #ff9d94;
+  --bad-bg: #401b18;
+  --info: #8fc0ff;
+  --info-bg: #172b45;
+}
+
 *,
 *::before,
 *::after {
@@ -7,25 +64,229 @@
 
 body {
   margin: 0;
-  background: #f5f6f8;
-  color: #1f2937;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
 }
 
-button {
-  padding: 0.6rem 1rem;
-  border: 0;
-  border-radius: 0.5rem;
-  background: #1f2937;
-  color: #ffffff;
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1,
+.figure {
+  font-family: var(--display);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.02;
+}
+
+h1 {
+  font-size: clamp(38px, 4.6vw, 64px);
+}
+
+h2 {
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+button,
+input,
+select {
   font: inherit;
+}
+
+button,
+.button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--soft);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 14px;
   cursor: pointer;
 }
 
-button:focus-visible {
-  outline: 2px solid #1f2937;
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+button:hover,
+.button:hover {
+  filter: brightness(0.96);
+}
+
+.primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.quiet {
+  background: transparent;
+  color: var(--muted);
+}
+
+button:disabled {
+  background: var(--soft);
+  color: var(--muted);
+  cursor: not-allowed;
+  filter: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
+}
+
+.card {
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+/* Línea de corte: separa el talón, lo que se arranca de la guía. */
+.cut {
+  border-top: 3px dashed var(--track);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.between {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 13px;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.ok {
+  --tone: var(--ok);
+  --tone-bg: var(--ok-bg);
+}
+
+.warn {
+  --tone: var(--warn);
+  --tone-bg: var(--warn-bg);
+}
+
+.bad {
+  --tone: var(--bad);
+  --tone-bg: var(--bad-bg);
+}
+
+.info {
+  --tone: var(--info);
+  --tone-bg: var(--info-bg);
+}
+
+.neutral {
+  --tone: var(--muted);
+  --tone-bg: var(--soft);
+}
+
+.tone {
+  color: var(--tone);
+}
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--tone-bg);
+  font-size: 14px;
+}
+
+.notice > span {
+  flex: 1 1 220px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.field input,
+.field select {
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--text);
+}
+
+.skeleton {
+  min-height: 180px;
+  background: linear-gradient(100deg, var(--card) 40%, var(--soft) 50%, var(--card) 60%) 0 0 / 300%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
 
 .boot {
