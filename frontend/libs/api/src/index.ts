@@ -2,6 +2,7 @@ export * from './lib/api-config';
 export * from './lib/api-error';
 export * from './lib/interceptors';
 export * from './lib/permissions';
+export * from './lib/store';
 
 // Los clientes y los tipos salen de las APIs con `npm run api:generate`.
 export * from './lib/generated/audit/models';

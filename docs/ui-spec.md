@@ -4,6 +4,8 @@ Esta especificación define qué muestra el panel Angular del Sprint 4, de dónd
 se comporta ante errores y cómo cambia su aspecto según el tenant. Las tareas 4.1 a 4.4 y 4.9 se
 construyen contra este documento; cualquier cambio de pantalla o de texto se hace primero aquí.
 
+- **Tema visual vigente:** el de §3.2, Guía de despacho, ya construido en `frontend/styles.css` y
+  `libs/ui`. Donde Figma o la maqueta muestren otros colores o una barra lateral, manda este documento.
 - **Pantallas en Figma:** [OrderFlow · panel](https://www.figma.com/design/55s61JcvMu65g6bxtjv26M): 14 pantallas en claro y 14 en oscuro, con los colores como variables. La pantalla de ejemplo del tenant Tienda Andes se agrega cuando se reinicie el límite del plan gratuito de Figma.
 - **Maqueta navegable:** [`docs/ui/wireframe.html`](ui/wireframe.html), abrir en el navegador; los
   selectores de arriba cambian de tenant, de estado de conexión y de estado de la vista.
@@ -24,8 +26,8 @@ Las versiones exactas están fijadas en [`frontend/package.json`](../frontend/pa
 | Tiempo real | WebSocket nativo envuelto en un servicio con signals (estados de §6) |
 | Pruebas | Vitest para `ng test` (cobertura 100 %), Playwright para recorridos |
 | Workspace | Workspace del CLI de Angular con un solo `package.json`. Se evaluó Nx y se descartó por ahora: su ventaja es construir solo lo que cambió, y los ocho proyectos se construyen y prueban completos en un par de minutos |
-| Estilos | Tailwind CSS v4: los tokens (§3.1 y §3.2) son variables CSS declaradas en `@theme`, así la marca del tenant cambia en ejecución sin recompilar; íconos SVG en línea |
-| Componentes accesibles | En `libs/ui`, sobre Angular CDK (foco, diálogos, menús), compartidos por el shell y los remotos |
+| Estilos | CSS propio, sin framework: los tokens (§3.1 y §3.2) son variables CSS en `frontend/styles.css`, así la marca del tenant cambia en ejecución sin recompilar; íconos SVG en línea |
+| Componentes accesibles | En `libs/ui`, compartidos por el shell y los remotos. Los diálogos usan el elemento `<dialog>` del navegador, que ya atrapa el foco |
 
 ### 1.1 Arquitectura: micro frontends con Native Federation
 
@@ -45,12 +47,12 @@ para Angular 20 y 21.
 
 | Proyecto | Tipo | Contenido | Puerto local |
 |---|---|---|---|
-| `shell` | host | Barra lateral, barra de búsqueda, marca del tenant, conexión en vivo, sesión (4.11), rutas de primer nivel, página de error por remoto | 4200 |
+| `shell` | host | Barra superior con la cuenta y el carrito, barra de búsqueda, marca del tenant, conexión en vivo, sesión (4.11), rutas de primer nivel, página de error por remoto | 4200 |
 | `mf-catalogo` | remoto | Catálogo y stock (§5.1) | 4201 |
 | `mf-carrito` | remoto | Carrito (§5.2) | 4202 |
 | `mf-ordenes` | remoto | Lista, creación y detalle de órdenes (§5.3 a §5.5) | 4203 |
 | `mf-auditoria` | remoto | Línea de tiempo (§5.6) | 4204 |
-| `libs/ui` | librería | Tokens de marca como variables CSS, componentes base (botón, insignia, tabla, estados vacío/error, toast) | — |
+| `libs/ui` | librería | Tokens de marca como variables CSS, componentes base (tarjeta de producto, insignia, código de barras, diálogo, íconos, selector de modo, estados vacío/error, toast) | — |
 | `libs/api` | librería | Clientes de orders-inventory y audit-catalog generados desde su OpenAPI, tiempo máximo de espera, errores `{error, detail}` y permisos (§4.1) | — |
 | `libs/live` | librería | Servicio WebSocket con signals (estados de §6) y suscripciones por canal | — |
 
@@ -75,7 +77,7 @@ para Angular 20 y 21.
 - Los remotos no se importan entre sí ni se comunican directamente. Lo compartido pasa por
   servicios de las librerías: la marca y la sesión (las provee el shell), la conexión en vivo (una
   sola por pestaña) y el carrito activo (`CartStore` en `libs/api`: id del carrito
-  y cantidad de productos). El shell lo usa para la insignia de la barra lateral; `mf-catalogo` lo
+  y cantidad de productos). El shell lo usa para la insignia del carrito en la barra superior; `mf-catalogo` lo
   usa para "Agregar al carrito" y `mf-carrito` para mostrarlo. Así la insignia y el botón de agregar
   funcionan aunque `mf-carrito` esté caído.
 - Navegar de un dominio a otro se hace con rutas (por ejemplo, "Ver auditoría" navega a
@@ -91,14 +93,14 @@ para Angular 20 y 21.
   máximo, incluido el código que el remoto descarga al abrir sus propias rutas. Si tarda, el shell
   avisa "Cargando la vista…".
 - Si un remoto no carga (imagen caída, manifiesto apuntando mal, error al iniciar), el shell muestra
-  en el área de contenido el estado de error de §4 con "Reintentar". La barra lateral, la marca, la
+  en el área de contenido el estado de error de §4 con "Reintentar". La barra superior, la marca, la
   conexión en vivo y los demás remotos siguen funcionando. La barra del navegador conserva la
   dirección pedida. "Reintentar" carga el remoto sin recargar la página; solo si lo que falló fue la
   descarga de su código la recarga, porque el navegador no vuelve a pedir un módulo que ya falló.
   Recargar o volver atrás también intenta abrir la vista de nuevo; si falló la descarga del código,
   volver atrás no alcanza y hay que recargar, que es lo que hace "Reintentar".
 - Un error al cargar el remoto se captura en la ruta del shell (`withNavigationErrorHandler`). Un error en ejecución dentro de un remoto lo registra el `ErrorHandler` global y muestra
-  un toast, sin desmontar la barra lateral ni los demás remotos.
+  un toast, sin desmontar la barra superior ni los demás remotos.
 - Prueba obligatoria (Playwright, en CI): con `mf-carrito` caído, el catálogo, las órdenes y la
   auditoría funcionan y el carrito muestra su error.
 
@@ -190,8 +192,8 @@ solo los tokens propios. Estos son sus nombres y tipos:
 | Token | Tipo | Uso en la interfaz |
 |---|---|---|
 | `tenant_id` | texto | Identificador del tenant |
-| `display_name` | texto | Nombre en la barra lateral y en el título de la pestaña |
-| `colors.primary` | color `#RRGGBB` | Barra lateral, botón principal, enlaces |
+| `display_name` | texto | Nombre junto al logo, en la barra superior |
+| `colors.primary` | color `#RRGGBB` | Barra superior y botón principal |
 | `colors.on_primary` | color | Texto e íconos sobre `primary` |
 | `colors.accent` | color | Indicadores activos, foco, resaltado de cambios en vivo |
 | `colors.background` | color | Fondo de la página |
@@ -201,8 +203,8 @@ solo los tokens propios. Estos son sus nombres y tipos:
 | `colors.border` | color | Bordes y divisores |
 | `colors.success` / `warning` / `danger` / `info` | color | Estados, avisos y errores (§8) |
 | `colors.on_status` | color | Texto de las insignias sobre `success`/`warning`/`danger`/`info` |
-| `colors.focus_on_primary` | color | Contorno de foco y punto de conexión sobre la barra lateral (`primary`) |
-| `icons.logo` | URL de imagen (SVG o PNG) | Logo de la barra lateral, alto 38 px |
+| `colors.focus_on_primary` | color | Reservado: el tema actual dibuja el foco y la conexión de la barra con `on_primary` |
+| `icons.logo` | URL de imagen (SVG o PNG) | Logo de la barra superior, 42 × 42 px |
 | `icons.favicon` | URL de imagen | Ícono de la pestaña |
 | `icons.set` | `outlined` \| `rounded` \| `sharp` | Estilo del juego de íconos de la interfaz |
 | `images.empty_catalog` | URL de imagen | Ilustración del catálogo vacío |
@@ -223,9 +225,9 @@ Reglas del contrato:
 - Contraste mínimo WCAG AA. Texto, ≥ 4,5:1: `text` y `text_muted` sobre `background` y `surface`,
   `on_primary` sobre `primary`, `on_status` sobre `success`/`warning`/`danger`/`info`, y esos cuatro
   colores sobre `surface` cuando se usan como texto. Elementos que no son texto, ≥ 3:1: `accent`
-  sobre `surface` (foco y resaltados) y `focus_on_primary` sobre `primary` (foco en la barra
-  lateral). Los puntos de conexión de la barra no dependen de los colores de estado: se dibujan con
-  `focus_on_primary` (relleno, contorno o vacío) y llevan texto. La API rechaza al guardar una marca
+  sobre `surface` (foco y resaltados) y `focus_on_primary` sobre `primary`. El punto de
+  conexión de la barra no depende de los colores de estado: se dibuja con `on_primary` (relleno,
+  contorno o tachado) y lleva texto. La API rechaza al guardar una marca
   que no lo cumpla, medida con los valores por defecto puestos; el panel no recalcula colores.
 - Las imágenes son URLs `https` (o rutas del propio panel); no se acepta `data:`. La API no descarga
   las imágenes, así que no revisa su contenido: el panel las muestra siempre con `<img>` (o
@@ -235,41 +237,61 @@ Reglas del contrato:
   (§3). La moneda es la de venta, se fija al crear el tenant y no se edita; las demás son políticas
   que el tenant puede cambiar.
 
-### 3.2 Tema visual del Sprint 4 (recorte)
+### 3.2 Tema visual: Guía de despacho
 
-Decisión de Gonzalo (17-12-2026): el panel debe demostrar el núcleo (sin sobreventa, sin duplicados,
-con trazabilidad), no una personalización amplia. Por eso el Sprint 4 implementa un tema mínimo:
+El panel se ve como lo que gestiona: cada producto es una etiqueta de bodega, con su código de barras
+y una línea de corte, y cada orden, una guía de despacho. Gonzalo eligió esta dirección el 28-12-2026 entre dos versiones
+navegables. Reemplaza a las evaluadas antes (Neo-Logistics, Bento Retail y Editorial).
 
-- **Un solo preset** bien terminado, en claro y oscuro. Cuál de las tres direcciones evaluadas
-  (Neo-Logistics, Bento Retail o Editorial) se decide en la planning del Sprint 4.
-- **Esquema** del tenant: `light`, `dark` o `system` (sigue la preferencia del usuario). Es un token
-  nuevo, `scheme`, que se guarda junto a la marca.
-- **Marca:** el panel aplica `colors.primary` con `colors.on_primary`, `icons.logo`, `icons.favicon`,
-  `display_name` y las imágenes de §3.1. La marca aparece en cuatro lugares: botón principal,
-  navegación activa, contorno de foco e isotipo. **Nunca indica un estado.**
-- **Colores de estado fijos** del preset (éxito, advertencia, peligro, información), con contraste AA
-  en claro y en oscuro. No dependen del tenant.
+- **Un solo tema**, en claro y oscuro. Los tokens están en
+  [`frontend/styles.css`](../frontend/styles.css):
+
+  | Token | Claro | Oscuro | Uso |
+  |---|---|---|---|
+  | `--bg` | `#cfa673` | `#17120d` | Fondo de la página (cartón) |
+  | `--card` | `#ffffff` | `#2a2119` | Etiquetas, menús y diálogos |
+  | `--text` | `#1a1511` | `#f6ecdf` | Texto principal |
+  | `--muted` | `#453d36` | `#bdab97` | Texto secundario |
+  | `--line` | `#1a1511` | `#f6ecdf` | Bordes |
+  | `--ok` | `#17693a` | `#5fd38c` | Éxito |
+  | `--warn` | `#805200` | `#f5c04a` | Advertencia |
+  | `--bad` | `#ac1f18` | `#ff9d94` | Peligro |
+  | `--info` | `#1a5699` | `#8fc0ff` | Información |
+
+- **Rasgos propios:** borde en zigzag bajo la barra superior, línea de corte punteada, código de barras
+  Code 39 con el SKU debajo, y cifras grandes. Ningún adorno sin función.
+- **Letra:** Barlow para el texto y Barlow Condensed para títulos y cifras, con licencia SIL OFL e
+  incluidas en el build: el panel no pide fuentes a terceros.
+- **Marca de la tienda:** el panel aplica `colors.primary` con `colors.on_primary`, `icons.logo`,
+  `icons.favicon` y `display_name`. El color de la tienda aparece en la barra superior y en el botón
+  principal. En oscuro, la barra usa ese color mezclado con negro y texto blanco. **Nunca indica un
+  estado.**
+- **Colores de estado fijos** (éxito, advertencia, peligro, información). No dependen de la tienda.
+- **Modo claro u oscuro:** la persona lo elige en "Mi cuenta", "Mis datos", donde se ve marcado el que
+  está activo. Se guarda en ese navegador. Sin elección se usa el `scheme` de la tienda y, si es
+  `system`, el del equipo.
+- **Contraste** AA en los dos modos, también con el color de cada tienda.
 - Los demás tokens de §3.1 (`accent`, `background`, `surface`, `text`, bordes, `radius`,
-  `typography`) los define el preset en este sprint. Siguen en el contrato para cuando el tenant
-  pueda personalizarlos.
-- La API de marca validará el contraste de `primary` contra el fondo claro y el oscuro del preset
-  cuando el preset esté elegido (§10). Un valor fuera de rango o una propiedad desconocida se rechaza
-  con 422 y un mensaje por campo.
-- Agregar otro preset más adelante es agregar un archivo de tokens, sin tocar componentes.
+  `typography`) los define el tema en este sprint. Siguen en el contrato para cuando la tienda pueda
+  personalizarlos.
 
-Queda en el Product Backlog: los otros dos presets, forma y densidad, recetas de layout por tenant,
-cambios de apariencia en vivo, matriz de pruebas visuales y el editor de apariencia para el
-administrador del tenant (depende de los roles de la 4.11).
+Queda en el Product Backlog: forma y densidad, recetas de layout por tenant, cambios de apariencia en
+vivo, matriz de pruebas visuales, el editor de apariencia para el administrador del tenant y guardar el
+modo en la cuenta de cada persona (los dos últimos dependen del inicio de sesión, 4.11).
 
 ## 4. Estructura común
 
-- **Barra lateral** en color `primary`: logo y nombre del tenant con su moneda, navegación con
-  íconos (Catálogo y stock, Carrito con la cantidad de productos, Órdenes, Auditoría) e indicador de
-  conexión en vivo abajo (§6). En pantallas de menos de 760 px pasa a una barra horizontal arriba.
-- **Barra superior:** búsqueda por SKU, producto u orden; zona horaria del tenant y usuario.
+- **Barra superior** en el color de la tienda, fija al desplazarse en pantallas de 600 px o más:
+  - Primera línea: logo y nombre de la tienda con su moneda, búsqueda por SKU, producto u orden (llega
+    con la 4.2.4), "Mi cuenta" y, a su lado, el carrito.
+  - Segunda línea: las secciones (Catálogo y stock, Órdenes, Auditoría) y el indicador de conexión en
+    vivo (§6).
+- **Mi cuenta:** "Mis datos", con el modo de pantalla. Las órdenes activas y pasadas se suman con la
+  4.3.4, y editar los datos, con el inicio de sesión.
+- **Filtros:** a la derecha de la lista; en ventanas angostas se abren con un botón.
 - **Indicadores** arriba de cada lista: el catálogo muestra unidades disponibles, reservadas,
   productos con pocas unidades y sin stock.
-- **Contenido:** ancho máximo 1200 px; en pantallas de menos de 760 px las tablas pasan a tarjetas
+- **Contenido:** ancho máximo 1480 px; en pantallas de menos de 760 px las tablas pasan a tarjetas
   apiladas.
 - **Avisos breves (toast):** abajo a la derecha, 5 s, para confirmaciones ("Stock ajustado") y
   errores que no bloquean la vista.
@@ -298,7 +320,7 @@ persona, sin cambiar las vistas:
   compradores, una chaqueta" pide `orders:create_own`, porque crea órdenes reales.
 - Ocultar un botón es una ayuda, no la protección: la API rechaza igual la petición.
 
-| Entrada de la barra lateral | Permiso |
+| Entrada de la barra superior | Permiso |
 |---|---|
 | Catálogo y stock | `catalog:read` |
 | Carrito | `carts:use_own` |
@@ -514,7 +536,7 @@ Toda la vista, con "Agregar línea" y "Crear orden", pide `orders:create_own`.
 
 Las dos rutas, con "Ver detalle", piden `orders:read_timeline`.
 
-- `/auditoria` (entrada "Auditoría" de la barra lateral) muestra un buscador por número de orden y
+- `/auditoria` (entrada "Auditoría" de la barra superior) muestra un buscador por número de orden y
   las últimas órdenes vistas en esta sesión; elegir una navega a `/ordenes/:id/auditoria`.
 
 - Lista vertical en orden cronológico (por `position`), un evento por nodo: ícono y nombre legible,
@@ -541,7 +563,7 @@ El panel mantiene una conexión WebSocket con audit-catalog (`/ws`; protocolo en
 suscribe a lo que muestra: el catálogo al canal de stock, el detalle y la auditoría al canal de la
 orden, el carrito a los SKU de sus productos (3.9).
 
-| Estado | Indicador en la barra lateral | Comportamiento |
+| Estado | Indicador en la barra superior | Comportamiento |
 |---|---|---|
 | **Conectado** | punto relleno y "En vivo" | Los cambios llegan solos. |
 | **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria), que vuelve a empezar cuando una conexión dura al menos 15 s. Los datos visibles se mantienen. Al volver, el panel envía `resume` con el último `event_id` recibido, el canal por el que llegó y sus suscripciones (sin `event_id`, se suscribe y lee por REST), y recupera lo perdido sin recargar. Si la respuesta trae `complete: false`, cada vista recarga su dato por REST (ya suscrita). |
@@ -633,8 +655,8 @@ Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuest
 
 ## 9. Accesibilidad
 
-- Contraste AA (§3.1); el foco de teclado es siempre visible (contorno de 2 px: `accent` sobre
-  superficies, `focus_on_primary` en la barra lateral).
+- Contraste AA (§3.1); el foco de teclado es siempre visible (contorno de 3 px: el color
+  del texto sobre superficies, `on_primary` en la barra superior).
 - El estado nunca se comunica solo por color: insignias y el indicador de conexión llevan texto.
 - Los cambios en vivo y los toasts se anuncian con `aria-live="polite"`; los errores de formulario
   con `aria-live="assertive"` y quedan asociados a su campo.
@@ -650,4 +672,4 @@ Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuest
 | Resolución del tenant actual | 4.11 |
 | Exigir los permisos de [`docs/roles-and-permissions.md`](roles-and-permissions.md) y mostrar a cada persona solo lo suyo | Con la 4.11 |
 | Tienda para clientes con el tenant por dominio y selector de tenant para el administrador de plataforma | Va a planificación |
-| Contraste de `primary` contra los fondos del preset en audit-catalog, y preset en `libs/ui` | Tareas nuevas del Sprint 4 (T1 y T2) |
+| Avisar cuando el color de la tienda sea poco legible | 4.12 |

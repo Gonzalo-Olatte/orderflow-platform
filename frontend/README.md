@@ -52,6 +52,27 @@ Desde `frontend/`. Entre paréntesis, el equivalente con `make` desde la raíz.
 La primera vez, Playwright necesita su navegador: `npx playwright install chromium`. Para usar uno ya
 instalado: `PLAYWRIGHT_CHANNEL=msedge npm run e2e` (o `chrome`).
 
+## Tema visual
+
+Los colores, la letra y las formas están en [`styles.css`](styles.css) y se explican en
+[`docs/ui-spec.md` §3.2](../docs/ui-spec.md). Una vista usa las variables (`var(--card)`, `var(--ok)`),
+nunca un color escrito a mano: así funciona en claro, en oscuro y con el color de cada tienda.
+
+`@orderflow/ui` trae las piezas comunes:
+
+| Componente                           | Para qué                                                       |
+| ------------------------------------ | -------------------------------------------------------------- |
+| `of-product-card`                    | Producto como etiqueta: foto, precio, código de barras y stock |
+| `of-badge`                           | Estado con color, texto e ícono                                |
+| `of-barcode`                         | Código de barras Code 39 del SKU                               |
+| `of-dialog`                          | Diálogo modal; Escape emite `closed`                           |
+| `of-state-message`, clase `skeleton` | Vista vacía o con error, y carga                               |
+| `of-scheme-switch`                   | Claro u oscuro; `Scheme` guarda la elección                    |
+| `of-icon`, `of-product-photo`        | Íconos y fotos                                                 |
+
+Los botones son `<button>`: `class="primary"` para la acción principal y `class="quiet"` para la menor.
+`Store`, de `@orderflow/api`, aplica la marca de la tienda y da su zona horaria.
+
 ## Cliente de las APIs
 
 `libs/api/src/lib/generated` se genera con [ng-openapi-gen](https://github.com/cyclosproject/ng-openapi-gen)

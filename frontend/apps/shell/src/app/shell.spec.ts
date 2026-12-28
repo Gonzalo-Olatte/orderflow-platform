@@ -1,10 +1,11 @@
 import { Location } from '@angular/common';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, DOCUMENT, ErrorHandler } from '@angular/core';
+import { Component, DOCUMENT, ErrorHandler, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Title } from '@angular/platform-browser';
 import { Route, Router, Routes } from '@angular/router';
-import { ApiError } from '@orderflow/api';
+import { ApiError, BrandOut, Permissions } from '@orderflow/api';
+import { Live, LiveState } from '@orderflow/live';
 import { of } from 'rxjs';
 import { appConfig } from './app.config';
 import { Federation, FEDERATION, REMOTE_TIMEOUT_MS, RemoteLoader } from './remote-loader';
@@ -20,6 +21,25 @@ const MANIFEST = Object.fromEntries(
 
 /** Tope holgado: solo se agota si la navegación no termina, no porque el equipo vaya lento. */
 const WAIT = { timeout: 4_000 };
+
+/** La conexión en vivo, con el estado que decida la prueba. */
+function fakeLive() {
+  return {
+    state: signal<LiveState>('connected'),
+    lastEventAt: signal<string | null>(null),
+    start: vi.fn(),
+    retryNow: vi.fn(),
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 /** Federación en memoria: cada remoto muestra su propio nombre. */
 function fakeFederation() {
@@ -37,13 +57,19 @@ function fakeFederation() {
 function setup() {
   const federation = fakeFederation();
   const reload = vi.fn();
+  const live = fakeLive();
   const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const { providers } = appConfig(federation as unknown as Federation, {
     ordersUrl: 'https://orders.test',
     auditUrl: 'https://audit.test',
   });
   TestBed.configureTestingModule({
-    providers: [providers, provideHttpClientTesting(), { provide: PAGE, useValue: { reload } }],
+    providers: [
+      providers,
+      provideHttpClientTesting(),
+      { provide: PAGE, useValue: { reload } },
+      { provide: Live, useValue: live },
+    ],
   });
   const http = TestBed.inject(HttpTestingController);
   const router = TestBed.inject(Router);
@@ -67,6 +93,10 @@ function setup() {
     element.querySelector<HTMLElement>(selector)?.click();
   };
   return {
+    element,
+    http,
+    live,
+    stable: () => fixture.whenStable(),
     federation,
     reload,
     logged,
@@ -88,7 +118,7 @@ function setup() {
       await settle(MANIFEST);
     },
     heading: () => element.querySelector('main h1')?.textContent,
-    current: () => element.querySelector('nav [aria-current="page"]')?.textContent.trim(),
+    current: () => element.querySelector('header [aria-current="page"]')?.textContent.trim(),
     toasts: async () => {
       await fixture.whenStable();
       return [...element.querySelectorAll('of-toast-outlet p')].map((toast) => toast.textContent);
@@ -127,6 +157,126 @@ describe('panel', () => {
 
     await panel.pressAndSettle('main button');
     expect(panel.heading()).toBe('mf-catalogo');
+  });
+});
+
+describe('barra superior', () => {
+  const PUERTO = {
+    display_name: 'Tienda Puerto',
+    scheme: 'dark',
+    colors: { primary: '#F2B705', on_primary: '#1A1A1A' },
+    icons: { logo: '/puerto.svg', favicon: '/puerto.png' },
+  } as BrandOut;
+
+  async function openWith(brand: BrandOut) {
+    const panel = setup();
+    await panel.open('/catalogo');
+    panel.http.expectOne('https://audit.test/tenants/default/brand').flush(brand);
+    panel.http
+      .expectOne('https://orders.test/tenants/default')
+      .flush({ currency: 'CLP', policies: { locale: 'es-CL', timezone: 'UTC' } });
+    await vi.waitFor(async () => {
+      await panel.stable();
+      expect(panel.element.querySelector('.brand img')).not.toBeNull();
+    }, WAIT);
+    return panel;
+  }
+  const text = (element: Element | null) => element?.textContent.replace(/\s+/g, ' ').trim();
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.documentElement.removeAttribute('style');
+    document.querySelector('link[rel="icon"]')?.remove();
+  });
+
+  it('muestra OrderFlow hasta tener la marca, y después la de la tienda', async () => {
+    const icon = document.createElement('link');
+    icon.rel = 'icon';
+    document.head.append(icon);
+    const waiting = setup();
+    await waiting.open('/catalogo');
+    expect(text(waiting.element.querySelector('.brand'))).toBe('OrderFlow');
+    TestBed.resetTestingModule();
+
+    const { element } = await openWith(PUERTO);
+
+    const logo = element.querySelector<HTMLImageElement>('.brand img');
+    expect(logo?.getAttribute('src')).toBe('/puerto.svg');
+    expect(logo?.alt).toBe('Logo de Tienda Puerto');
+    expect(text(element.querySelector('.brand span'))).toBe('Tienda Puerto CLP');
+    expect(icon.getAttribute('href')).toBe('/puerto.png');
+    expect(document.documentElement.dataset['scheme']).toBe('dark');
+  });
+
+  it('el modo se elige en "Mis datos", dentro de "Mi cuenta"', async () => {
+    const panel = await openWith({ ...PUERTO, scheme: 'light' });
+    const menu = () => panel.element.querySelector('#account-menu');
+    const toggle = panel.element.querySelector<HTMLElement>('[aria-controls="account-menu"]');
+    expect(menu()).toBeNull();
+
+    toggle?.click();
+    await panel.stable();
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(text(menu()?.querySelector('h2') ?? null)).toBe('Mis datos');
+
+    [...(menu()?.querySelectorAll('button') ?? [])].at(-1)?.click();
+    await panel.stable();
+    expect(document.documentElement.dataset['scheme']).toBe('dark');
+    expect(menu()).not.toBeNull();
+  });
+
+  it.each([
+    ['un clic fuera', () => new MouseEvent('click', { bubbles: true })],
+    ['Escape', () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })],
+  ])('la cuenta se cierra con %s', async (_, event) => {
+    const panel = setup();
+    await panel.open('/catalogo');
+    panel.press('[aria-controls="account-menu"]');
+    await panel.stable();
+    expect(panel.element.querySelector('#account-menu')).not.toBeNull();
+
+    document.body.dispatchEvent(event());
+    await panel.stable();
+
+    expect(panel.element.querySelector('#account-menu')).toBeNull();
+  });
+
+  it('sin permisos no muestra las secciones ni el carrito', async () => {
+    const panel = setup();
+    vi.spyOn(TestBed.inject(Permissions), 'can').mockReturnValue(false);
+
+    await panel.open('/catalogo');
+
+    expect(panel.element.querySelectorAll('nav a')).toHaveLength(0);
+    expect(panel.element.querySelector('a[href="/carrito"]')).toBeNull();
+  });
+
+  it('dice el estado real de la conexión en vivo y la hora del último cambio', async () => {
+    const panel = setup();
+    await panel.open('/catalogo');
+    const live = () => text(panel.element.querySelector('.live'));
+    expect(panel.live.start).toHaveBeenCalledOnce();
+    expect(live()).toBe('En vivo sin cambios aún');
+
+    panel.live.lastEventAt.set('2026-12-28T12:05:00Z');
+    panel.live.state.set('reconnecting');
+    await panel.stable();
+    expect(live()).toBe('Reconectando… último 09:05');
+    expect(panel.element.querySelector('main .notice')).toBeNull();
+  });
+
+  it('sin conexión avisa que los datos pueden ser antiguos y deja reintentar', async () => {
+    const panel = setup();
+    await panel.open('/catalogo');
+    panel.live.state.set('offline');
+    await panel.stable();
+
+    expect(text(panel.element.querySelector('main .notice span'))).toBe(
+      'No recibimos cambios en vivo. Los datos pueden estar desactualizados.',
+    );
+    panel.press('main .notice button');
+    panel.press('.live');
+    expect(panel.live.retryNow).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -1,0 +1,64 @@
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { provideApi, Store } from '@orderflow/api';
+
+const BRAND = 'https://audit.test/tenants/default/brand';
+const TENANT = 'https://orders.test/tenants/default';
+const NOON_UTC = '2026-12-28T12:05:00Z';
+
+function setup() {
+  TestBed.configureTestingModule({
+    providers: [
+      provideApi({ ordersUrl: 'https://orders.test', auditUrl: 'https://audit.test' }),
+      provideHttpClientTesting(),
+    ],
+  });
+  return { store: TestBed.inject(Store), http: TestBed.inject(HttpTestingController) };
+}
+
+describe('Store', () => {
+  const { style } = document.documentElement;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    style.removeProperty('--brand');
+    style.removeProperty('--on-brand');
+  });
+
+  it('aplica los colores de la tienda y usa su zona horaria', async () => {
+    const { store, http } = setup();
+
+    const loaded = store.load();
+    http.expectOne(BRAND).flush({
+      display_name: 'Tienda Puerto',
+      colors: { primary: '#F2B705', on_primary: '#1A1A1A' },
+    });
+    http.expectOne(TENANT).flush({
+      currency: 'EUR',
+      policies: { locale: 'es-ES', timezone: 'Europe/Madrid' },
+    });
+    await loaded;
+
+    expect(store.brand()?.display_name).toBe('Tienda Puerto');
+    expect(store.tenant()?.currency).toBe('EUR');
+    expect(style.getPropertyValue('--brand')).toBe('#F2B705');
+    expect(style.getPropertyValue('--on-brand')).toBe('#1A1A1A');
+    expect(store.time(NOON_UTC)).toBe('13:05');
+  });
+
+  it('si las APIs no responden sigue con los colores de OrderFlow y lo registra', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { store, http } = setup();
+
+    const loaded = store.load();
+    http.expectOne(BRAND).error(new ProgressEvent('error'));
+    http.expectOne(TENANT).error(new ProgressEvent('error'));
+    await loaded;
+
+    expect(store.brand()).toBeNull();
+    expect(store.tenant()).toBeNull();
+    expect(style.getPropertyValue('--brand')).toBe('');
+    expect(store.time(NOON_UTC)).toBe('09:05');
+    expect(logged).toHaveBeenCalledTimes(2);
+  });
+});

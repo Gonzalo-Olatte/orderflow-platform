@@ -18,7 +18,8 @@ const singleCopy = {
 };
 
 export const shared = fromPackageJson(singleCopy)
-  .skip(['es-module-shims'])
+  // Las fuentes son solo CSS: cada build las incluye en sus estilos.
+  .skip(['es-module-shims', '@fontsource/barlow', '@fontsource/barlow-condensed'])
   .patch(['@angular/*'], { includeSecondaries: { keepAll: true } });
 
 export const sharedMappings = mappingsFromWorkspace({ ...singleCopy, version }).only([

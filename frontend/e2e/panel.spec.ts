@@ -10,7 +10,37 @@ const VIEW_ERROR = 'No pudimos abrir esta vista';
 
 const heading = (page: Page) => page.getByRole('main').getByRole('heading', { level: 1 });
 const openFromNav = (page: Page, link: string) =>
-  page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: link }).click();
+  page.getByRole('banner').getByRole('link', { name: link, exact: true }).click();
+
+// El panel se prueba solo: las dos APIs y la conexión en vivo las responde la prueba.
+test.beforeEach(async ({ page }) => {
+  const headers = { 'Access-Control-Allow-Origin': '*' };
+  await page.route('http://localhost:8001/tenants/default/brand', (route) =>
+    route.fulfill({
+      headers,
+      json: {
+        display_name: 'Tienda Puerto',
+        scheme: 'light',
+        colors: { primary: '#1F3A5F', on_primary: '#FFFFFF' },
+        icons: {
+          logo: '/assets/brand/orderflow-logo.svg',
+          favicon: '/assets/brand/orderflow-favicon.png',
+        },
+      },
+    }),
+  );
+  await page.route('http://localhost:8000/tenants/default', (route) =>
+    route.fulfill({
+      headers,
+      json: { currency: 'CLP', policies: { locale: 'es-CL', timezone: 'America/Santiago' } },
+    }),
+  );
+  await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
+    socket.onMessage(() => {
+      socket.send(JSON.stringify({ type: 'pong' }));
+    });
+  });
+});
 
 async function expectOtherViewsWork(page: Page) {
   for (const view of VIEWS) {
@@ -37,6 +67,39 @@ test('el shell abre las cuatro vistas, cada una desde su remoto', async ({ page 
 
   expect(errors).toEqual([]);
 });
+
+test('la barra muestra la tienda y la conexión, y recuerda el modo elegido', async ({ page }) => {
+  await page.goto('/');
+  const bar = page.getByRole('banner');
+  await expect(bar.getByRole('img', { name: 'Logo de Tienda Puerto' })).toHaveJSProperty(
+    'naturalWidth',
+    42,
+  );
+  await expect(bar.getByRole('button', { name: 'En vivo' })).toBeVisible();
+
+  await bar.getByRole('button', { name: 'Mi cuenta' }).click();
+  await expect(bar.getByRole('button', { name: 'Claro' })).toHaveAttribute('aria-pressed', 'true');
+  await bar.getByRole('button', { name: 'Oscuro' }).click();
+  await page.keyboard.press('Escape');
+  await expect(bar.getByRole('button', { name: 'Oscuro' })).toBeHidden();
+
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(23, 18, 13)');
+});
+
+for (const width of [320, 390, 768, 1366]) {
+  test(`la barra cabe en una ventana de ${String(width)} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Mi cuenta' }).click();
+    await expect(page.getByRole('heading', { name: 'Mis datos' })).toBeInViewport({ ratio: 1 });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(0);
+  });
+}
 
 test('Angular y las librerías se cargan una sola vez, desde el shell', async ({ page }) => {
   const shared: string[] = [];
