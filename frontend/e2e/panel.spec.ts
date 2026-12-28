@@ -13,22 +13,28 @@ const openFromNav = (page: Page, link: string) =>
   page.getByRole('banner').getByRole('link', { name: link, exact: true }).click();
 
 // El panel se prueba solo: las dos APIs y la conexión en vivo las responde la prueba.
-test.beforeEach(async ({ page }) => {
-  const headers = { 'Access-Control-Allow-Origin': '*' };
+const headers = { 'Access-Control-Allow-Origin': '*' };
+
+async function useBrand(page: Page, brand: object) {
   await page.route('http://localhost:8001/tenants/default/brand', (route) =>
     route.fulfill({
       headers,
       json: {
         display_name: 'Tienda Puerto',
         scheme: 'light',
-        colors: { primary: '#1F3A5F', on_primary: '#FFFFFF' },
+        colors: { primary: '#F2B705', on_primary: '#1A1A1A' },
         icons: {
           logo: '/assets/brand/orderflow-logo.svg',
           favicon: '/assets/brand/orderflow-favicon.png',
         },
+        ...brand,
       },
     }),
   );
+}
+
+test.beforeEach(async ({ page }) => {
+  await useBrand(page, {});
   await page.route('http://localhost:8000/tenants/default', (route) =>
     route.fulfill({
       headers,
@@ -75,6 +81,7 @@ test('la barra muestra la tienda y la conexión, y recuerda el modo elegido', as
     'naturalWidth',
     42,
   );
+  await expect(bar).toHaveCSS('background-color', 'rgb(242, 183, 5)');
   await expect(bar.getByRole('button', { name: 'En vivo' })).toBeVisible();
 
   await bar.getByRole('button', { name: 'Mi cuenta' }).click();
@@ -90,15 +97,82 @@ test('la barra muestra la tienda y la conexión, y recuerda el modo elegido', as
 
 for (const width of [320, 390, 768, 1366]) {
   test(`la barra cabe en una ventana de ${String(width)} px`, async ({ page }) => {
+    await useBrand(page, { display_name: 'Supercalifragilisticoespialidoso y Compañía Limitada' });
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/');
     await page.getByRole('button', { name: 'Mi cuenta' }).click();
     await expect(page.getByRole('heading', { name: 'Mis datos' })).toBeInViewport({ ratio: 1 });
+    const account = await page.getByRole('button', { name: 'Mi cuenta' }).boundingBox();
+    const menu = await page.locator('#account-menu').boundingBox();
+    expect(menu?.y).toBeGreaterThanOrEqual((account?.y ?? 0) + (account?.height ?? 0));
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBe(0);
   });
+}
+
+/** Contraste (WCAG) de cada texto visible contra el primer fondo opaco que tiene detrás. */
+function lowContrast() {
+  const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (color: string) => {
+    if (!pixel) throw new Error('Sin canvas');
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = color;
+    pixel.fillRect(0, 0, 1, 1);
+    return [...pixel.getImageData(0, 0, 1, 1).data];
+  };
+  const luminance = (color: number[]) =>
+    [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+      const value = (color[index] ?? 0) / 255;
+      return sum + weight * (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    }, 0);
+  const background = (element: Element | null): number[] => {
+    if (element === null) return [255, 255, 255, 255];
+    const color = rgba(getComputedStyle(element).backgroundColor);
+    if (color[3] === 0) return background(element.parentElement);
+    if (color[3] !== 255) throw new Error(`Fondo translúcido en ${element.outerHTML}`);
+    return color;
+  };
+  const texts = [...document.querySelectorAll('header *, main *')].filter(
+    (element) =>
+      element.checkVisibility() &&
+      [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent?.trim()),
+  );
+  return {
+    checked: texts.length,
+    low: texts.flatMap((element) => {
+      const pair = [
+        luminance(rgba(getComputedStyle(element).color)),
+        luminance(background(element)),
+      ];
+      const ratio = (Math.max(...pair) + 0.05) / (Math.min(...pair) + 0.05);
+      return ratio < 4.5 ? [`${element.textContent.trim()}: ${ratio.toFixed(2)}`] : [];
+    }),
+  };
+}
+
+for (const scheme of ['light', 'dark']) {
+  for (const [primary, on_primary] of [
+    ['#1F3A5F', '#FFFFFF'],
+    ['#0F766E', '#FFFFFF'],
+    ['#E11D48', '#FFFFFF'],
+    ['#FFFF00', '#1A1A1A'],
+    ['#FFFFFF', '#1A1A1A'],
+  ]) {
+    test(`los textos cumplen AA con la marca ${String(primary)} en ${scheme}`, async ({ page }) => {
+      await useBrand(page, { scheme, colors: { primary, on_primary } });
+      await page.goto('/no-existe');
+      await expect(page.getByRole('img', { name: 'Logo de Tienda Puerto' })).toBeVisible();
+      await page.getByRole('button', { name: 'Mi cuenta' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-scheme', scheme);
+
+      const { checked, low } = await page.evaluate(lowContrast);
+
+      expect(checked).toBeGreaterThan(12);
+      expect(low).toEqual([]);
+    });
+  }
 }
 
 test('Angular y las librerías se cargan una sola vez, desde el shell', async ({ page }) => {

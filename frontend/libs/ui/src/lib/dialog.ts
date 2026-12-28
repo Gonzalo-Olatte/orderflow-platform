@@ -1,12 +1,25 @@
-import { afterNextRender, Component, ElementRef, inject, input, output } from '@angular/core';
+import {
+  afterNextRender,
+  Component,
+  DestroyRef,
+  DOCUMENT,
+  ElementRef,
+  inject,
+  input,
+  output,
+} from '@angular/core';
 
-/** Diálogo modal. Se crea abierto; Escape y "Volver" emiten `closed`. */
+/**
+ * Diálogo modal. Se crea abierto; Escape emite `closed` y la vista lo quita. Al quitarlo, el foco
+ * vuelve a donde estaba.
+ */
 @Component({
   selector: 'of-dialog',
   template: `
     <dialog
       [class.wide]="wide()"
       (cancel)="$event.preventDefault(); closed.emit()"
+      (close)="closed.emit()"
       [attr.aria-label]="heading()"
     >
       <h2>{{ heading() }}</h2>
@@ -46,6 +59,10 @@ export class Dialog {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   constructor() {
+    const opener = inject(DOCUMENT).activeElement as HTMLElement;
+    inject(DestroyRef).onDestroy(() => {
+      opener.focus();
+    });
     afterNextRender(() => {
       const dialog = this.host.nativeElement.firstElementChild as HTMLDialogElement;
       dialog.showModal();

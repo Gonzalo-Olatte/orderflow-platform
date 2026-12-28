@@ -124,7 +124,7 @@ los criterios de aceptación de tareas que ya existen.
 
 | Tarea | Criterio que se suma |
 |---|---|
-| 4.2 Catálogo y stock | Tabla densa; el estado del stock se lee por color, texto e ícono a la vez, nunca solo por color |
+| 4.2 Catálogo y stock | Tarjetas con foto (`of-product-card`), no una tabla densa; el estado del stock se lee por color, texto e ícono a la vez, nunca solo por color |
 | 4.3 Órdenes | `Idempotency-Key` visible bajo el número de orden y copiable; cancelar pide confirmación y la tabla muestra el stock liberado |
 | 4.4 Auditoría | Cada evento en dos capas: la frase para el operador y debajo el evento técnico con hora exacta; al expandir, el JSON completo |
 | 4.9 Tiempo real | Línea de eventos de 40 px con los contadores del día y los últimos eventos; simulador "Dos compradores, una chaqueta" con el log de la transacción (bloqueo, espera, 409 y reintento con la misma clave que devuelve la misma orden) |
@@ -146,7 +146,7 @@ de la marca (la marca se lee, no se edita desde el panel).
 - **Precio y stock vienen solo de orders-inventory.** El catálogo de audit-catalog aporta atributos
   dinámicos y nunca es fuente de precio ni de stock, aunque un atributo tenga un nombre parecido.
 - Cada vista combina las dos APIs por `sku`. Si audit-catalog no responde, la vista se muestra igual
-  sin atributos y con un aviso en la columna (ver §8); si orders-inventory no responde, la vista
+  sin atributos y con un aviso en su lugar (ver §8); si orders-inventory no responde, la vista
   entera queda en estado de error, porque sin precio ni stock no hay nada confiable que mostrar.
 - Las órdenes se modifican solo por REST con `Idempotency-Key` cuando el endpoint la pide. La
   conexión en vivo (§6) solo informa; nunca cambia datos.
@@ -266,7 +266,8 @@ navegables. Reemplaza a las evaluadas antes (Neo-Logistics, Bento Retail y Edito
   `icons.favicon` y `display_name`. El color de la tienda aparece en la barra superior y en el botón
   principal. En oscuro, la barra usa ese color mezclado con negro y texto blanco. **Nunca indica un
   estado.**
-- **Colores de estado fijos** (éxito, advertencia, peligro, información). No dependen de la tienda.
+- **Colores de estado fijos** (éxito, advertencia, peligro, información). No dependen de la tienda. Van
+  sobre una tarjeta o sobre su propio fondo, nunca directo sobre el cartón, donde no cumplen AA.
 - **Modo claro u oscuro:** la persona lo elige en "Mi cuenta", "Mis datos", donde se ve marcado el que
   está activo. Se guarda en ese navegador. Sin elección se usa el `scheme` de la tienda y, si es
   `system`, el del equipo.
@@ -334,7 +335,7 @@ ocurre al administrador de plataforma, el panel muestra "Tu cuenta no tiene vist
 
 ### 5.1 Catálogo y stock (`/catalogo`)
 
-Arriba, cuatro indicadores calculados con las filas: unidades disponibles (sobre el total en
+Arriba, cuatro indicadores calculados con los productos: unidades disponibles (sobre el total en
 bodega), reservadas, productos con pocas unidades (umbral del tenant) y productos sin stock.
 
 | Botón o dato | Permiso |
@@ -344,20 +345,20 @@ bodega), reservadas, productos con pocas unidades (umbral del tenant) y producto
 | Agregar al carrito | `carts:use_own` |
 | Ajustar stock | `stock:adjust` |
 
-Tabla con una fila por producto, ordenada por SKU:
+Una tarjeta por producto, ordenadas por SKU:
 
-| Columna | Dato |
+| Parte | Dato |
 |---|---|
 | Producto | Miniatura, `name` y debajo `sku` |
 | Precio | `price` con formato de la moneda del tenant |
 | Stock | Barra con lo disponible y lo reservado sobre lo que hay en bodega, y debajo "`available` disponibles · `reserved` reservadas · `on_hand` en bodega". `available` va en negrita: rojo si es 0, ámbar si es igual o menor al umbral del tenant. `reserved` son órdenes pendientes de pago o pagadas por despachar |
-| Atributos | etiquetas `nombre: valor` de audit-catalog (hasta 3; si hay más, 2 y "+N"); la fila se expande para verlos todos |
+| Atributos | etiquetas `nombre: valor` de audit-catalog (hasta 3; si hay más, 2 y "+N"); al abrir el producto se ven todos |
 | Acciones | "Agregar" (con cantidad) y "Ajustar stock" |
 
-Las dos APIs se combinan así: `/products` (sin paginar) da las filas; los atributos se piden a
+Las dos APIs se combinan así: `/products` (sin paginar) da los productos; los atributos se piden a
 `/catalog/products` página a página (`limit=100`, `next_after`) y se unen por `sku`. Un producto sin
-documento en el catálogo muestra "Sin atributos". Si audit-catalog responde 503, la columna entera
-muestra "Atributos no disponibles" y un aviso sobre la tabla con "Reintentar"; el resto de la tabla
+documento en el catálogo muestra "Sin atributos". Si audit-catalog responde 503, cada tarjeta
+muestra "Atributos no disponibles" y arriba aparece un aviso con "Reintentar"; el resto de la tarjeta
 se mantiene.
 
 - **Ajustar stock:** diálogo con el stock actual, un campo de cambio positivo o negativo (no se
@@ -366,11 +367,11 @@ se mantiene.
   bodega menos de lo reservado), la API responde 409 `InsufficientStockError`: el diálogo queda
   abierto con el mensaje de esta pantalla en §8 y el campo marcado. La vista previa ya advierte antes
   de enviar cuando el cambio supera lo disponible.
-- **En vivo:** un `StockAdjusted`, una reserva o una liberación actualizan la fila sin recargar; la
-  celda cambiada se resalta con `accent` durante 2 s. Un `ProductPriceChanged` actualiza el precio de
+- **En vivo:** un `StockAdjusted`, una reserva o una liberación actualizan la tarjeta sin recargar; el
+  dato cambiado se resalta con `accent` durante 2 s. Un `ProductPriceChanged` actualiza el precio de
   la misma forma.
 - **Vacío:** "Todavía no hay productos en el catálogo" con `images.empty_catalog`.
-- **Agregar al carrito:** botón por fila; al pulsarlo pide la cantidad (1 por defecto, hasta
+- **Agregar al carrito:** botón en cada tarjeta; al pulsarlo pide la cantidad (1 por defecto, hasta
   `available`). Deshabilitado si `available` es 0 ("Sin stock").
 
 ### 5.2 Carrito (`/carrito`)
@@ -569,8 +570,8 @@ orden, el carrito a los SKU de sus productos (3.9).
 | **Reconectando** | punto con contorno, animado, y "Reconectando…" | Reintenta con espera creciente (1, 2, 4, 8, 16 y 30 s, con variación aleatoria), que vuelve a empezar cuando una conexión dura al menos 15 s. Los datos visibles se mantienen. Al volver, el panel envía `resume` con el último `event_id` recibido, el canal por el que llegó y sus suscripciones (sin `event_id`, se suscribe y lee por REST), y recupera lo perdido sin recargar. Si la respuesta trae `complete: false`, cada vista recarga su dato por REST (ya suscrita). |
 | **Sin conexión** | punto tachado y "Sin conexión"; el banner usa `danger` | Tras 6 intentos fallidos (cuenta también una conexión que dura menos de 15 s) o si el navegador está offline. Banner bajo la barra: "No recibimos cambios en vivo. Los datos pueden estar desactualizados." con "Reintentar ahora". El panel sigue probando solo cada 30 s, y de inmediato al volver la red o la pestaña. |
 
-- El indicador es un botón: al pulsarlo muestra la hora del último evento recibido y, en
-  "Sin conexión", reintenta.
+- Al lado se lee la hora del último evento recibido, en ventanas de 600 px o más. El indicador es un
+  botón: al pulsarlo sin conexión, reintenta.
 - Sin conexión en vivo el panel sigue funcionando por REST; cada acción del usuario vuelve a leer
   el dato que muestra.
 - Al volver a "Conectado" desde "Sin conexión", la vista recarga su dato por REST además de
@@ -648,7 +649,7 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | 422 | `InvalidRequestError` | Formularios | "Revisa los datos ingresados" (el panel valida antes de enviar) |
 | 500 | — | orders-inventory | "No pudimos completar la operación. Intenta de nuevo en unos segundos." |
 | 503 | `ServiceUnavailable` | orders-inventory | La tienda aún no está configurada (falta crear el tenant): "La tienda todavía no está disponible." |
-| 503 | — | audit-catalog | Atributos: "Atributos no disponibles" en la columna; auditoría: §5.6 |
+| 503 | — | audit-catalog | Atributos: "Atributos no disponibles" en la tarjeta; auditoría: §5.6 |
 | sin respuesta | — | cualquiera | "No hay conexión con el servidor" + Reintentar |
 
 Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuesta.

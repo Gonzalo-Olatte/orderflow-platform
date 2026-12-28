@@ -34,7 +34,7 @@ function fakeLive() {
 
 beforeEach(() => {
   localStorage.clear();
-  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
 });
 
 afterEach(() => {
@@ -239,6 +239,24 @@ describe('barra superior', () => {
     await panel.stable();
 
     expect(panel.element.querySelector('#account-menu')).toBeNull();
+  });
+
+  it('Escape dentro de la cuenta devuelve el foco a su botón', async () => {
+    const panel = setup();
+    document.body.append(panel.element);
+    await panel.open('/catalogo');
+    const toggle = panel.element.querySelector<HTMLElement>('[aria-controls="account-menu"]');
+    toggle?.click();
+    await panel.stable();
+    const option = panel.element.querySelector<HTMLElement>('#account-menu button');
+    option?.focus();
+    expect(document.activeElement).toBe(option);
+
+    option?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await panel.stable();
+
+    expect(panel.element.querySelector('#account-menu')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
   });
 
   it('sin permisos no muestra las secciones ni el carrito', async () => {

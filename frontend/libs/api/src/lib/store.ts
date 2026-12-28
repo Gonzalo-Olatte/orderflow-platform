@@ -23,18 +23,26 @@ export class Store {
 
   async load(): Promise<void> {
     const tenant_id = DEFAULT_TENANT;
-    const [brand, tenant] = await Promise.all([
-      firstValueFrom(this.audit.readBrand({ tenant_id }).pipe(catchError(logged))),
-      firstValueFrom(this.orders.getTenant({ tenant_id }).pipe(catchError(logged))),
+    // Cada respuesta se aplica al llegar: una API lenta no retrasa lo que trajo la otra.
+    await Promise.all([
+      firstValueFrom(this.audit.readBrand({ tenant_id }).pipe(catchError(logged))).then((brand) => {
+        this.apply(brand);
+      }),
+      firstValueFrom(this.orders.getTenant({ tenant_id }).pipe(catchError(logged))).then(
+        (tenant) => {
+          this.currentTenant.set(tenant);
+        },
+      ),
     ]);
-    this.currentTenant.set(tenant);
+  }
+
+  private apply(brand: BrandOut | null): void {
     this.currentBrand.set(brand);
-    if (brand) {
-      // La tienda aporta su color y su logo; lo demás es del tema (docs/ui-spec.md §3.2).
-      const { style } = this.document.documentElement;
-      style.setProperty('--brand', brand.colors.primary);
-      style.setProperty('--on-brand', brand.colors.on_primary);
-    }
+    if (brand === null) return;
+    // La tienda aporta su color y su logo; lo demás es del tema (docs/ui-spec.md §3.2).
+    const { style } = this.document.documentElement;
+    style.setProperty('--brand', brand.colors.primary);
+    style.setProperty('--on-brand', brand.colors.on_primary);
   }
 
   /** Hora de un instante UTC en la zona de la tienda, por ejemplo 16:05. */

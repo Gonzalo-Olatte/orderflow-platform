@@ -9,17 +9,21 @@ const DARK_KEY = 'orderflow.dark';
  */
 @Injectable({ providedIn: 'root' })
 export class Scheme {
-  private readonly choice = signal(localStorage.getItem(DARK_KEY));
+  private readonly choice = signal(savedChoice());
   private readonly storeDefault = signal<'light' | 'dark' | 'system'>('system');
-  private readonly systemIsDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  private readonly system = matchMedia('(prefers-color-scheme: dark)');
+  private readonly systemIsDark = signal(this.system.matches);
 
   readonly dark = computed(() => {
     const choice = this.choice();
     if (choice !== null) return choice === 'true';
-    return this.storeDefault() === 'system' ? this.systemIsDark : this.storeDefault() === 'dark';
+    return this.storeDefault() === 'system' ? this.systemIsDark() : this.storeDefault() === 'dark';
   });
 
   constructor() {
+    this.system.addEventListener('change', ({ matches }) => {
+      this.systemIsDark.set(matches);
+    });
     const root = inject(DOCUMENT).documentElement;
     effect(() => {
       root.dataset['scheme'] = this.dark() ? 'dark' : 'light';
@@ -32,7 +36,20 @@ export class Scheme {
 
   use(dark: boolean): void {
     this.choice.set(String(dark));
-    localStorage.setItem(DARK_KEY, String(dark));
+    try {
+      localStorage.setItem(DARK_KEY, String(dark));
+    } catch {
+      // Sin almacenamiento, la elección dura hasta recargar.
+    }
+  }
+}
+
+/** Un navegador con el almacenamiento bloqueado lanza un error al leerlo: vale como "sin elección". */
+function savedChoice(): string | null {
+  try {
+    return localStorage.getItem(DARK_KEY);
+  } catch {
+    return null;
   }
 }
 

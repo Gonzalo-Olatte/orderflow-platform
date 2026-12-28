@@ -15,7 +15,7 @@ const LINKS: readonly { path: string; label: string; any: readonly Permission[] 
   imports: [Icon, RouterLink, RouterLinkActive, RouterOutlet, SchemeSwitch, ToastOutlet],
   templateUrl: './shell.html',
   styleUrl: './shell.css',
-  host: { '(document:click)': 'closeMenu($event)', '(document:keydown.escape)': 'menu.set(false)' },
+  host: { '(document:click)': 'closeMenu($event)', '(document:keydown.escape)': 'escape($event)' },
 })
 export class Shell {
   private readonly router = inject(Router);
@@ -45,6 +45,13 @@ export class Shell {
     });
     this.live.start();
     void this.store.load();
+  }
+
+  /** Si el foco estaba en la cuenta, vuelve a su botón: el menú que lo tenía desaparece. */
+  protected escape(event: Event): void {
+    this.menu.set(false);
+    const account = (event.target as Element).closest('.account');
+    (account?.firstElementChild as HTMLElement | undefined)?.focus();
   }
 
   protected closeMenu(event: Event): void {

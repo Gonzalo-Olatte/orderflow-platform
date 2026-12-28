@@ -46,6 +46,7 @@ nav a {
 }
 
 .brand {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -58,7 +59,13 @@ nav a {
   height: 42px;
 }
 
+.brand img {
+  flex: none;
+}
+
 .brand span {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   line-height: 1.25;
@@ -84,7 +91,8 @@ small {
 .tool:hover,
 .tool[aria-expanded='true'],
 nav a:hover {
-  background: color-mix(in srgb, var(--on-field) 14%, transparent);
+  /* Un borde, no otro fondo: así el texto conserva el contraste con el color de cualquier tienda. */
+  box-shadow: inset 0 0 0 2px var(--on-field);
   filter: none;
 }
 
@@ -240,6 +248,7 @@ main {
   }
 
   .bar {
+    position: relative;
     gap: 8px 2px;
     padding-top: 8px;
   }
@@ -268,12 +277,8 @@ main {
     position: static;
   }
 
-  .bar {
-    position: relative;
-  }
-
   .menu {
-    top: 60px;
+    top: calc(100% + 4px);
     right: 14px;
   }
 

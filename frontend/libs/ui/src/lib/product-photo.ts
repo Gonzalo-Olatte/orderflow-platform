@@ -1,13 +1,13 @@
-import { Component, input } from '@angular/core';
+import { Component, computed, input, signal } from '@angular/core';
 import { Icon } from './icon';
 
-/** Foto de un producto; ocupa todo el espacio de su contenedor. Sin foto muestra un ícono. */
+/** Foto de un producto; ocupa todo el espacio de su contenedor. Sin foto, o si no carga, muestra un ícono. */
 @Component({
   selector: 'of-product-photo',
   imports: [Icon],
   template: `
-    @if (src(); as src) {
-      <img [src]="src" [alt]="name()" />
+    @if (visible(); as src) {
+      <img [src]="src" [alt]="name()" (error)="failed.set(src)" />
     } @else {
       <of-icon name="catalog" [size]="32" />
     }
@@ -35,4 +35,6 @@ import { Icon } from './icon';
 export class ProductPhoto {
   readonly name = input.required<string>();
   readonly src = input<string | null>(null);
+  protected readonly failed = signal<string | null>(null);
+  protected readonly visible = computed(() => (this.src() === this.failed() ? null : this.src()));
 }

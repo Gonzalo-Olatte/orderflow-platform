@@ -46,6 +46,22 @@ describe('Store', () => {
     expect(store.time(NOON_UTC)).toBe('13:05');
   });
 
+  it('aplica la marca aunque orders-inventory todavía no responda', async () => {
+    const { store, http } = setup();
+
+    void store.load();
+    http.expectOne(BRAND).flush({
+      display_name: 'Tienda Puerto',
+      colors: { primary: '#F2B705', on_primary: '#1A1A1A' },
+    });
+
+    await vi.waitFor(() => {
+      expect(store.brand()?.display_name).toBe('Tienda Puerto');
+    });
+    expect(style.getPropertyValue('--brand')).toBe('#F2B705');
+    expect(store.tenant()).toBeNull();
+  });
+
   it('si las APIs no responden sigue con los colores de OrderFlow y lo registra', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { store, http } = setup();

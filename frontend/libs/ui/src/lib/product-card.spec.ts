@@ -31,7 +31,7 @@ function render(photo: string | null) {
   fixture.componentInstance.photo = photo;
   fixture.detectChanges();
   const element = fixture.nativeElement as HTMLElement;
-  return { element, opened: fixture.componentInstance.opened };
+  return { fixture, element, opened: fixture.componentInstance.opened };
 }
 
 describe('ProductCard', () => {
@@ -50,6 +50,16 @@ describe('ProductCard', () => {
     expect(element.querySelector('of-barcode')?.textContent.trim()).toBe('AND-BOT-014');
     expect(element.querySelector('of-badge')?.textContent.trim()).toBe('Con stock');
     expect(element.querySelector('.count')?.textContent.trim()).toMatch(/^29\s*disponibles$/);
+  });
+
+  it('si la foto no carga también muestra el ícono', () => {
+    const { fixture, element } = render('/fotos/rota.webp');
+
+    element.querySelector('img')?.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+
+    expect(element.querySelector('img')).toBeNull();
+    expect(element.querySelector('of-product-photo of-icon')).not.toBeNull();
   });
 
   it('sin foto muestra un ícono, no una imagen rota', () => {

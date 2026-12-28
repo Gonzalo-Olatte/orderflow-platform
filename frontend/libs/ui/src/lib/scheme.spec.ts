@@ -2,10 +2,14 @@ import { TestBed } from '@angular/core/testing';
 import { Scheme, SchemeSwitch } from '@orderflow/ui';
 
 function setup({ systemIsDark = false } = {}) {
-  vi.stubGlobal('matchMedia', () => ({ matches: systemIsDark }));
+  const system = Object.assign(new EventTarget(), { matches: systemIsDark });
+  vi.stubGlobal('matchMedia', () => system);
   const scheme = TestBed.inject(Scheme);
   return {
     scheme,
+    systemChangesTo: (matches: boolean) => {
+      system.dispatchEvent(Object.assign(new Event('change'), { matches }));
+    },
     applied: () => {
       TestBed.tick();
       return document.documentElement.dataset['scheme'];
@@ -28,6 +32,28 @@ describe('modo claro u oscuro', () => {
     [true, 'dark'],
   ])('sin elección usa el del equipo (oscuro: %s)', (systemIsDark, expected) => {
     expect(setup({ systemIsDark }).applied()).toBe(expected);
+  });
+
+  it('sigue el cambio del equipo sin recargar', () => {
+    const { applied, systemChangesTo } = setup();
+    expect(applied()).toBe('light');
+
+    systemChangesTo(true);
+
+    expect(applied()).toBe('dark');
+  });
+
+  it('con el almacenamiento bloqueado funciona, sin recordar la elección', () => {
+    const blocked = () => {
+      throw new DOMException('bloqueado', 'SecurityError');
+    };
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked, clear: vi.fn() });
+    const { scheme, applied } = setup();
+    expect(applied()).toBe('light');
+
+    scheme.use(true);
+
+    expect(applied()).toBe('dark');
   });
 
   it('el de la tienda manda sobre el del equipo', () => {
