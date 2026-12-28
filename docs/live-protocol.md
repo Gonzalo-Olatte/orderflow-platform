@@ -104,10 +104,11 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
   `aggregate_id` es la orden o, en los eventos de stock, el SKU.
 - `price_changed` sale de `ProductPriceChanged` y `stock_changed` de cualquiera de los tres eventos
   de stock. Los tres traen `on_hand`, `reserved` y `available` ya actualizados; solo cambia el dato
-  del movimiento: `change` en `StockAdjusted` y `quantity` en los otros dos. `available` es lo disponible para nuevas órdenes; el panel compara con la cantidad del carrito (la conoce él,
-  no el servidor) y avisa si ya no alcanza (spec de UI §5.2). Un cliente suscrito al stock y a un
-  carrito con ese SKU recibe el cambio dos veces: como `event` del canal `stock` y como
-  `stock_changed` del carrito.
+  del movimiento: `change` en `StockAdjusted` y `quantity` en los otros dos. `available` es lo
+  disponible para nuevas órdenes; el panel compara con la cantidad del carrito (la conoce él, no el
+  servidor) y avisa si ya no alcanza (spec de UI §5.2). Un cliente suscrito al stock y a un carrito
+  con ese SKU recibe el cambio dos veces: como `event` del canal `stock` y como `stock_changed` del
+  carrito.
 - Cada `event`, `price_changed` y `stock_changed` trae su `event_id`: el cliente guarda el último
   que recibió, de cualquier canal, y por cuál llegó (`order` o `stock` según el `channel` del
   `event`; `cart` en los avisos del carrito), para reanudar.
@@ -156,10 +157,9 @@ también. Sin `channel`, reenvía solo lo posterior a `event_id`.
    encola `resumed` seguido del **estado de lo que cambió**, en el orden en que se publicó:
    - de cada SKU (canal `stock` o carrito), solo el último aviso de cada tipo: el último
      `stock_changed` (o `event` en `stock`, sea ajuste, reserva o liberación) y el último
-     `price_changed`. Lo
-     intermedio ya no importa: el disponible y el precio vigentes son los del último. El
-     `old_price` de un `price_changed` reenviado es el del último cambio, no el que vio el
-     cliente: el panel compara el precio nuevo con el que tiene su carrito;
+     `price_changed`. Lo intermedio ya no importa: el disponible y el precio vigentes son los del
+     último. El `old_price` de un `price_changed` reenviado es el del último cambio, no el que vio
+     el cliente: el panel compara el precio nuevo con el que tiene su carrito;
    - de cada orden, todos sus eventos: son su línea de tiempo (una orden tiene a lo sumo unos 8).
 
    Si el último aviso de un SKU no se puede armar (al evento le falta un dato), se reenvía el
@@ -169,8 +169,7 @@ también. Sin `channel`, reenvía solo lo posterior a `event_id`.
 
    El canal `stock` es estado, no historial: el `event` reenviado trae el `available`, el
    `reserved` y el `on_hand` vigentes, pero su `change` o `quantity` es solo el del último
-   movimiento. Los
-   movimientos intermedios se leen por REST.
+   movimiento. Los movimientos intermedios se leen por REST.
 4. `resumed` dice si la reanudación fue completa:
    - `complete: true`: `replayed` mensajes siguen a `resumed` y el panel no necesita volver a leer
      nada por REST (salvo las órdenes de `failed`).
@@ -264,8 +263,9 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
   llega después de los siguientes), sin duplicados dentro de cada canal. Un aviso de producto
   (`price_changed`, `stock_changed` y los `event` del canal `stock`) nunca retrocede respecto del
   último que envió la instancia: uno con una `position` menor o igual que la del último enviado de
-  ese SKU y esa clase (precio o stock) se descarta: un ajuste viejo no pisa una reserva posterior. Si el viejo llega primero, o a una instancia recién arrancada, se
-  envía y el siguiente aviso (o releer por REST) lo corrige. Los eventos de una orden llegan todos
+  ese SKU y esa clase (precio o stock) se descarta: un ajuste viejo no pisa una reserva posterior.
+  Si el viejo llega primero, o a una instancia recién arrancada, se envía y el siguiente aviso (o
+  releer por REST) lo corrige. Los eventos de una orden llegan todos
   y el panel los ordena por `position`. Al reanudar recibe el estado de lo que cambió (el último
   aviso de cada tipo por SKU y todos los eventos de cada orden), no cada aviso intermedio.
 - Una reentrega o un nuevo anuncio de un evento que la instancia ya repartió no se entrega de
@@ -282,6 +282,8 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
 - `stock_changed` llega con cada cambio de stock del SKU, también cuando la orden de otra persona
   reserva o libera unidades (4.2.1). Es un aviso, no una reserva: entre el aviso y la compra
   alguien puede llevarse la unidad, y por eso el checkout revalida el stock con bloqueo.
+- El aviso no dice qué orden movió el stock: quien compra recibe también el de su propia reserva. El
+  panel no debe mostrarlo mientras compra.
 - El servidor no filtra: envía cada cambio, y el panel decide cuáles mostrar. En el carrito, solo
   cuando `available` queda por debajo de la cantidad que tiene (spec de UI §5.2). Un despacho no
   cambia `available` (esas unidades ya estaban reservadas), pero también llega.

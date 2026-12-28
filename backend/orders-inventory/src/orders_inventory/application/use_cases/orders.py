@@ -310,9 +310,10 @@ def _manual_reason(raw: str) -> CancelReason:
 def cancel_order(uow: UnitOfWork, command: CancelOrder) -> OrderView:
     """Cancela la orden desde PENDING_PAYMENT o AWAITING_DISPATCH y libera su reserva.
 
-    Registra ``OrderCancelled`` y, si la orden estaba pagada, ``RefundRequested``. En otro
-    estado (también si ya estaba cancelada) lanza ``InvalidOrderTransitionError`` sin cambios, y
-    con un pago en curso, ``PaymentInProgressError``.
+    Registra un ``StockReleased`` por producto, ``OrderCancelled`` y, si la orden estaba pagada,
+    ``RefundRequested``. En otro estado (también si ya estaba cancelada) lanza
+    ``InvalidOrderTransitionError`` sin cambios, y con un pago en curso,
+    ``PaymentInProgressError``.
     """
     order_id = OrderId.parse(command.order_id)
     reason = _manual_reason(command.reason)
@@ -330,9 +331,10 @@ def expire_unpaid_orders(
 ) -> tuple[str, ...]:
     """Vence hasta ``batch_size`` órdenes impagas y devuelve sus ids, en una transacción.
 
-    Cada una pasa a CANCELLED con motivo PAYMENT_EXPIRED, libera su reserva y registra
-    ``OrderCancelled``. Una orden con un pago en curso no vence: queda pagada o cancelada por su
-    resultado, o vence en una pasada posterior si el pago terminó sin cobrarse.
+    Cada una pasa a CANCELLED con motivo PAYMENT_EXPIRED, libera su reserva y registra un
+    ``StockReleased`` por producto y ``OrderCancelled``. Una orden con un pago en curso no vence:
+    queda pagada o cancelada por su resultado, o vence en una pasada posterior si el pago terminó
+    sin cobrarse.
     """
     now = clock()
     with uow:

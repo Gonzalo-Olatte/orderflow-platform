@@ -284,8 +284,10 @@ def test_a_cancelled_order_is_not_charged(uow, store, gateway, order_id, close):
 
 
 def test_a_rejected_payment_cancels_the_order_and_releases_stock(uow, store, gateway, order_id):
+    before = len(events(store))
     view = pay(uow, gateway, order_id, gateway.reject("tbk-no", order_id))
 
+    assert events(store)[before:] == ["StockReleased", "StockReleased", "OrderCancelled"]
     assert view.result == "REJECTED"
     assert (view.order.status, view.order.cancel_reason) == ("CANCELLED", "PAYMENT_REJECTED")
     assert stock(store, TSHIRT) == (5, 0)

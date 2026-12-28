@@ -137,11 +137,12 @@ audit-catalog.
   caído llega después de los que siguieron. Para que eso no haga retroceder al panel, un aviso de
   producto (precio y stock) nunca retrocede respecto del último que repartió esa instancia: la API
   descarta un aviso con una `position` menor o igual que la del último que repartió de esa clase
-  (precio o stock) y SKU, y no lo guarda en el historial, así que `resume` tampoco lo reenvía. Límites: la instancia
-  solo compara con lo que ella repartió. Si el aviso viejo llega antes que el nuevo, o a una
-  instancia recién arrancada, se reparte y el panel queda atrasado hasta el aviso siguiente o hasta
-  releer por REST (que no trae `position`, así que el panel no puede comparar por su cuenta). No se pierde información porque cada aviso trae
-  valores completos (el precio vigente, el disponible), no diferencias. Por SKU la `position` sí
+  (precio o stock) y SKU, y no lo guarda en el historial, así que `resume` tampoco lo reenvía.
+  Límites: la instancia solo compara con lo que ella repartió. Si el aviso viejo llega antes que el
+  nuevo, o a una instancia recién arrancada, se reparte y el panel queda atrasado hasta el aviso
+  siguiente o hasta releer por REST (que no trae `position`, así que el panel no puede comparar por
+  su cuenta). No se pierde información porque cada aviso trae valores completos (el precio vigente,
+  el disponible), no diferencias. Por SKU la `position` sí
   sigue el orden real, a diferencia del hecho 2: orders-inventory escribe cada cambio de un
   producto con su fila bloqueada (lo fija `test_outbox_position.py`). Los eventos de una orden no
   se descartan: son su línea de tiempo, y el panel los ordena por `position`.
@@ -180,8 +181,11 @@ por tipo, un ajuste atrasado pisaría el disponible que dejó una reserva poster
 
 **Consecuencias.**
 
-- El consumidor de audit-catalog se despliega antes que orders-inventory: uno anterior no conoce
-  los tipos nuevos y los aparta en `.dead`.
+- El consumidor y la API de audit-catalog se despliegan antes que orders-inventory. Un consumidor
+  anterior no conoce los tipos nuevos y los aparta en `.dead`; una API anterior los ignora, así que
+  no los reparte en vivo ni los guarda para `resume`.
+- Los eventos no nombran la orden que movió el stock. Quien compra recibe también el aviso de su
+  propia reserva, y el panel debe ignorarlo mientras compra.
 - Más eventos: uno por producto al reservar y otro al liberar. Una orden de un producto que vence
   sin pago pasa de 2 a 4. Los 10 000 eventos del historial cubren menos tiempo; pasado ese límite,
   el panel vuelve a leer por REST, como ya hacía. `LiveSettings.history` lo ajusta.

@@ -357,10 +357,10 @@ uv run --env-file ../../.env orders-inventory-expirer      # lo mismo, desde est
 ```
 
 Cada pasada toma las órdenes `PENDING_PAYMENT` con `pay_until` cumplido (`FOR UPDATE SKIP LOCKED`),
-las cancela con motivo `PAYMENT_EXPIRED`, libera su reserva y deja en el outbox un
-`StockReleased` por producto y `OrderCancelled`, todo en una transacción. Se pueden correr varios procesos a la vez: ninguno repite una orden. Si
-PostgreSQL no responde registra `orders.expiration.database_unavailable` y reintenta en la pasada
-siguiente.
+las cancela con motivo `PAYMENT_EXPIRED`, libera su reserva y deja en el outbox un `StockReleased`
+por producto y `OrderCancelled`, todo en una transacción. Se pueden correr varios procesos a la vez:
+ninguno repite una orden. Si PostgreSQL no responde registra
+`orders.expiration.database_unavailable` y reintenta en la pasada siguiente.
 
 | Variable                            | Por defecto | Uso                                             |
 |-------------------------------------|-------------|-------------------------------------------------|
@@ -763,7 +763,9 @@ Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatc
 
 Los tres traen cómo quedó el producto (`on_hand`, `reserved` y `available`), uno por producto de la
 orden, y salen en el mismo commit que el cambio. `StockReserved` y `StockReleased` no nombran la
-orden: sus unidades están en `OrderCreated` y `OrderCancelled`, con el mismo `correlation_id`.
+orden: sus unidades están en `OrderCreated` y `OrderCancelled`. El `correlation_id` es el de la
+petición o, al vencer, el de la pasada completa: si en ella vencen dos órdenes del mismo producto,
+no distingue a cuál corresponde cada `StockReleased`.
 
-audit-catalog aparta en `.dead` los tipos que no conoce: **su consumidor se despliega antes que la
-API y los procesos de este servicio**.
+El consumidor de audit-catalog aparta en `.dead` los tipos que no conoce y su API no los reparte en
+vivo: **los dos se despliegan antes que la API y los procesos de este servicio**.

@@ -148,12 +148,15 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
                     continue
                 if message["type"] == "stock_changed":
                     available.append(message["available"])
-                if message["type"] == "event" and message["order_id"] == order_id:
+                # OrderCreated puede llegar en vivo si se guardó justo al suscribirse: se salta.
+                if message["type"] == "event" and (
+                    message["event"]["event_type"] == "OrderCancelled"
+                ):
                     break
             # La liberación sale antes que la cancelación, en la misma transacción.
             assert available == [1]
             cancelled = message["event"]
-            assert cancelled["event_type"] == "OrderCancelled"
+            assert message["order_id"] == order_id
             assert cancelled["payload"]["reason"] == "PAYMENT_EXPIRED"
             # Venció recién cuando pasó el plazo que la API entregó para la cuenta regresiva.
             assert datetime.fromisoformat(cancelled["occurred_at"]) >= datetime.fromisoformat(

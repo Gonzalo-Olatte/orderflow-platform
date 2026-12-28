@@ -76,8 +76,9 @@ def expiration_settings(environ: Mapping[str, str] | None = None) -> ExpirationS
 
 
 def expire_once(new_uow: Callable[[], UnitOfWork], batch_size: int) -> int:
-    """Una pasada con su propio ``correlation_id``: lo llevan sus logs y los
-    ``OrderCancelled`` que deja en el outbox, así se sigue qué pasada venció cada orden."""
+    """Una pasada con su propio ``correlation_id``: lo llevan sus logs y los eventos que deja en
+    el outbox (``StockReleased`` y ``OrderCancelled``), así se sigue qué pasada venció cada
+    orden."""
     run_id = str(uuid.uuid4())
     token = bind_request_id(run_id)
     try:
