@@ -177,3 +177,29 @@ pre {
 .summary strong {
   font-size: 40px;
 }
+
+@media (width < 600px) {
+  .timeline {
+    flex-basis: 100%;
+    padding: 16px 14px 4px;
+  }
+
+  li {
+    gap: 12px;
+  }
+
+  .mark {
+    width: 36px;
+    height: 36px;
+  }
+
+  .body .between {
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+
+  .body h2,
+  .when {
+    font-size: 22px;
+  }
+}

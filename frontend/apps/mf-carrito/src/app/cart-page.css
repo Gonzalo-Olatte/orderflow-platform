@@ -110,9 +110,28 @@ aside {
   text-align: center;
 }
 
-@media (width < 620px) {
+@media (width < 600px) {
+  .item {
+    flex-wrap: nowrap;
+  }
+
   .photo {
-    flex-basis: 100%;
-    max-width: none;
+    flex: 0 0 104px;
+    min-height: 0;
+  }
+
+  .body {
+    min-width: 0;
+    padding: 12px;
+  }
+
+  .body .between {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .controls {
+    margin: auto -12px 0;
+    padding: 12px 12px 0;
   }
 }

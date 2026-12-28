@@ -1,6 +1,6 @@
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 20px;
 }
 
@@ -207,4 +207,92 @@ dt {
 
 dd {
   font-weight: 600;
+}
+
+@media (width < 1100px) {
+  .manifest {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .manifest .first {
+    flex-flow: row wrap;
+    grid-column: 1 / -1;
+    align-items: center;
+  }
+
+  .manifest .first b {
+    flex: 1;
+  }
+
+  .manifest strong {
+    font-size: 60px;
+  }
+}
+
+/* Celular: la foto pasa al costado y el código de barras queda en la ficha. */
+@media (width < 600px) {
+  .grid {
+    gap: 12px;
+  }
+
+  .product {
+    display: grid;
+    grid-template-columns: 116px minmax(0, 1fr);
+  }
+
+  .photo {
+    aspect-ratio: auto;
+    border-right: 2px solid var(--line);
+    border-bottom: 0;
+  }
+
+  .over {
+    right: 6px;
+    bottom: 6px;
+    left: 6px;
+    justify-content: center;
+    width: auto;
+    padding: 4px;
+    font-size: 11px;
+  }
+
+  .body {
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .body .between {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .body of-barcode {
+    display: none;
+  }
+
+  .count {
+    margin: 0 -12px;
+    padding: 10px 12px 0;
+  }
+
+  .count strong {
+    font-size: 40px;
+  }
+
+  .manifest {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .manifest strong {
+    font-size: 48px;
+  }
+
+  .sheet {
+    gap: 16px;
+  }
+
+  .sheet-photo {
+    height: 190px;
+    min-height: 0;
+  }
 }

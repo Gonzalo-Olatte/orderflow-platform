@@ -96,6 +96,19 @@ const ROLES: Readonly<Record<string, readonly Permission[]>> = {
       font-size: 13px;
       font-weight: 600;
     }
+
+    @media (width < 1100px) {
+      :host {
+        left: 108px;
+      }
+    }
+
+    @media (width < 600px) {
+      :host {
+        position: static;
+        margin: 0 14px 90px;
+      }
+    }
   `,
 })
 export class ReviewBar {
