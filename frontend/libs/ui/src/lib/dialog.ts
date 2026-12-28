@@ -10,7 +10,8 @@ import {
 } from '@angular/core';
 
 /**
- * Diálogo modal. Se crea abierto; Escape emite `closed` y la vista lo quita. Al quitarlo, el foco
+ * Diálogo modal. Se crea abierto; Escape, o el navegador al cerrarlo por su cuenta, emite `closed`, y
+ * la vista lo quita. Al quitarlo, el foco
  * vuelve a donde estaba.
  */
 @Component({
@@ -18,7 +19,7 @@ import {
   template: `
     <dialog
       [class.wide]="wide()"
-      (cancel)="$event.preventDefault(); closed.emit()"
+      (cancel)="cancel($event)"
       (close)="closed.emit()"
       [attr.aria-label]="heading()"
     >
@@ -69,5 +70,12 @@ export class Dialog {
       // El foco va al primer botón; en el celular eso deja el título fuera de la vista.
       dialog.scrollTop = 0;
     });
+  }
+
+  /** Tras varios Escape el navegador ya no deja cancelarlo y lo cierra: ahí avisa `close`. */
+  protected cancel(event: Event): void {
+    if (!event.cancelable) return;
+    event.preventDefault();
+    this.closed.emit();
   }
 }

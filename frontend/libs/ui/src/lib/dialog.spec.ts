@@ -32,6 +32,7 @@ describe('Dialog', () => {
     expect(escape.defaultPrevented).toBe(true);
 
     // Tras varios Escape seguidos el navegador lo cierra igual: la vista también se entera.
+    dialog?.dispatchEvent(new Event('cancel'));
     dialog?.dispatchEvent(new Event('close'));
     expect(closed).toHaveBeenCalledTimes(2);
 

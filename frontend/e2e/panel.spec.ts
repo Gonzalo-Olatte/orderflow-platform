@@ -89,17 +89,19 @@ test('la barra muestra la tienda y la conexión, y recuerda el modo elegido', as
   await bar.getByRole('button', { name: 'Oscuro' }).click();
   await page.keyboard.press('Escape');
   await expect(bar.getByRole('button', { name: 'Oscuro' })).toBeHidden();
+  await expect(bar.getByRole('button', { name: 'Mi cuenta' })).toBeFocused();
 
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(23, 18, 13)');
 });
 
-for (const width of [320, 390, 768, 1366]) {
+for (const width of [320, 390, 600, 768, 1366, 1920]) {
   test(`la barra cabe en una ventana de ${String(width)} px`, async ({ page }) => {
     await useBrand(page, { display_name: 'Supercalifragilisticoespialidoso y Compañía Limitada' });
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/');
+    await expect(page.getByRole('img', { name: /Logo de Supercali/ })).toBeVisible();
     await page.getByRole('button', { name: 'Mi cuenta' }).click();
     await expect(page.getByRole('heading', { name: 'Mis datos' })).toBeInViewport({ ratio: 1 });
     const account = await page.getByRole('button', { name: 'Mi cuenta' }).boundingBox();
@@ -139,17 +141,12 @@ function lowContrast() {
       element.checkVisibility() &&
       [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent?.trim()),
   );
-  return {
-    checked: texts.length,
-    low: texts.flatMap((element) => {
-      const pair = [
-        luminance(rgba(getComputedStyle(element).color)),
-        luminance(background(element)),
-      ];
-      const ratio = (Math.max(...pair) + 0.05) / (Math.min(...pair) + 0.05);
-      return ratio < 4.5 ? [`${element.textContent.trim()}: ${ratio.toFixed(2)}`] : [];
-    }),
-  };
+  if (texts.length === 0) throw new Error('No hay textos que medir');
+  return texts.flatMap((element) => {
+    const pair = [luminance(rgba(getComputedStyle(element).color)), luminance(background(element))];
+    const ratio = (Math.max(...pair) + 0.05) / (Math.min(...pair) + 0.05);
+    return ratio < 4.5 ? [`${element.textContent.trim()}: ${ratio.toFixed(2)}`] : [];
+  });
 }
 
 for (const scheme of ['light', 'dark']) {
@@ -162,15 +159,21 @@ for (const scheme of ['light', 'dark']) {
   ]) {
     test(`los textos cumplen AA con la marca ${String(primary)} en ${scheme}`, async ({ page }) => {
       await useBrand(page, { scheme, colors: { primary, on_primary } });
-      await page.goto('/no-existe');
-      await expect(page.getByRole('img', { name: 'Logo de Tienda Puerto' })).toBeVisible();
-      await page.getByRole('button', { name: 'Mi cuenta' }).click();
-      await expect(page.locator('html')).toHaveAttribute('data-scheme', scheme);
+      for (const path of ['/no-existe', '/catalogo']) {
+        await page.goto(path);
+        await expect(page.getByRole('img', { name: 'Logo de Tienda Puerto' })).toBeVisible();
+        await expect(heading(page)).toBeVisible();
+        await page.getByRole('button', { name: 'Mi cuenta' }).click();
+        await expect(page.locator('html')).toHaveAttribute('data-scheme', scheme);
+        await expect(page.getByRole('heading', { name: 'Mis datos' })).toBeVisible();
 
-      const { checked, low } = await page.evaluate(lowContrast);
-
-      expect(checked).toBeGreaterThan(12);
-      expect(low).toEqual([]);
+        expect(await page.evaluate(lowContrast)).toEqual([]);
+      }
+      // Sobre un fondo transparente, un filtro cambiaría el texto y no lo que tiene detrás.
+      await page.keyboard.press('Escape');
+      const live = page.getByRole('banner').getByRole('button', { name: 'En vivo' });
+      await live.hover();
+      await expect(live).toHaveCSS('filter', 'none');
     });
   }
 }

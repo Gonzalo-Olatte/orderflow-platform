@@ -65,7 +65,7 @@ nunca un color escrito a mano: así funciona en claro, en oscuro y con el color 
 | `of-product-card`                    | Producto como etiqueta: foto, precio, código de barras y stock |
 | `of-badge`                           | Estado con color, texto e ícono                                |
 | `of-barcode`                         | Código de barras Code 39 del SKU                               |
-| `of-dialog`                          | Diálogo modal; Escape emite `closed`                           |
+| `of-dialog`                          | Diálogo modal; al cerrarse emite `closed` y devuelve el foco   |
 | `of-state-message`, clase `skeleton` | Vista vacía o con error, y carga                               |
 | `of-scheme-switch`                   | Claro u oscuro; `Scheme` guarda la elección                    |
 | `of-icon`, `of-product-photo`        | Íconos y fotos                                                 |
