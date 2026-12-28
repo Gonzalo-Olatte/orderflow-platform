@@ -88,7 +88,8 @@ RabbitMQ vuelve a entregar el mensaje y el índice único evita el segundo regis
 
 Cada documento guarda el sobre del evento (`event_id`, `event_type`, `event_version`,
 `aggregate_id`, `occurred_at`, `position`, `payload`), su `correlation_id`, `recorded_at` y
-`order_id`, que es `null` en los eventos de producto (`StockAdjusted`, `ProductPriceChanged`).
+`order_id`, que es `null` en los eventos de producto (`StockAdjusted`, `StockReserved`,
+`StockReleased` y `ProductPriceChanged`).
 MongoDB guarda los instantes con precisión de milisegundos. Al arrancar, el consumidor crea los
 índices `uq_events_event_id` (único) y `ix_events_order_id_position`.
 
@@ -262,8 +263,8 @@ producto no aparecen. Cada evento trae `event_id`, `event_type`, `event_version`
 
 ```json
 {"order_id": "5f877441-…", "events": [
-  {"position": 49, "event_type": "OrderCancelled", "occurred_at": "2026-12-16T12:31:08.979000Z", "...": "..."},
-  {"position": 50, "event_type": "RefundRequested", "occurred_at": "2026-12-16T12:31:08.979000Z", "...": "..."}
+  {"position": 51, "event_type": "OrderCancelled", "occurred_at": "2026-12-16T12:31:08.979000Z", "...": "..."},
+  {"position": 52, "event_type": "RefundRequested", "occurred_at": "2026-12-16T12:31:08.979000Z", "...": "..."}
 ]}
 ```
 
@@ -355,7 +356,8 @@ function Show-Timeline($id) {
 ```
 
 1. **Cancelar una orden pagada.** En el ejemplo, `OrderCancelled` y `RefundRequested` quedaron con
-   el mismo `occurred_at` y salen en orden de `position`.
+   el mismo `occurred_at` y salen en orden de `position`. Las posiciones que faltan son eventos del
+   producto, que no forman parte de la línea de tiempo: `StockReserved` (47) y `StockReleased` (50).
 
    ```powershell
    $cancelled = New-PaidOrder "CAP-004"
@@ -368,14 +370,14 @@ function Show-Timeline($id) {
    ```text
    position event_type      occurred_at
    -------- ----------      -----------
-         47 OrderCreated    2026-12-16T12:31:08.862000Z
-         48 OrderPaid       2026-12-16T12:31:08.955000Z
-         49 OrderCancelled  2026-12-16T12:31:08.979000Z
-         50 RefundRequested 2026-12-16T12:31:08.979000Z
+         48 OrderCreated    2026-12-16T12:31:08.862000Z
+         49 OrderPaid       2026-12-16T12:31:08.955000Z
+         51 OrderCancelled  2026-12-16T12:31:08.979000Z
+         52 RefundRequested 2026-12-16T12:31:08.979000Z
    ```
 
-2. **Despachar, entregar, retractar y recibir la devolución.** Las posiciones que faltan (53 y 57 en el ejemplo) son
-   `StockAdjusted` del producto, que no forman parte de la línea de tiempo.
+2. **Despachar, entregar, retractar y recibir la devolución.** Aquí faltan
+   `StockReserved` (53) y los `StockAdjusted` del despacho y del reingreso (56 y 60).
 
    ```powershell
    $returned = New-PaidOrder "BAG-005"
@@ -391,13 +393,13 @@ function Show-Timeline($id) {
    ```text
    position event_type      occurred_at
    -------- ----------      -----------
-         51 OrderCreated    2026-12-16T12:31:24.623000Z
-         52 OrderPaid       2026-12-16T12:31:24.688000Z
-         54 OrderDispatched 2026-12-16T12:31:24.707000Z
-         55 OrderDelivered  2026-12-16T12:31:24.724000Z
-         56 OrderRetracted  2026-12-16T12:31:24.738000Z
-         58 OrderReturned   2026-12-16T12:31:24.752000Z
-         59 RefundRequested 2026-12-16T12:31:24.752000Z
+         54 OrderCreated    2026-12-16T12:31:24.623000Z
+         55 OrderPaid       2026-12-16T12:31:24.688000Z
+         57 OrderDispatched 2026-12-16T12:31:24.707000Z
+         58 OrderDelivered  2026-12-16T12:31:24.724000Z
+         59 OrderRetracted  2026-12-16T12:31:24.738000Z
+         61 OrderReturned   2026-12-16T12:31:24.752000Z
+         62 RefundRequested 2026-12-16T12:31:24.752000Z
    ```
 
 3. **Orden sin eventos:** 404.
@@ -668,7 +670,7 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   (evento desconocido, RabbitMQ caído o perdido después de él, o son más), responde
   `complete: false` y el panel vuelve a leer por REST. El cliente informa también
   el canal por el que recibió su último evento, para no perder el aviso del carrito de un
-  `StockAdjusted` cortado entre sus dos entregas.
+  evento de stock cortado entre sus dos entregas.
 - **Capas.** `application/live.py` decide a qué canales va cada evento, reparte entre los
   suscriptores y calcula lo que se perdió un cliente (`LiveHub`, `RecentEvents`, sin dependencias
   de infraestructura). `infrastructure/live/` tiene el
@@ -785,8 +787,9 @@ cliente lento y reintentos de la lectura), `tests/integration/test_live.py` y
 caído a través de un proxy TCP; tres instancias en procesos separados con reanudación de una a
 otra; avisos que llegan solo a los carritos con ese SKU; la cola de auditoría con una copia de cada
 evento) y, de punta a punta, `e2e/tests/test_live_updates.py` (cambio de precio y ajuste de stock
-por la API de orders-inventory y una orden que vence sin pago: `OrderCancelled` con
-`PAYMENT_EXPIRED` llega por el canal de la orden).
+por la API de orders-inventory, y una orden que reserva la última unidad y vence sin pago: el
+carrito recibe el disponible en 0 y de vuelta en 1, y `OrderCancelled` con `PAYMENT_EXPIRED` llega
+por el canal de la orden).
 
 ## Calidad
 

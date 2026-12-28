@@ -10,7 +10,12 @@ from orders_inventory.domain.errors import (
     InvalidQuantityError,
     InvalidStockOperationError,
 )
-from orders_inventory.domain.events import ProductPriceChanged, StockAdjusted
+from orders_inventory.domain.events import (
+    ProductPriceChanged,
+    StockAdjusted,
+    StockReleased,
+    StockReserved,
+)
 from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Money, Quantity, Sku, has_control_characters
 
@@ -90,9 +95,9 @@ class Product(AggregateRoot):
 
     Toda modificación de stock pasa por este agregado para que las reglas
     (nunca negativo, no reservar más de lo disponible) se apliquen en un solo lugar.
-    Todo cambio de existencias (``on_hand``) registra un evento ``StockAdjusted``: ingreso,
-    retiro y despacho de una reserva. Las reservas y liberaciones no cambian ``on_hand`` y
-    quedan reflejadas en los eventos de la orden. Un cambio de precio registra
+    Todo cambio de stock registra un evento con el disponible resultante: ``StockAdjusted`` si
+    cambian las existencias (ingreso, retiro y despacho de una reserva), ``StockReserved`` y
+    ``StockReleased`` si solo cambia lo reservado. Un cambio de precio registra
     ``ProductPriceChanged``.
 
     El constructor reconstruye un producto existente; ``Product.create`` da de alta uno nuevo y
@@ -195,9 +200,27 @@ class Product(AggregateRoot):
 
     def reserve(self, quantity: Quantity) -> None:
         self._stock = self._stock.reserve(quantity)
+        self._record(
+            StockReserved(
+                sku=self._sku.value,
+                quantity=quantity.value,
+                on_hand=self._stock.on_hand.value,
+                reserved=self._stock.reserved.value,
+                available=self._stock.available.value,
+            )
+        )
 
     def release(self, quantity: Quantity) -> None:
         self._stock = self._stock.release(quantity)
+        self._record(
+            StockReleased(
+                sku=self._sku.value,
+                quantity=quantity.value,
+                on_hand=self._stock.on_hand.value,
+                reserved=self._stock.reserved.value,
+                available=self._stock.available.value,
+            )
+        )
 
     def consume_reservation(self, quantity: Quantity) -> None:
         self._stock = self._stock.consume(quantity)

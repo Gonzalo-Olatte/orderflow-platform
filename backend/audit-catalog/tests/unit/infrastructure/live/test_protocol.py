@@ -358,12 +358,19 @@ def test_a_price_change_becomes_a_cart_notice_with_both_prices():
     }
 
 
-def test_a_stock_adjustment_becomes_a_cart_notice_with_the_available_units():
-    adjusted = product_event(
-        "StockAdjusted",
-        {"sku": "TSH-001", "change": -3, "on_hand": 5, "reserved": 3, "available": 2},
+@pytest.mark.parametrize(
+    ("event_type", "moved"),
+    [
+        ("StockAdjusted", {"change": -3}),
+        ("StockReserved", {"quantity": 3}),
+        ("StockReleased", {"quantity": 3}),
+    ],
+)
+def test_a_stock_event_becomes_a_cart_notice_with_the_available_units(event_type, moved):
+    changed = product_event(
+        event_type, {"sku": "TSH-001", **moved, "on_hand": 5, "reserved": 3, "available": 2}
     )
-    assert json.loads(protocol.cart_message(Channel.of_product("TSH-001"), adjusted)) == {
+    assert json.loads(protocol.cart_message(Channel.of_product("TSH-001"), changed)) == {
         "type": "stock_changed",
         "sku": "TSH-001",
         "event_id": str(uuid.UUID(int=7)),
@@ -379,6 +386,8 @@ def test_a_stock_adjustment_becomes_a_cart_notice_with_the_available_units():
         ("StockAdjusted", {}),
         ("StockAdjusted", {"available": "2"}),
         ("StockAdjusted", {"available": True}),
+        ("StockReserved", {}),
+        ("StockReleased", {}),
         ("ProductPriceChanged", {"old_price": "1", "new_price": "2"}),
         (
             "ProductPriceChanged",

@@ -1,7 +1,7 @@
 """Actualizaciones en vivo: a qué canales pertenece cada evento, quién lo recibe y qué se perdió.
 
 Hay tres clases de canal: el de una orden (sus eventos de ``ORDER_EVENTS``), el de stock (los
-``StockAdjusted`` de todos los productos) y el de un producto (su ``StockAdjusted`` y su
+``STOCK_EVENTS`` de todos los productos) y el de un producto (sus ``STOCK_EVENTS`` y su
 ``ProductPriceChanged``). Un cliente sigue los productos de su carrito con una sola suscripción,
 ``Subscription.cart``, que abarca un canal por SKU.
 
@@ -11,12 +11,12 @@ que se reconecta recupera lo que se perdió (``LiveHub.missed``). Todo ocurre en
 eventos, así que no necesita bloqueos.
 
 Los avisos de un producto (precio y stock) nunca retroceden respecto del último que repartió esta
-instancia: si llega uno con una ``position`` menor que la del último de ese tipo y SKU, se descarta
-(3.8.1). Pasa
-cuando MongoDB se cae y los reintentos del consumidor guardan, y anuncian, en otro orden. Por SKU
-la ``position`` sí sigue el orden real: orders-inventory escribe cada cambio de un producto con su
-fila bloqueada. Los eventos de una orden no se descartan nunca: son su línea de tiempo y el panel
-los ordena por ``position``.
+instancia: si llega uno con una ``position`` menor que la del último de esa clase (``notice_kind``)
+y SKU, se descarta (3.8.1). Los eventos de stock son una sola clase: un ajuste viejo no puede
+pisar el disponible que dejó una reserva posterior. Pasa cuando MongoDB se cae y los reintentos
+del consumidor guardan, y anuncian, en otro orden. Por SKU la ``position`` sí sigue el orden
+real: orders-inventory escribe cada cambio de un producto con su fila bloqueada. Los eventos de
+una orden no se descartan nunca: son su línea de tiempo y el panel los ordena por ``position``.
 """
 
 import contextlib
@@ -32,9 +32,7 @@ from audit_catalog.application.ports import OrderEventReader
 from audit_catalog.application.use_case_logging import logged_use_case
 from audit_catalog.domain.catalog import Sku
 from audit_catalog.domain.errors import DomainError, OrderTimelineNotFoundError
-from audit_catalog.domain.events import AuditEvent, canonical_order_id
-
-STOCK_EVENTS = frozenset({"StockAdjusted"})
+from audit_catalog.domain.events import STOCK_EVENTS, AuditEvent, canonical_order_id
 
 
 class ChannelKind(StrEnum):
@@ -66,8 +64,8 @@ STOCK = Channel(ChannelKind.STOCK)
 
 
 def channels_of(event: AuditEvent) -> tuple[Channel, ...]:
-    """Los canales a los que va el evento: ninguno, uno o, en ``StockAdjusted``, el de stock y
-    el de su producto."""
+    """Los canales a los que va el evento: ninguno, uno o, en los de stock, el de stock y el de
+    su producto."""
     if event.order_id is not None:
         return (Channel.of_order(event.order_id),)
     # Los demás eventos son de un producto (``PRODUCT_EVENTS`` del dominio).
@@ -76,6 +74,15 @@ def channels_of(event: AuditEvent) -> tuple[Channel, ...]:
     with contextlib.suppress(DomainError):
         channels.append(Channel.of_product(event.aggregate_id))
     return tuple(channels)
+
+
+def notice_kind(event: AuditEvent) -> str:
+    """De qué avisa un evento de producto: ``stock`` o, si no es de stock, su propio tipo.
+
+    Dos eventos de la misma clase y SKU informan el mismo dato (el disponible, el precio): el más
+    nuevo reemplaza al anterior aunque sean de tipos distintos.
+    """
+    return "stock" if event.event_type in STOCK_EVENTS else event.event_type
 
 
 class SubscriptionKind(StrEnum):
@@ -215,7 +222,7 @@ class LiveHub:
         self._subscribers: dict[Channel, set[Subscriber]] = {}
         self.recent = RecentEvents(history)
         self._reading = False
-        # Última ``position`` repartida por (tipo, SKU) de los avisos de producto. Sobrevive a los
+        # Última ``position`` repartida por (clase, SKU) de los avisos de producto. Sobrevive a los
         # cortes: una posición vieja sigue siendo vieja después de reconectar.
         self._latest_position: dict[tuple[str, str], int] = {}
 
@@ -257,7 +264,8 @@ class LiveHub:
         """Lo recuerda y lo entrega a los suscriptores de sus canales; devuelve cuántas entregas
         hizo (un cliente suscrito a dos de sus canales lo recibe por cada uno). Una reentrega de
         un evento que ya repartió no se entrega de nuevo, ni un aviso de producto más viejo que el
-        último repartido de su tipo y SKU (no entra al historial: ``resume`` tampoco lo reenvía)."""
+        último repartido de su clase y SKU (no entra al historial: ``resume`` tampoco lo reenvía).
+        """
         if self._is_stale(event) or not self.recent.append(event):
             return 0
         delivered = 0
@@ -271,13 +279,13 @@ class LiveHub:
 
     def _is_stale(self, event: AuditEvent) -> bool:
         """Si es un aviso de producto con una ``position`` que no supera la del último repartido de
-        su tipo y SKU; si no, anota su ``position`` como la última."""
+        su clase y SKU; si no, anota su ``position`` como la última."""
         if event.order_id is not None or event.position is None:
             return False
         sku = event.aggregate_id
         with contextlib.suppress(DomainError):
             sku = Sku(sku).value  # la misma forma que el canal del producto
-        key = (event.event_type, sku)
+        key = (notice_kind(event), sku)
         latest = self._latest_position.get(key)
         # Igual también: la position es única, así que es el mismo evento anunciado otra vez.
         if latest is not None and event.position <= latest:
@@ -294,7 +302,7 @@ class LiveHub:
         """Lo que recibió esta instancia después de ``after`` en esos canales, en orden.
 
         ``received_on`` es la clase de canal por la que el cliente recibió ``after``: un
-        ``StockAdjusted`` sale primero por el canal de stock y después por el de su producto, y
+        evento de stock sale primero por el canal de stock y después por el de su producto, y
         si la conexión se cortó entre las dos entregas, la segunda también se perdió.
 
         ``ResumeUnavailableError`` si no está leyendo su cola o si no conserva ``after``. El tope
@@ -320,8 +328,8 @@ class LiveHub:
 
 def replay_key(channel: Channel, event: AuditEvent) -> tuple[Channel, str, str] | None:
     """Qué entrega reemplaza a cuál al reanudar: en el stock y en los productos solo importa el
-    último evento de cada tipo por SKU y canal (el último precio, el último disponible); los
+    último evento de cada clase por SKU y canal (el último precio, el último disponible); los
     eventos de una orden son su línea de tiempo y se reenvían todos (``None``)."""
     if channel.kind is ChannelKind.ORDER:
         return None
-    return (channel, event.event_type, event.aggregate_id)
+    return (channel, notice_kind(event), event.aggregate_id)

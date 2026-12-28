@@ -58,6 +58,8 @@ POLICY = OrderPolicy(payment_window=timedelta(minutes=20))
 SANTIAGO = OrderPolicy(retract_days=10, legal_timezone=ZoneInfo("America/Santiago"))
 TSHIRT, MUG = Sku("TSH-001"), Sku("MUG-002")
 MISSING = "00000000-0000-0000-0000-000000000000"
+PLACED = ["StockReserved", "StockReserved", "OrderCreated"]
+"""Lo que publica crear la orden de ``order_id``: sus dos productos reservados y la orden."""
 
 
 def at(moment: datetime):
@@ -166,7 +168,7 @@ def test_starting_a_payment_creates_a_transaction_for_the_total(uow, store, gate
         "tbk-1": PaymentTransaction("tbk-1", order_id, Decimal("24970"), "CLP", NOW)
     }
     assert get_order(uow, order_id).status == "PENDING_PAYMENT"
-    assert events(store) == ["OrderCreated"]
+    assert events(store) == PLACED
 
 
 def test_the_transaction_can_end_before_the_term_of_the_order(uow, gateway, order_id):
@@ -208,7 +210,7 @@ def test_an_approved_payment_on_time_pays_the_order(uow, store, gateway, order_i
     assert store.payments["WP-1"] == PaymentRecord(
         "WP-1", order_id, Decimal("24970"), "CLP", PaymentResult.ACCEPTED, NOW
     )
-    assert events(store) == ["OrderCreated", "OrderPaid"]
+    assert events(store) == [*PLACED, "OrderPaid"]
     assert stock(store, TSHIRT) == (5, 2)
     assert gateway.committed == ["tbk-ok"]
     assert registered_ref(store, "tbk-ok") == "WP-1"
@@ -224,7 +226,7 @@ def test_the_same_confirmation_again_changes_nothing(uow, store, gateway, order_
     assert again == first
     assert uow.commits == commits
     assert gateway.committed == ["tbk-ok"]  # ni siquiera se le pregunta a la pasarela
-    assert events(store) == ["OrderCreated", "OrderPaid"]
+    assert events(store) == [*PLACED, "OrderPaid"]
     assert list(store.payments) == ["ref-tbk-ok"]
 
 
@@ -323,7 +325,7 @@ def test_a_gateway_that_answers_for_another_order_is_a_conflict(uow, store, gate
 
     assert get_order(uow, order_id).status == "PENDING_PAYMENT"
     assert store.payments == {}
-    assert events(store) == ["OrderCreated"]
+    assert events(store) == PLACED
 
 
 def test_a_gateway_that_charges_another_amount_is_a_conflict(uow, store, gateway, order_id):
@@ -338,7 +340,7 @@ def test_a_gateway_that_charges_another_amount_is_a_conflict(uow, store, gateway
 
     assert in_progress(uow) == [token]
     assert store.payments == {}
-    assert events(store) == ["OrderCreated"]
+    assert events(store) == PLACED
 
 
 def test_a_rejection_that_charged_is_a_failure_of_the_gateway(
@@ -502,7 +504,7 @@ def test_a_payment_halfway_is_finished_once_even_after_the_deadline(
     # El cliente vuelve después: recibe lo registrado, sin otro pago.
     assert pay(uow, gateway, order_id, halfway) == view
     assert reconcile(uow, gateway, halfway) == view
-    assert events(store) == ["OrderCreated", "OrderPaid"]
+    assert events(store) == [*PLACED, "OrderPaid"]
 
 
 def test_a_payment_that_was_not_charged_releases_the_order(uow, store, gateway, order_id, halfway):

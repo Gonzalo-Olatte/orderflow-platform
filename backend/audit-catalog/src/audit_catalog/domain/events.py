@@ -33,7 +33,9 @@ ORDER_EVENTS = frozenset(
         "RefundRequested",
     }
 )
-PRODUCT_EVENTS = frozenset({"StockAdjusted", "ProductPriceChanged"})
+STOCK_EVENTS = frozenset({"StockAdjusted", "StockReserved", "StockReleased"})
+"""Los de ``PRODUCT_EVENTS`` que cambian el stock; todos traen el ``available`` resultante."""
+PRODUCT_EVENTS = STOCK_EVENTS | {"ProductPriceChanged"}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

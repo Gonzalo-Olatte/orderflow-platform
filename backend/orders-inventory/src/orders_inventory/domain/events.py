@@ -124,8 +124,38 @@ class RefundRequested(DomainEvent):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class StockAdjusted(DomainEvent):
+    """Cambiaron las existencias de la bodega (``on_hand``): ingreso, retiro, despacho o
+    devolución. ``change`` es la diferencia; lo demás, cómo quedó el stock."""
+
     sku: str
     change: int
+    on_hand: int
+    reserved: int
+    available: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StockReserved(DomainEvent):
+    """Una orden apartó ``quantity`` unidades: baja lo disponible, no las existencias.
+
+    ``on_hand``, ``reserved`` y ``available`` son cómo quedó el stock. El evento es del producto y
+    no nombra la orden: sus unidades ya están en ``OrderCreated``.
+    """
+
+    sku: str
+    quantity: int
+    on_hand: int
+    reserved: int
+    available: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StockReleased(DomainEvent):
+    """Una orden cancelada (también por pago rechazado o vencido) devolvió ``quantity`` unidades
+    apartadas: sube lo disponible, no las existencias. Mismos campos que ``StockReserved``."""
+
+    sku: str
+    quantity: int
     on_hand: int
     reserved: int
     available: int

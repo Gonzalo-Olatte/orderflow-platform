@@ -4,6 +4,8 @@ Un cliente WebSocket real conectado a ``/ws`` de audit-catalog recibe lo que hac
 por su API y su job de vencimiento, a través del outbox, el relay y RabbitMQ:
 
 - ``price_changed`` y ``stock_changed`` de un SKU de su carrito (y nada de otro SKU).
+- ``stock_changed`` cuando la orden de otro cliente reserva la última unidad y cuando, al vencer,
+  la libera (4.2.1).
 - ``OrderCancelled`` con motivo ``PAYMENT_EXPIRED`` por el canal de la orden cuando vence sin pago,
   y ``seconds_left`` de la orden por REST (el plazo al crearla; ``null`` una vez cancelada).
 
@@ -129,8 +131,12 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
             order_id, pay_until = created.body["order_id"], created.body["pay_until"]
             # El servidor dice cuánto falta (ventana de 1 minuto): el panel cuenta desde aquí.
             assert 0 < created.body["seconds_left"] <= 60
+            # La orden reservó la última unidad: el carrito se entera sin esperar al checkout.
+            reserved = until(ws, lambda m: m["type"] == "stock_changed")[-1]
+            assert (reserved["sku"], reserved["available"]) == (in_cart, 0)
             subscribe_order(ws, order_id)
 
+            available: list[int] = []
             deadline = time.monotonic() + EXPIRY_SECONDS
             while True:
                 assert time.monotonic() < deadline, stack.diagnostics()
@@ -140,8 +146,12 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
                     # Como el panel: un ping cada 15 s mantiene viva la conexión (cierra a los 90).
                     ws.send(json.dumps({"type": "ping"}))
                     continue
+                if message["type"] == "stock_changed":
+                    available.append(message["available"])
                 if message["type"] == "event" and message["order_id"] == order_id:
                     break
+            # La liberación sale antes que la cancelación, en la misma transacción.
+            assert available == [1]
             cancelled = message["event"]
             assert cancelled["event_type"] == "OrderCancelled"
             assert cancelled["payload"]["reason"] == "PAYMENT_EXPIRED"

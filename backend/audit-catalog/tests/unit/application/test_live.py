@@ -58,8 +58,9 @@ def test_order_events_go_to_the_channel_of_their_order():
     assert channels_of(event("OrderCancelled")) == (Channel(ChannelKind.ORDER, ORDER),)
 
 
-def test_stock_adjustments_go_to_the_stock_channel_and_to_their_product():
-    assert channels_of(event("StockAdjusted", "TSH-001")) == (
+@pytest.mark.parametrize("event_type", ["StockAdjusted", "StockReserved", "StockReleased"])
+def test_stock_events_go_to_the_stock_channel_and_to_their_product(event_type):
+    assert channels_of(event(event_type, "TSH-001")) == (
         STOCK,
         Channel(ChannelKind.PRODUCT, sku="TSH-001"),
     )
@@ -373,14 +374,17 @@ def test_replay_keeps_every_order_event_and_only_the_last_of_each_type_per_produ
     adjusted, price = event("StockAdjusted", "TSH-001"), event("ProductPriceChanged", "TSH-001")
     product = Channel.of_product("TSH-001")
     assert replay_key(Channel.of_order(ORDER), event()) is None
-    assert replay_key(STOCK, adjusted) == (STOCK, "StockAdjusted", "TSH-001")
+    assert replay_key(STOCK, adjusted) == (STOCK, "stock", "TSH-001")
     # En el canal de stock, cada SKU por separado.
     assert replay_key(STOCK, event("StockAdjusted", "MUG-002")) == (
         STOCK,
-        "StockAdjusted",
+        "stock",
         "MUG-002",
     )
-    assert replay_key(product, adjusted) == (product, "StockAdjusted", "TSH-001")
+    assert replay_key(product, adjusted) == (product, "stock", "TSH-001")
+    # Una reserva o una liberación reemplaza al ajuste: las tres dicen cuánto queda disponible.
+    for other in ("StockReserved", "StockReleased"):
+        assert replay_key(product, event(other, "TSH-001")) == replay_key(product, adjusted)
     assert replay_key(product, price) == (product, "ProductPriceChanged", "TSH-001")
 
 
@@ -409,6 +413,25 @@ def test_an_older_product_notice_is_not_delivered_nor_resumed():
     # Tampoco entra al historial: reanudar no lo reenvía.
     resumed = hub.missed(seen.event_id, frozenset({Channel.of_product("TSH-001")}))
     assert [e for _, e in resumed] == [newer, price]
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
+        ("StockAdjusted", "StockReserved"),
+        ("StockReserved", "StockReleased"),
+        ("StockReleased", "StockAdjusted"),
+    ],
+)
+def test_an_older_stock_notice_of_another_type_does_not_undo_the_latest(older, newer):
+    """El disponible es uno solo: un ajuste viejo que llega tarde no pisa la reserva posterior."""
+    hub, cart = LiveHub(), Inbox()
+    hub.subscribe(cart, Channel.of_product("TSH-001"))
+    latest = positioned(newer, "TSH-001", 20)
+
+    assert hub.publish(latest) == 1
+    assert hub.publish(positioned(older, "TSH-001", 10)) == 0
+    assert [e for _, e in cart.received] == [latest]
 
 
 def test_the_latest_position_survives_a_broker_outage():

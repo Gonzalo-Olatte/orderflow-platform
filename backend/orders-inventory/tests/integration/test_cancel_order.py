@@ -47,7 +47,23 @@ def test_cancelling_releases_the_stock_and_saves_order_cancelled(shop):
         saved = uow.orders.get(OrderId.parse(view.order_id))
     assert saved is not None
     assert saved.status is OrderStatus.CANCELLED
-    assert events(shop) == ["OrderCreated", "OrderCancelled"]
+    released = {
+        row["aggregate_id"]: row["payload"]
+        for row in read_outbox(shop)
+        if row["event_type"] == "StockReleased"
+    }
+    assert released == {
+        "TSH-001": {"sku": "TSH-001", "quantity": 3, "on_hand": 10, "reserved": 0, "available": 10},
+        "MUG-002": {"sku": "MUG-002", "quantity": 1, "on_hand": 1, "reserved": 0, "available": 1},
+    }
+    assert events(shop) == [
+        "StockReserved",
+        "StockReserved",
+        "OrderCreated",
+        "StockReleased",
+        "StockReleased",
+        "OrderCancelled",
+    ]
 
 
 def test_cancelling_a_paid_order_saves_the_refund_request(shop):
@@ -61,7 +77,14 @@ def test_cancelling_a_paid_order_saves_the_refund_request(shop):
     cancel(shop, view.order_id)
 
     assert stock(shop)["MUG-002"] == (1, 0)
-    assert events(shop) == ["OrderCreated", "OrderPaid", "OrderCancelled", "RefundRequested"]
+    assert events(shop) == [
+        "StockReserved",
+        "OrderCreated",
+        "OrderPaid",
+        "StockReleased",
+        "OrderCancelled",
+        "RefundRequested",
+    ]
 
 
 def test_cancelling_twice_changes_nothing_the_second_time(shop):
@@ -72,7 +95,7 @@ def test_cancelling_twice_changes_nothing_the_second_time(shop):
         cancel(shop, view.order_id)
 
     assert stock(shop)["TSH-001"] == (10, 0)
-    assert events(shop) == ["OrderCreated", "OrderCancelled"]
+    assert events(shop) == ["StockReserved", "OrderCreated", "StockReleased", "OrderCancelled"]
 
 
 def test_a_cancellation_waits_for_the_one_in_progress(shop):

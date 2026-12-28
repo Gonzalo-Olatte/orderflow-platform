@@ -761,11 +761,15 @@ class UnitOfWorkContract:
             unbind_request_id(token)
 
         rows = outbox()
-        assert len({row["event_id"] for row in rows}) == 3
+        assert len({row["event_id"] for row in rows}) == len(rows) == 5
         by_aggregate = [(row["aggregate_id"], row["event_type"]) for row in rows]
         order_events = [event for aggregate, event in by_aggregate if aggregate == str(order.id)]
         assert order_events == ["OrderCreated", "OrderPaid"]
-        assert ("TSH-001", "StockAdjusted") in by_aggregate
+        assert [event for aggregate, event in by_aggregate if aggregate == "TSH-001"] == [
+            "StockReserved",
+            "StockAdjusted",
+        ]
+        assert ("MUG-002", "StockReserved") in by_aggregate
         assert {row["correlation_id"] for row in rows} == {"req-2.2"}
         paid_row = next(row for row in rows if row["event_type"] == "OrderPaid")
         assert paid_row["payload"] == {

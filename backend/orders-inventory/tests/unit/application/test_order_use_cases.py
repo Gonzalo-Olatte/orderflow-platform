@@ -112,8 +112,15 @@ def test_creates_a_pending_order_that_reserves_its_stock(uow, store):
     saved = store.orders[OrderId.parse(view.order_id)]
     assert saved.status is OrderStatus.PENDING_PAYMENT
     assert saved.pay_until == view.pay_until
-    assert [row["event_type"] for row in store.outbox] == ["OrderCreated"]
-    assert store.outbox[0]["aggregate_id"] == view.order_id
+    assert [(row["event_type"], row["aggregate_id"]) for row in store.outbox] == [
+        ("StockReserved", "MUG-002"),
+        ("StockReserved", "TSH-001"),
+        ("OrderCreated", view.order_id),
+    ]
+    assert [row["payload"] for row in store.outbox[:2]] == [
+        {"sku": "MUG-002", "quantity": 2, "on_hand": 2, "reserved": 2, "available": 0},
+        {"sku": "TSH-001", "quantity": 2, "on_hand": 5, "reserved": 3, "available": 2},
+    ]
 
 
 def test_the_price_is_the_current_one_not_the_one_the_client_saw(uow, store):
@@ -211,7 +218,7 @@ def test_the_same_key_and_body_return_the_same_response(uow, store):
     assert second == first
     assert len(store.orders) == 1
     assert stock(store)["MUG-002"] == (2, 1)
-    assert [row["event_type"] for row in store.outbox] == ["OrderCreated"]
+    assert [row["event_type"] for row in store.outbox] == ["StockReserved", "OrderCreated"]
 
 
 def test_a_repeated_request_answers_with_the_order_as_it_is_now(uow, store):
@@ -253,7 +260,7 @@ def test_the_same_key_with_another_body_is_refused(uow, store):
 
     assert stock(store) == before
     assert len(store.orders) == 1
-    assert len(store.outbox) == 1
+    assert events(store) == ["StockReserved", "OrderCreated"]
 
 
 def test_a_failed_attempt_keeps_the_key_free(uow, store):
@@ -363,12 +370,13 @@ def events(store: InMemoryStore) -> list[str]:
 @pytest.mark.parametrize("reason", ["CUSTOMER", "STORE"])
 def test_cancelling_a_pending_order_releases_its_stock(uow, store, reason):
     view = order_for(uow, item("TSH-001", 2), item("MUG-002", 1))
+    placed = len(store.outbox)
 
     cancelled = cancel(uow, view.order_id, reason)
 
     assert cancelled.status == "CANCELLED"
     assert stock(store) == {"TSH-001": (5, 1), "MUG-002": (2, 0)}
-    assert events(store) == ["OrderCreated", "OrderCancelled"]
+    assert events(store)[placed:] == ["StockReleased", "StockReleased", "OrderCancelled"]
     assert store.outbox[-1]["payload"]["reason"] == reason
 
 

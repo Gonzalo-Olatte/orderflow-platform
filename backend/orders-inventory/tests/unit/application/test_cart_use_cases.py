@@ -310,7 +310,11 @@ def test_checkout_creates_the_order_reserves_and_closes_the_cart(store):
     assert stock(store) == {"TSH-001": (5, 2), "MUG-002": (2, 1)}
     cart = saved(store, cart_id)
     assert (cart.status, cart.order_id) == (CartStatus.CHECKED_OUT, OrderId.parse(order.order_id))
-    assert [row["event_type"] for row in store.outbox] == ["OrderCreated"]
+    assert [row["event_type"] for row in store.outbox] == [
+        "StockReserved",
+        "StockReserved",
+        "OrderCreated",
+    ]
     record = store.idempotency_keys["compra-1"]
     assert (record.order_id, record.response_body) == (order.order_id, order.to_json())
 

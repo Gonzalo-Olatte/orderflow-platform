@@ -7,7 +7,7 @@ no decide aquí a qué línea de tiempo pertenece, falla esta prueba y no la aud
 import ast
 from pathlib import Path
 
-from audit_catalog.domain.events import ORDER_EVENTS, PRODUCT_EVENTS
+from audit_catalog.domain.events import ORDER_EVENTS, PRODUCT_EVENTS, STOCK_EVENTS
 
 PUBLISHED = (
     Path(__file__).resolve().parents[4] / "orders-inventory/src/orders_inventory/domain/events.py"
@@ -36,3 +36,9 @@ def test_every_published_event_is_known():
 def test_order_events_are_the_ones_that_carry_an_order():
     carries_order = {name for name, fields in published_events().items() if "order_id" in fields}
     assert carries_order == ORDER_EVENTS
+
+
+def test_stock_events_are_the_ones_that_carry_the_available_units():
+    """El catálogo y el carrito en vivo dependen de ese campo."""
+    carries_stock = {name for name, fields in published_events().items() if "available" in fields}
+    assert carries_stock == STOCK_EVENTS

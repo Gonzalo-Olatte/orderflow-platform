@@ -6,7 +6,7 @@ export interface LiveEvent {
   readonly event_id: string;
   readonly event_type: string;
   readonly event_version: number;
-  /** La orden, o el SKU en `StockAdjusted`. */
+  /** La orden, o el SKU en los eventos de stock. */
   readonly aggregate_id: string;
   /** Orden de publicación: los eventos de una orden se ordenan por este número. */
   readonly position: number | null;

@@ -21,6 +21,8 @@ from orders_inventory.domain.events import (
     ProductPriceChanged,
     RefundRequested,
     StockAdjusted,
+    StockReleased,
+    StockReserved,
 )
 from orders_inventory.infrastructure.persistence.database import create_database_engine
 from orders_inventory.infrastructure.persistence.mappers import (
@@ -44,6 +46,8 @@ EXAMPLES: list[DomainEvent] = [
         order_id="o-1", payment_ref="WP-1", amount="9990", currency="CLP", reason="RETRACT"
     ),
     StockAdjusted(sku="TSH-001", change=1, on_hand=1, reserved=0, available=1),
+    StockReserved(sku="TSH-001", quantity=1, on_hand=1, reserved=1, available=0),
+    StockReleased(sku="TSH-001", quantity=1, on_hand=1, reserved=0, available=1),
     ProductPriceChanged(
         sku="TSH-001", old_price="9990", old_currency="CLP", new_price="8990", new_currency="CLP"
     ),
