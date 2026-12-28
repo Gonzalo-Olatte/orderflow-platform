@@ -42,14 +42,98 @@
   line-height: 1;
 }
 
-.filter[aria-pressed='false'] {
+.results p {
+  margin-right: auto;
+}
+
+.outline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   border: 1.5px solid var(--line);
   background: var(--card);
 }
 
-.filter[aria-pressed='true'] {
-  background: var(--text);
-  color: var(--card);
+.toggle {
+  display: none;
+}
+
+/* Los productos a la izquierda y los filtros a la derecha, siempre a la vista. */
+.shop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  align-items: start;
+  gap: 20px;
+}
+
+.filters {
+  position: sticky;
+  top: 146px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: calc(100vh - 166px);
+  padding: 18px;
+  overflow: auto;
+  border: 2px solid var(--line);
+}
+
+.filters h2 {
+  font-family: var(--display);
+  font-size: 28px;
+  line-height: 1;
+}
+
+fieldset {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -18px;
+  padding: 12px 18px 0;
+  border: 0;
+  border-top: 3px dashed var(--track);
+}
+
+legend {
+  float: left;
+  padding: 0;
+  font-weight: 700;
+}
+
+fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+fieldset label input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+fieldset label span {
+  margin-left: auto;
+}
+
+.range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.range input {
+  min-width: 0;
+  height: 44px;
+  padding: 0 10px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--text);
 }
 
 .product {
@@ -210,6 +294,31 @@ dd {
 }
 
 @media (width < 1100px) {
+  .shop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .toggle {
+    display: flex;
+  }
+
+  .filters {
+    position: static;
+    display: none;
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+    gap: 14px 36px;
+    order: -1;
+    max-height: none;
+  }
+
+  .filters.open-panel {
+    display: grid;
+  }
+
+  .filters h2 {
+    grid-column: 1 / -1;
+  }
+
   .manifest {
     grid-template-columns: repeat(4, 1fr);
   }

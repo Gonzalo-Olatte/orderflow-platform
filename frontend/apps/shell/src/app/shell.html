@@ -1,38 +1,16 @@
 <header>
-  <div class="brand">
-    @if (store.brand(); as brand) {
-      <img [src]="brand.icons.logo" [alt]="'Logo de ' + brand.display_name" />
-      <p>
-        <b>{{ brand.display_name }}</b>
-        <span>Santiago · {{ store.tenant()?.currency }}</span>
-      </p>
-    } @else {
-      <p><b>OrderFlow</b></p>
-    }
-  </div>
-  <nav aria-label="Principal">
-    @for (link of links(); track link.path) {
-      <a [routerLink]="link.path" routerLinkActive="active" ariaCurrentWhenActive="page">
-        <of-icon [name]="link.icon" />
-        <span>{{ link.label }}</span>
-        @if (link.path === '/carrito' && cart.count() > 0) {
-          <span class="count">{{ cart.count() }}</span>
-        }
-      </a>
-    }
-  </nav>
-  <button type="button" class="scheme" (click)="scheme.toggle()">
-    <of-icon [name]="scheme.dark() ? 'sun' : 'moon'" [size]="18" />
-    {{ scheme.dark() ? 'Modo claro' : 'Modo oscuro' }}
-  </button>
-  <button type="button" class="live" [class]="live.state()" (click)="live.retryNow()">
-    <span class="dot" aria-hidden="true"></span>
-    <span role="status">{{ liveLabel() }}</span>
-    <span class="last">{{ lastEvent() }}</span>
-  </button>
-</header>
-<main>
-  <div class="top">
+  <div class="bar">
+    <a class="brand" routerLink="/catalogo">
+      @if (store.brand(); as brand) {
+        <img [src]="brand.icons.logo" [alt]="'Logo de ' + brand.display_name" />
+        <span>
+          <b>{{ brand.display_name }}</b>
+          <small>Santiago · {{ store.tenant()?.currency }}</small>
+        </span>
+      } @else {
+        <b>OrderFlow</b>
+      }
+    </a>
     <label class="search">
       <of-icon name="search" [size]="18" />
       <input
@@ -44,16 +22,65 @@
         (search)="search(query.value)"
       />
     </label>
+    <of-scheme-switch class="wide" />
+    <div class="account" #account>
+      <button type="button" class="tool" [attr.aria-expanded]="menu()" (click)="menu.set(!menu())">
+        <of-icon name="user" /><span>Mi cuenta</span>
+      </button>
+      @if (menu()) {
+        <div class="menu">
+          @if (permissions.can('orders:read_own')) {
+            <a routerLink="/ordenes" [queryParams]="{ ver: 'activas' }" (click)="menu.set(false)">
+              <of-icon name="truck" /> Órdenes activas
+            </a>
+            <a routerLink="/ordenes" [queryParams]="{ ver: 'pasadas' }" (click)="menu.set(false)">
+              <of-icon name="orders" /> Órdenes pasadas
+            </a>
+          }
+          <p class="soon">
+            <of-icon name="user" />
+            <span>Mis datos<small>Se podrán editar cuando exista el inicio de sesión</small></span>
+          </p>
+          <div class="mode">
+            <b>Modo de pantalla</b>
+            <of-scheme-switch />
+          </div>
+        </div>
+      }
+    </div>
+    @if (permissions.can('carts:use_own')) {
+      <a class="tool" routerLink="/carrito" routerLinkActive="active" ariaCurrentWhenActive="page">
+        <of-icon name="cart" /><span>Carrito</span>
+        @if (cart.count() > 0) {
+          <b class="count">{{ cart.count() }}</b>
+        }
+      </a>
+    }
+  </div>
+  <div class="sections">
+    <nav aria-label="Principal">
+      @for (link of links(); track link.path) {
+        <a [routerLink]="link.path" routerLinkActive="active" ariaCurrentWhenActive="page">
+          {{ link.label() }}
+        </a>
+      }
+    </nav>
     @if (permissions.can('orders:read_timeline')) {
       <p class="today" aria-label="Eventos de hoy">
         <span class="example">Ejemplo</span>
-        <b>Hoy</b>
-        <span><b>5</b> órdenes</span>
+        <span><b>5</b> órdenes hoy</span>
         <span><b>3</b> pagos</span>
-        <span class="bad"><b class="tone">1</b> rechazo por stock</span>
+        <span><b>1</b> rechazo por stock</span>
       </p>
     }
+    <button type="button" class="live" [class]="live.state()" (click)="live.retryNow()">
+      <span class="dot" aria-hidden="true"></span>
+      <span role="status">{{ liveLabel() }}</span>
+      <span class="last">{{ lastEvent() }}</span>
+    </button>
   </div>
+</header>
+<main>
   @if (live.state() === 'offline') {
     <div class="notice bad" role="status">
       <span> No recibimos cambios en vivo. Los datos pueden estar desactualizados. </span>

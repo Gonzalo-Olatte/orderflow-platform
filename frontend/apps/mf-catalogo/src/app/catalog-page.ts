@@ -17,6 +17,7 @@ import {
   Badge,
   Barcode,
   Dialog,
+  Icon,
   IconName,
   ProductPhoto,
   StateMessage,
@@ -27,6 +28,14 @@ import { firstValueFrom } from 'rxjs';
 type Level = 'ok' | 'warn' | 'bad';
 type Filter = 'all' | 'warn' | 'bad';
 
+type Facet = 'categoria' | 'marca';
+
+const FACETS: readonly { id: Facet; label: string }[] = [
+  { id: 'categoria', label: 'Categoría' },
+  { id: 'marca', label: 'Marca' },
+];
+const NOTHING: Readonly<Record<Facet, readonly string[]>> = { categoria: [], marca: [] };
+
 const LEVELS: Readonly<Record<Level, { label: string; icon: IconName }>> = {
   ok: { label: 'Con stock', icon: 'check' },
   warn: { label: 'Pocas unidades', icon: 'alert' },
@@ -35,13 +44,15 @@ const LEVELS: Readonly<Record<Level, { label: string; icon: IconName }>> = {
 
 /** Ficha del producto: la descripción es un atributo más del catálogo flexible. */
 interface Details {
+  readonly categoria: string;
+  readonly marca: string;
   readonly description: string;
   readonly attributes: readonly { readonly name: string; readonly value: string }[];
 }
 
 @Component({
   selector: 'of-catalog-page',
-  imports: [Badge, Barcode, Dialog, NgTemplateOutlet, ProductPhoto, StateMessage],
+  imports: [Badge, Barcode, Dialog, Icon, NgTemplateOutlet, ProductPhoto, StateMessage],
   templateUrl: './catalog-page.html',
   styleUrl: './catalog-page.css',
 })
@@ -76,6 +87,8 @@ export class CatalogPage {
           ...product,
           level,
           ...LEVELS[level],
+          categoria: this.attributes()?.get(product.sku)?.categoria ?? '',
+          marca: this.attributes()?.get(product.sku)?.marca ?? '',
           description: this.attributes()?.get(product.sku)?.description ?? '',
           attributes: this.attributes()?.get(product.sku)?.attributes ?? [],
         };
@@ -98,11 +111,38 @@ export class CatalogPage {
     { id: 'warn' as const, label: 'Pocas unidades', count: this.low().length },
     { id: 'bad' as const, label: 'Sin stock', count: this.out().length },
   ]);
+  /** Categorías y marcas elegidas. Sin ninguna elegida, se muestran todas. */
+  protected readonly chosen = signal<Readonly<Record<Facet, readonly string[]>>>(NOTHING);
+  protected readonly minPrice = signal<number | null>(null);
+  protected readonly maxPrice = signal<number | null>(null);
+  protected readonly filtersOpen = signal(false);
+  /** Salen de los productos cargados: un catálogo sin marcas no muestra ese filtro. */
+  protected readonly facets = computed(() =>
+    FACETS.map(({ id, label }) => {
+      const counts = new Map<string, number>();
+      for (const item of this.items() ?? []) {
+        if (item[id]) counts.set(item[id], (counts.get(item[id]) ?? 0) + 1);
+      }
+      const options = [...counts].sort(([one], [other]) => one.localeCompare(other, 'es'));
+      return { id, label, options };
+    }).filter(({ options }) => options.length > 0),
+  );
+  protected readonly active = computed(
+    () =>
+      this.chosen().categoria.length +
+      this.chosen().marca.length +
+      Number(this.filter() !== 'all') +
+      Number(this.minPrice() !== null || this.maxPrice() !== null),
+  );
   protected readonly shown = computed(() => {
     const words = plain(this.query());
     return (this.items() ?? []).filter(
       (item) =>
         (this.filter() === 'all' || item.level === this.filter()) &&
+        this.matches('categoria', item.categoria) &&
+        this.matches('marca', item.marca) &&
+        Number(item.price) >= (this.minPrice() ?? 0) &&
+        Number(item.price) <= (this.maxPrice() ?? Infinity) &&
         plain(`${item.name} ${item.sku}`).includes(words),
     );
   });
@@ -142,8 +182,10 @@ export class CatalogPage {
       do {
         const page = await firstValueFrom(this.audit.listProducts({ limit: 100, after }));
         for (const { sku, attributes } of page.products) {
-          const { descripcion, ...rest } = attributes;
+          const { descripcion, categoria, marca, ...rest } = attributes;
           found.set(sku, {
+            categoria: typeof categoria === 'string' ? categoria : '',
+            marca: typeof marca === 'string' ? marca : '',
             description: typeof descripcion === 'string' ? descripcion : '',
             attributes: Object.entries(rest).map(([name, value]) => ({
               name: name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' '),
@@ -195,6 +237,32 @@ export class CatalogPage {
 
   protected show(sku: string | null): void {
     this.openSku.set(sku);
+  }
+
+  protected choose(facet: Facet, option: string): void {
+    this.chosen.update((chosen) => ({
+      ...chosen,
+      [facet]: chosen[facet].includes(option)
+        ? chosen[facet].filter((other) => other !== option)
+        : [...chosen[facet], option],
+    }));
+  }
+
+  protected clearFilters(): void {
+    this.chosen.set(NOTHING);
+    this.minPrice.set(null);
+    this.maxPrice.set(null);
+    this.filter.set('all');
+  }
+
+  /** Un precio vacío no limita. */
+  protected price(text: string): number | null {
+    return text === '' ? null : Number(text);
+  }
+
+  private matches(facet: Facet, value: string): boolean {
+    const chosen = this.chosen()[facet];
+    return chosen.length === 0 || chosen.includes(value);
   }
 
   protected clearSearch(): void {

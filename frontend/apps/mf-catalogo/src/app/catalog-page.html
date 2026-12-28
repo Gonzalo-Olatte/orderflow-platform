@@ -48,65 +48,131 @@
       </div>
     }
     @if (items() !== null) {
-      <div class="row">
-        @for (option of filters(); track option.id) {
-          <button
-            type="button"
-            class="filter"
-            [attr.aria-pressed]="filter() === option.id"
-            (click)="filter.set(option.id)"
-          >
-            {{ option.label }} · {{ option.count }}
-          </button>
-        }
+      <div class="row results">
+        <p>
+          <b>{{ shown().length }}</b> de {{ items()?.length }} productos
+          @if (query()) {
+            para "{{ query() }}"
+          }
+        </p>
         @if (query()) {
-          <span class="muted">Resultados de "{{ query() }}"</span>
-          <button type="button" class="quiet" (click)="clearSearch()">Quitar búsqueda</button>
+          <button type="button" class="outline" (click)="clearSearch()">Quitar búsqueda</button>
         }
+        @if (active() > 0) {
+          <button type="button" class="outline" (click)="clearFilters()">Quitar filtros</button>
+        }
+        <button
+          type="button"
+          class="outline toggle"
+          [attr.aria-expanded]="filtersOpen()"
+          (click)="filtersOpen.set(!filtersOpen())"
+        >
+          <of-icon name="adjust" [size]="18" />
+          Filtros{{ active() > 0 ? ' · ' + active() : '' }}
+        </button>
       </div>
-      <div class="grid">
-        @for (item of shown(); track item.sku) {
-          <article class="card product">
-            <div class="photo">
-              <of-product-photo [sku]="item.sku" [name]="item.name" />
-              <of-badge class="over" [tone]="item.level" [icon]="item.icon">{{
-                item.label
-              }}</of-badge>
-            </div>
-            <div class="body">
-              <div class="between">
-                <h2>
-                  <button type="button" class="open" (click)="show(item.sku)">
-                    {{ item.name }}
-                  </button>
-                </h2>
-                <b class="price">{{ store.money(item.price) }}</b>
+      <div class="shop">
+        <div class="grid">
+          @for (item of shown(); track item.sku) {
+            <article class="card product">
+              <div class="photo">
+                <of-product-photo [sku]="item.sku" [name]="item.name" />
+                <of-badge class="over" [tone]="item.level" [icon]="item.icon">{{
+                  item.label
+                }}</of-badge>
               </div>
-              <div class="row tags">
-                @for (attribute of item.attributes.slice(0, 3); track attribute.name) {
-                  <span>{{ attribute.value }}</span>
-                }
-              </div>
-              <of-barcode [value]="item.sku" />
-              <p class="count cut">
-                <strong class="figure">{{ item.available }}</strong>
-                <span class="muted small">
-                  @if (seesStock) {
-                    {{ item.available === 1 ? 'libre' : 'libres' }}<br />{{ item.reserved }}
-                    {{ item.reserved === 1 ? 'apartada' : 'apartadas' }}
-                  } @else {
-                    {{ item.available === 1 ? 'disponible' : 'disponibles' }}
+              <div class="body">
+                <div class="between">
+                  <h2>
+                    <button type="button" class="open" (click)="show(item.sku)">
+                      {{ item.name }}
+                    </button>
+                  </h2>
+                  <b class="price">{{ store.money(item.price) }}</b>
+                </div>
+                <div class="row tags">
+                  @for (attribute of item.attributes.slice(0, 3); track attribute.name) {
+                    <span>{{ attribute.value }}</span>
                   }
-                </span>
-              </p>
-              <div class="actions">
-                <ng-container [ngTemplateOutlet]="actions" [ngTemplateOutletContext]="{ item }" />
+                </div>
+                <of-barcode [value]="item.sku" />
+                <p class="count cut">
+                  <strong class="figure">{{ item.available }}</strong>
+                  <span class="muted small">
+                    @if (seesStock) {
+                      {{ item.available === 1 ? 'libre' : 'libres' }}<br />{{ item.reserved }}
+                      {{ item.reserved === 1 ? 'apartada' : 'apartadas' }}
+                    } @else {
+                      {{ item.available === 1 ? 'disponible' : 'disponibles' }}
+                    }
+                  </span>
+                </p>
+                <div class="actions">
+                  <ng-container [ngTemplateOutlet]="actions" [ngTemplateOutletContext]="{ item }" />
+                </div>
               </div>
+            </article>
+          } @empty {
+            <p class="muted">Ningún producto coincide.</p>
+          }
+        </div>
+        <aside class="card filters" [class.open-panel]="filtersOpen()" aria-label="Filtros">
+          <h2>Filtros</h2>
+          <fieldset>
+            <legend>Disponibilidad</legend>
+            @for (option of filters(); track option.id) {
+              <label>
+                <input
+                  type="radio"
+                  name="stock"
+                  [checked]="filter() === option.id"
+                  (change)="filter.set(option.id)"
+                />
+                {{ option.label }} <span class="muted small">{{ option.count }}</span>
+              </label>
+            }
+          </fieldset>
+          @for (facet of facets(); track facet.id) {
+            <fieldset>
+              <legend>{{ facet.label }}</legend>
+              @for (option of facet.options; track option[0]) {
+                <label>
+                  <input
+                    type="checkbox"
+                    [checked]="chosen()[facet.id].includes(option[0])"
+                    (change)="choose(facet.id, option[0])"
+                  />
+                  {{ option[0] }} <span class="muted small">{{ option[1] }}</span>
+                </label>
+              }
+            </fieldset>
+          }
+          <fieldset>
+            <legend>Precio</legend>
+            <div class="range">
+              <input
+                #min
+                type="number"
+                min="0"
+                step="1000"
+                placeholder="Desde"
+                aria-label="Precio desde"
+                [value]="minPrice() ?? ''"
+                (input)="minPrice.set(price(min.value))"
+              />
+              <input
+                #max
+                type="number"
+                min="0"
+                step="1000"
+                placeholder="Hasta"
+                aria-label="Precio hasta"
+                [value]="maxPrice() ?? ''"
+                (input)="maxPrice.set(price(max.value))"
+              />
             </div>
-          </article>
-        } @empty {
-          <p class="muted">Ningún producto coincide.</p>
-        }
+          </fieldset>
+        </aside>
       </div>
     }
   </div>
@@ -164,6 +230,14 @@
         </div>
         <p>{{ item.description || 'Este producto todavía no tiene descripción.' }}</p>
         <dl>
+          @if (item.categoria) {
+            <dt>Categoría</dt>
+            <dd>{{ item.categoria }}</dd>
+          }
+          @if (item.marca) {
+            <dt>Marca</dt>
+            <dd>{{ item.marca }}</dd>
+          }
           @for (attribute of item.attributes; track attribute.name) {
             <dt>{{ attribute.name }}</dt>
             <dd>{{ attribute.value }}</dd>

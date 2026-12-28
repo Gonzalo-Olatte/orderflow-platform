@@ -8,25 +8,41 @@
 } @else {
   <div class="page">
     <div class="between head">
-      <h1>Órdenes</h1>
+      <h1>{{ isStore() ? 'Órdenes' : 'Mis órdenes' }}</h1>
       @if (permissions.can('carts:use_own')) {
         <a class="button primary" routerLink="/catalogo">Comprar en el catálogo</a>
       }
     </div>
-    <div class="tiles">
-      @for (tile of tiles(); track tile.status) {
-        <button
-          type="button"
-          class="card"
-          [class]="tile.tone"
-          [attr.aria-pressed]="status() === tile.status"
-          (click)="status.set(status() === tile.status ? null : tile.status)"
-        >
-          <strong class="figure">{{ tile.count }}</strong>
-          <span class="tone">{{ tile.label }}</span>
-        </button>
-      }
-    </div>
+    @if (isStore()) {
+      <div class="tiles">
+        @for (tile of tiles(); track tile.status) {
+          <button
+            type="button"
+            class="card"
+            [class]="tile.tone"
+            [attr.aria-pressed]="status() === tile.status"
+            (click)="status.set(status() === tile.status ? null : tile.status)"
+          >
+            <strong class="figure">{{ tile.count }}</strong>
+            <span class="tone">{{ tile.label }}</span>
+          </button>
+        }
+      </div>
+    } @else {
+      <div class="row" role="group" aria-label="Qué órdenes ver">
+        @for (tab of tabs(); track tab.ver) {
+          <a
+            class="button tab"
+            [class.on]="tab.on"
+            [attr.aria-current]="tab.on ? 'true' : null"
+            routerLink="/ordenes"
+            [queryParams]="{ ver: tab.ver }"
+          >
+            {{ tab.label }} · {{ tab.count }}
+          </a>
+        }
+      </div>
+    }
     @if (!loaded()) {
       <div class="card skeleton" role="status" aria-label="Cargando las órdenes"></div>
     }
@@ -61,7 +77,9 @@
           </a>
         } @empty {
           @if (loaded()) {
-            <p class="muted">No hay órdenes en este estado.</p>
+            <p class="muted">
+              {{ isStore() ? 'No hay órdenes en este estado.' : 'No tienes órdenes aquí.' }}
+            </p>
           }
         }
       </div>

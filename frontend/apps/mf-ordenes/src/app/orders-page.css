@@ -27,6 +27,16 @@
   background: var(--tone-bg);
 }
 
+.tab {
+  border: 1.5px solid var(--line);
+  background: var(--card);
+}
+
+.tab.on {
+  background: var(--text);
+  color: var(--card);
+}
+
 .list {
   display: flex;
   flex: 1.35 1 460px;
@@ -87,7 +97,7 @@
   --barcode: 62px;
 
   position: sticky;
-  top: 20px;
+  top: 146px;
   display: flex;
   flex: 1 1 340px;
   flex-direction: column;

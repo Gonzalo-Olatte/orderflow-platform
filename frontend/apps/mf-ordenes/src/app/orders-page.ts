@@ -1,6 +1,6 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
-import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { Router, RouterLink } from '@angular/router';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   ApiError,
   generalMessage,
@@ -46,6 +46,9 @@ const BY_STATUS: Readonly<Record<string, readonly Action[]>> = {
 };
 const TILES = ['PENDING_PAYMENT', 'AWAITING_DISPATCH', 'IN_DISPATCH', 'DELIVERED', 'CANCELLED'];
 
+/** Estados en que la orden ya terminó para el cliente. */
+const PAST: ReadonlySet<string> = new Set(['DELIVERED', 'CANCELLED', 'RETURNED']);
+
 interface Row {
   readonly known: KnownOrder;
   readonly order: OrderOut;
@@ -59,6 +62,10 @@ interface Row {
 })
 export class OrdersPage {
   readonly id = input<string>();
+  /** `?ver=`: un cliente mira sus órdenes activas o las pasadas. */
+  private readonly params = toSignal(inject(ActivatedRoute).queryParamMap);
+  protected readonly past = computed(() => this.params()?.get('ver') === 'pasadas');
+  protected readonly isStore = computed(() => this.permissions.can('orders:read'));
 
   private readonly client = inject(OrdersClient);
   private readonly known = inject(KnownOrders);
@@ -84,9 +91,23 @@ export class OrdersPage {
   );
   protected readonly shown = computed(() =>
     (this.rows() ?? []).filter(
-      ({ order }) => this.status() === null || order.status === this.status(),
+      ({ order }) =>
+        (this.isStore() || PAST.has(order.status) === this.past()) &&
+        (this.status() === null || order.status === this.status()),
     ),
   );
+  protected readonly tabs = computed(() => {
+    const past = (this.rows() ?? []).filter(({ order }) => PAST.has(order.status)).length;
+    return [
+      {
+        ver: 'activas',
+        label: 'Activas',
+        count: (this.rows()?.length ?? 0) - past,
+        on: !this.past(),
+      },
+      { ver: 'pasadas', label: 'Pasadas', count: past, on: this.past() },
+    ];
+  });
   protected readonly selected = computed(() => {
     const id = this.id();
     return id === undefined
