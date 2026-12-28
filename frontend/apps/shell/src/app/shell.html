@@ -22,7 +22,6 @@
         (search)="search(query.value)"
       />
     </label>
-    <of-scheme-switch class="wide" />
     <div class="account" #account>
       <button type="button" class="tool" [attr.aria-expanded]="menu()" (click)="menu.set(!menu())">
         <of-icon name="user" /><span>Mi cuenta</span>
@@ -37,14 +36,12 @@
               <of-icon name="orders" /> Órdenes pasadas
             </a>
           }
-          <p class="soon">
-            <of-icon name="user" />
-            <span>Mis datos<small>Se podrán editar cuando exista el inicio de sesión</small></span>
-          </p>
-          <div class="mode">
-            <b>Modo de pantalla</b>
+          <section class="mine" aria-labelledby="mine">
+            <h2 id="mine"><of-icon name="user" /> Mis datos</h2>
+            <p>Modo de pantalla</p>
             <of-scheme-switch />
-          </div>
+            <small>Tu nombre y tu correo se podrán editar cuando exista el inicio de sesión.</small>
+          </section>
         </div>
       }
     </div>

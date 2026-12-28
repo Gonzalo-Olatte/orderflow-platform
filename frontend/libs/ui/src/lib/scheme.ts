@@ -62,8 +62,8 @@ export class Scheme {
     }
 
     [aria-pressed='true'] {
-      background: var(--switch-on, var(--text));
-      color: var(--switch-text, var(--card));
+      background: var(--text);
+      color: var(--card);
     }
   `,
 })

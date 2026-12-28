@@ -1,7 +1,4 @@
 header {
-  --switch-on: var(--on-field);
-  --switch-text: var(--field);
-
   position: sticky;
   z-index: 5;
   top: 0;
@@ -59,8 +56,7 @@ nav a {
   height: 42px;
 }
 
-.brand span,
-.soon span {
+.brand span {
   display: flex;
   flex-direction: column;
   line-height: 1.25;
@@ -145,9 +141,6 @@ nav a.active {
 }
 
 .menu {
-  --switch-on: var(--text);
-  --switch-text: var(--card);
-
   position: absolute;
   z-index: 2;
   top: calc(100% + 8px);
@@ -163,8 +156,7 @@ nav a.active {
   box-shadow: 0 16px 40px rgb(0 0 0 / 28%);
 }
 
-.menu a,
-.soon {
+.menu a {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -180,18 +172,32 @@ nav a.active {
   background: var(--soft);
 }
 
-.soon {
-  padding: 8px 10px;
-  color: var(--muted);
-}
-
-.mode {
+.mine {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 12px 10px 8px;
+}
+
+.menu a + .mine {
   margin-top: 8px;
-  padding: 14px 10px 8px;
   border-top: 3px dashed var(--track);
+}
+
+.mine h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 15px;
+}
+
+.mine p {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mine small {
+  color: var(--muted);
 }
 
 .sections {
@@ -307,14 +313,7 @@ main {
   }
 }
 
-/* Con espacio, el modo está siempre a la vista en la barra y no se repite en la cuenta. */
-@media (width >= 900px) {
-  .mode {
-    display: none;
-  }
-}
-
-/* Ventana mediana y celular: el buscador baja a su propia línea y el modo queda en la cuenta. */
+/* Ventana mediana y celular: el buscador baja a su propia línea. */
 @media (width < 900px) {
   .bar {
     flex-wrap: wrap;
@@ -329,7 +328,6 @@ main {
     order: 1;
   }
 
-  .wide,
   .last {
     display: none;
   }
