@@ -18,7 +18,7 @@ import { afterNextRender, Component, ElementRef, input, output, viewChild } from
     dialog {
       width: min(440px, calc(100vw - 32px));
       padding: 24px;
-      border: 0;
+      border: 2px solid var(--line);
       border-radius: var(--radius);
       background: var(--card);
       color: var(--text);

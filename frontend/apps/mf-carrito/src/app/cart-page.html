@@ -25,7 +25,9 @@
               <div class="between">
                 <div>
                   <h2>{{ item.name }}</h2>
-                  <span class="muted small">{{ store.money(item.unit_price) }} cada uno</span>
+                  <span class="muted small"
+                    >{{ item.sku }} · {{ store.money(item.unit_price) }} cada uno</span
+                  >
                 </div>
                 <b class="amount">{{ store.money(item.subtotal) }}</b>
               </div>
@@ -56,7 +58,7 @@
                   </button>
                 </div>
               }
-              <div class="row controls">
+              <div class="row controls cut">
                 <div class="quantity">
                   <button
                     type="button"
@@ -86,32 +88,22 @@
         }
       </div>
       <aside class="page" aria-label="Resumen de la compra">
-        <section class="card expiry" [class]="(minutesLeft() ?? 0) < 10 ? 'warn' : 'ok'">
-          <svg width="76" height="76" viewBox="0 0 80 80" aria-hidden="true">
-            <circle class="track" cx="40" cy="40" r="33" />
-            <circle
-              cx="40"
-              cy="40"
-              r="33"
-              [attr.stroke-dasharray]="ring()"
-              transform="rotate(-90 40 40)"
-            />
-          </svg>
-          <p>
-            <span class="muted">Tu carrito vence en</span>
-            <strong>{{ timeLeft() }}</strong>
-          </p>
-        </section>
         <section class="card total">
+          <div>
+            <h2>Resumen de tu compra</h2>
+            <p class="expiry" [class]="(minutesLeft() ?? 0) < 10 ? 'warn' : 'neutral'">
+              Tu carrito vence en <b>{{ timeLeft() }}</b>
+            </p>
+          </div>
           @for (item of current.items; track item.sku) {
-            <div class="between small">
-              <span class="muted">{{ item.quantity }} × {{ item.name }}</span>
-              <span>{{ store.money(item.subtotal) }}</span>
+            <div class="between">
+              <span>{{ item.quantity }} × {{ item.name }}</span>
+              <b>{{ store.money(item.subtotal) }}</b>
             </div>
           }
-          <div class="between sum">
+          <div class="between sum cut">
             <b>Total</b>
-            <strong>{{ store.money(current.total ?? 0) }}</strong>
+            <strong class="figure">{{ store.money(current.total ?? 0) }}</strong>
           </div>
           @if (failure(); as failure) {
             <p class="notice bad" role="alert">{{ failure }}</p>

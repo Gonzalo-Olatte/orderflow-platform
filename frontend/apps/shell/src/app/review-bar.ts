@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Component, inject, InjectionToken, signal } from '@angular/core';
 import { CartStore, OrdersClient, Permission, Permissions, Store } from '@orderflow/api';
-import { Look, Toasts } from '@orderflow/ui';
+import { Toasts } from '@orderflow/ui';
 import { firstValueFrom } from 'rxjs';
 import { Router } from '@angular/router';
 
@@ -61,25 +61,6 @@ const ROLES: Readonly<Record<string, readonly Permission[]>> = {
         }
       </select>
     </label>
-    <span class="looks" role="group" aria-label="Dirección visual">
-      <button
-        type="button"
-        (click)="look.name.set('unidad')"
-        [attr.aria-pressed]="look.name() === 'unidad'"
-      >
-        A · Cada unidad
-      </button>
-      <button
-        type="button"
-        (click)="look.name.set('guia')"
-        [attr.aria-pressed]="look.name() === 'guia'"
-      >
-        B · Guía de despacho
-      </button>
-    </span>
-    <button type="button" (click)="look.dark.set(!look.dark())">
-      {{ look.dark() ? 'Ver en claro' : 'Ver en oscuro' }}
-    </button>
     <button type="button" (click)="raisePrice()">Subir un precio del carrito</button>
     <button type="button" (click)="toggleLive()">
       {{ liveOn() ? 'Cortar conexión en vivo' : 'Reponer conexión en vivo' }}
@@ -115,16 +96,6 @@ const ROLES: Readonly<Record<string, readonly Permission[]>> = {
       font-size: 13px;
       font-weight: 600;
     }
-
-    .looks {
-      display: flex;
-      gap: 2px;
-    }
-
-    [aria-pressed='true'] {
-      background: #ffffff;
-      color: #17171c;
-    }
   `,
 })
 export class ReviewBar {
@@ -143,7 +114,6 @@ export class ReviewBar {
   ];
   protected readonly current = ReviewBar.savedBrand();
   protected readonly currentRole = localStorage.getItem(ROLE_KEY) === 'client' ? 'client' : 'admin';
-  protected readonly look = inject(Look);
   protected readonly liveOn = signal(true);
 
   constructor() {

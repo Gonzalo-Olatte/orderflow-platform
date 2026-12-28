@@ -58,14 +58,6 @@
               <span class="muted small">{{ note(row.order) }}</span>
             </span>
             <b class="amount">{{ store.money(row.order.total) }}</b>
-            @if (look.name() === 'unidad' && view.step >= 0) {
-              <of-journey
-                class="trip"
-                [small]="true"
-                [step]="view.step"
-                [units]="units(row.order)"
-              />
-            }
           </a>
         } @empty {
           @if (loaded()) {
@@ -84,18 +76,10 @@
                 {{ order.order_id.slice(0, 8) }}
               </h2>
             </div>
-            @if (look.name() === 'unidad') {
-              <of-badge [tone]="view.tone">{{ view.label }}</of-badge>
-            } @else {
-              <span class="stamp tone" [class]="view.tone">{{ view.label }}</span>
-            }
+            <span class="stamp tone" [class]="view.tone">{{ view.label }}</span>
           </div>
-          @if (look.name() === 'guia') {
-            <of-barcode [value]="order.order_id.slice(0, 8)" />
-          }
-          @if (look.name() === 'unidad' && view.step >= 0) {
-            <of-journey [step]="view.step" [units]="units(order)" />
-          } @else if (view.step >= 0) {
+          <of-barcode [value]="order.order_id.slice(0, 8)" />
+          @if (view.step >= 0) {
             <ol [class]="view.tone">
               @for (step of steps; track step) {
                 <li
@@ -121,7 +105,7 @@
               <b>{{ store.money(line.subtotal) }}</b>
             </div>
           }
-          <div class="between sum" [class]="view.tone">
+          <div class="between sum cut" [class]="view.tone">
             <b class="tone">{{ note(order) }}</b>
             <strong>{{ store.money(order.total) }}</strong>
           </div>

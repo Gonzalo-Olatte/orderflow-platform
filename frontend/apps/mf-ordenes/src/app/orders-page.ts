@@ -16,16 +16,7 @@ import {
   Store,
 } from '@orderflow/api';
 import { Live } from '@orderflow/live';
-import {
-  Badge,
-  Barcode,
-  Dialog,
-  Journey,
-  Look,
-  ProductPhoto,
-  StateMessage,
-  Toasts,
-} from '@orderflow/ui';
+import { Badge, Barcode, Dialog, ProductPhoto, StateMessage, Toasts } from '@orderflow/ui';
 import { catchError, EMPTY, firstValueFrom, interval, Observable, switchMap } from 'rxjs';
 
 type Action = 'pay' | 'cancel' | 'dispatch' | 'deliver' | 'fail' | 'retract' | 'receive';
@@ -62,7 +53,7 @@ interface Row {
 
 @Component({
   selector: 'of-orders-page',
-  imports: [Badge, Barcode, Dialog, Journey, ProductPhoto, RouterLink, StateMessage],
+  imports: [Badge, Barcode, Dialog, ProductPhoto, RouterLink, StateMessage],
   templateUrl: './orders-page.html',
   styleUrl: './orders-page.css',
 })
@@ -74,7 +65,6 @@ export class OrdersPage {
   protected readonly permissions = inject(Permissions);
   private readonly router = inject(Router);
   private readonly toasts = inject(Toasts);
-  protected readonly look = inject(Look);
   protected readonly store = inject(Store);
   protected readonly statusView = statusView;
   protected readonly steps = ['Pendiente de pago', 'Pagada', 'En despacho', 'Entregada'];
@@ -138,7 +128,7 @@ export class OrdersPage {
     return this.names().get(sku) ?? sku;
   }
 
-  protected units(order: OrderOut): number {
+  private units(order: OrderOut): number {
     return order.lines.reduce((sum, line) => sum + line.quantity, 0);
   }
 

@@ -50,7 +50,7 @@ export class Toasts {
     p {
       margin: 0.5rem 0 0;
       padding: 0.75rem 1rem;
-      border-radius: 14px;
+      border-radius: var(--radius);
       font-weight: 600;
       background: var(--text);
       color: var(--card);

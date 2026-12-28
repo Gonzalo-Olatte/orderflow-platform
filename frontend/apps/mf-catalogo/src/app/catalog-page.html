@@ -17,22 +17,6 @@
           <div class="card skeleton"></div>
         }
       </div>
-    } @else if (seesStock && !query() && look.name() === 'unidad') {
-      <section class="wall" aria-label="Unidades en bodega">
-        <h1>{{ totals().available }} unidades libres, {{ totals().reserved }} apartadas</h1>
-        <p>
-          Cada pieza es una unidad real de la bodega. Al comprar, se raya; al despachar, desaparece.
-        </p>
-        <div class="shelf">
-          @for (item of items(); track item.sku) {
-            <button type="button" class="lot" (click)="show(item.sku)">
-              <of-units [free]="item.available" [held]="item.reserved" />
-              <span>{{ item.name }}</span>
-              <b>{{ item.available === 0 ? 'Agotado' : item.available + ' libres' }}</b>
-            </button>
-          }
-        </div>
-      </section>
     } @else if (seesStock && !query()) {
       <h1>Catálogo y stock</h1>
       <section class="card manifest" aria-label="Resumen de la bodega">
@@ -91,14 +75,11 @@
             </div>
             <div class="body">
               <div class="between">
-                <div>
-                  <h2>
-                    <button type="button" class="open" (click)="show(item.sku)">
-                      {{ item.name }}
-                    </button>
-                  </h2>
-                  <span class="muted small">{{ item.sku }}</span>
-                </div>
+                <h2>
+                  <button type="button" class="open" (click)="show(item.sku)">
+                    {{ item.name }}
+                  </button>
+                </h2>
                 <b class="price">{{ store.money(item.price) }}</b>
               </div>
               <div class="row tags">
@@ -106,12 +87,8 @@
                   <span>{{ attribute.value }}</span>
                 }
               </div>
-              @if (look.name() === 'unidad') {
-                <of-units [free]="item.available" [held]="seesStock ? item.reserved : 0" />
-              } @else {
-                <of-barcode [value]="item.sku" />
-              }
-              <p class="count">
+              <of-barcode [value]="item.sku" />
+              <p class="count cut">
                 <strong class="figure">{{ item.available }}</strong>
                 <span class="muted small">
                   @if (seesStock) {
@@ -191,8 +168,6 @@
             <dt>{{ attribute.name }}</dt>
             <dd>{{ attribute.value }}</dd>
           }
-          <dt>SKU</dt>
-          <dd>{{ item.sku }}</dd>
           <dt>Disponibles</dt>
           <dd>{{ item.available }}</dd>
           @if (permissions.can('stock:read')) {
@@ -200,10 +175,7 @@
             <dd>{{ item.reserved }}</dd>
           }
         </dl>
-        <of-units
-          [free]="item.available"
-          [held]="permissions.can('stock:read') ? item.reserved : 0"
-        />
+        <of-barcode [value]="item.sku" />
         <div class="actions">
           <ng-container [ngTemplateOutlet]="actions" [ngTemplateOutletContext]="{ item }" />
           <button type="button" (click)="show(null)">Volver</button>

@@ -53,11 +53,6 @@ export class CartPage {
     const hours = Math.floor(minutes / 60);
     return hours > 0 ? `${String(hours)} h ${String(minutes % 60)} min` : `${String(minutes)} min`;
   });
-  /** Trazo del anillo: su largo completo es 207. */
-  protected readonly ring = computed(() => {
-    const total = this.store.tenant()?.policies.cart_ttl_minutes ?? 120;
-    return `${String(Math.min(1, (this.minutesLeft() ?? 0) / total) * 207)} 207`;
-  });
 
   constructor() {
     void this.refresh();

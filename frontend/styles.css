@@ -1,6 +1,6 @@
 /* Tema del panel, común al shell y a los remotos. La tienda llena --brand y --on-brand al iniciar
    (libs/api, Store); todo lo demás lo fija el tema. Los colores de estado significan lo mismo en
-   toda tienda. Hay dos direcciones en revisión: "unidad" y "guia". */
+   toda tienda. La forma es la de una guía de despacho: cartón, etiqueta, línea de corte y timbre. */
 :root {
   color-scheme: light;
   --brand: #1f3a5f;
@@ -19,41 +19,28 @@
   --info: #1a5699;
   --info-bg: #dbe9fa;
   --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  /* Cada unidad: piezas de cartón sobre el color de la tienda. */
-  --bg: #ffffff;
-  --card: #ffffff;
-  --text: #15151a;
-  --muted: #5a5b66;
-  --line: #15151a;
-  --font: 'Archivo', system-ui, sans-serif;
-  --display: 'Archivo', system-ui, sans-serif;
-  --radius: 3px;
-  --radius-control: 3px;
-  --field: var(--brand);
-  --on-field: var(--on-brand);
-}
-
-:root[data-look='guia'] {
   --bg: #cfa673;
   --card: #ffffff;
   --text: #1a1511;
-  --muted: #5f564e;
+  --muted: #453d36;
   --line: #1a1511;
   --font: 'Barlow', system-ui, sans-serif;
   --display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
   --radius: 10px;
   --radius-control: 6px;
+  --field: var(--brand);
+  --on-field: var(--on-brand);
 }
 
 :root[data-scheme='dark'] {
   color-scheme: dark;
   --primary: color-mix(in oklab, var(--brand) 82%, white);
   --on-primary: var(--on-brand);
-  --bg: #121216;
-  --card: #121216;
-  --text: #f3f3f5;
-  --muted: #a8a9b5;
-  --line: #f3f3f5;
+  --bg: #17120d;
+  --card: #2a2119;
+  --text: #f6ecdf;
+  --muted: #bdab97;
+  --line: #f6ecdf;
   --field: color-mix(in oklab, var(--brand) 52%, #0b0b0e);
   --on-field: #ffffff;
   --ok: #5fd38c;
@@ -64,14 +51,6 @@
   --bad-bg: #401b18;
   --info: #8fc0ff;
   --info-bg: #172b45;
-}
-
-:root[data-look='guia'][data-scheme='dark'] {
-  --bg: #17120d;
-  --card: #2a2119;
-  --text: #f6ecdf;
-  --muted: #bdab97;
-  --line: #f6ecdf;
 }
 
 *,
@@ -99,22 +78,12 @@ p {
 h1,
 .figure {
   font-family: var(--display);
-  font-weight: 800;
-  font-stretch: 118%;
-  letter-spacing: -0.02em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   line-height: 1.02;
 }
 
 h1 {
-  font-size: clamp(30px, 3.6vw, 50px);
-}
-
-[data-look='guia'] :is(h1, .figure) {
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-[data-look='guia'] h1 {
   font-size: clamp(38px, 4.6vw, 64px);
 }
 
@@ -179,6 +148,11 @@ button:disabled {
 .card {
   border-radius: var(--radius);
   background: var(--card);
+}
+
+/* Línea de corte: separa el talón, lo que se arranca de la guía. */
+.cut {
+  border-top: 3px dashed var(--track);
 }
 
 .page {
@@ -260,7 +234,7 @@ button:disabled {
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 14px;
+  border-radius: var(--radius);
   background: var(--tone-bg);
   font-size: 14px;
 }
@@ -272,7 +246,7 @@ button:disabled {
 .example {
   padding: 2px 8px;
   border: 1px dashed var(--muted);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;

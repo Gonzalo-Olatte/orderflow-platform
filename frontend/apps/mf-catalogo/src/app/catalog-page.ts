@@ -18,11 +18,9 @@ import {
   Barcode,
   Dialog,
   IconName,
-  Look,
   ProductPhoto,
   StateMessage,
   Toasts,
-  Units,
 } from '@orderflow/ui';
 import { firstValueFrom } from 'rxjs';
 
@@ -43,7 +41,7 @@ interface Details {
 
 @Component({
   selector: 'of-catalog-page',
-  imports: [Badge, Barcode, Dialog, NgTemplateOutlet, ProductPhoto, StateMessage, Units],
+  imports: [Badge, Barcode, Dialog, NgTemplateOutlet, ProductPhoto, StateMessage],
   templateUrl: './catalog-page.html',
   styleUrl: './catalog-page.css',
 })
@@ -53,7 +51,6 @@ export class CatalogPage {
   private readonly cart = inject(CartStore);
   private readonly toasts = inject(Toasts);
   private readonly router = inject(Router);
-  protected readonly look = inject(Look);
   protected readonly store = inject(Store);
   protected readonly permissions = inject(Permissions);
   private readonly params = toSignal(inject(ActivatedRoute).queryParamMap);

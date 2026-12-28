@@ -1,7 +1,7 @@
 .find,
 aside > section,
 .recent a {
-  border: 1.5px solid var(--line);
+  border: 2px solid var(--line);
 }
 
 .find {
@@ -43,7 +43,8 @@ aside > section,
 
 .timeline {
   flex: 1.7 1 460px;
-  padding: 10px 0;
+  padding: 26px 26px 10px;
+  border: 2px solid var(--line);
 }
 
 aside {
@@ -110,18 +111,17 @@ li:last-child .rail::after {
   padding-bottom: 20px;
 }
 
-of-units {
-  --unit: 18px;
-
-  margin: 8px 0 2px;
+li + li .body {
+  padding-top: 14px;
+  border-top: 3px dashed var(--track);
 }
 
-.body h2 {
-  font-size: 20px;
-}
-
+.body h2,
 .when {
-  font-weight: 600;
+  font-family: var(--display);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.05;
 }
 
 .more {
@@ -170,24 +170,10 @@ pre {
   padding: 18px 20px 20px;
 }
 
+.summary .between {
+  align-items: center;
+}
+
 .summary strong {
-  font-size: 28px;
-  letter-spacing: -0.02em;
-}
-
-:host-context([data-look='guia']) .timeline {
-  padding: 26px 26px 10px;
-  border: 2px solid var(--line);
-}
-
-:host-context([data-look='guia']) li + li .body {
-  padding-top: 14px;
-  border-top: 3px dashed var(--track);
-}
-
-:host-context([data-look='guia']) .body h2,
-:host-context([data-look='guia']) .when {
-  font-family: var(--display);
-  font-size: 26px;
-  line-height: 1.05;
+  font-size: 40px;
 }

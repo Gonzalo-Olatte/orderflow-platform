@@ -1,63 +1,10 @@
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
-  gap: 32px 20px;
+  gap: 20px;
 }
 
-/* A: la bodega completa, pieza por pieza, sobre el color de la tienda. */
-.wall {
-  margin: 0 -28px 0 -29px;
-  padding: 36px 28px 28px 30px;
-  background: var(--field);
-  color: var(--on-field);
-}
-
-.wall p {
-  max-width: 60ch;
-  margin-top: 10px;
-  font-size: 16px;
-}
-
-.shelf {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 26px 20px;
-  margin-top: 32px;
-}
-
-.lot {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 104px;
-  padding: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-}
-
-.lot:focus-visible {
-  outline-color: var(--on-field);
-  outline-offset: 6px;
-}
-
-.lot of-units {
-  --unit: clamp(13px, 1.05vw, 18px);
-  --unit-gap: 4px;
-
-  flex-flow: column-reverse wrap;
-  align-content: flex-start;
-  max-height: calc(8 * (var(--unit) + var(--unit-gap)));
-  margin-bottom: 12px;
-}
-
-.lot span {
-  font-weight: 500;
-}
-
-/* B: el resumen es la cabecera de una guía de despacho. */
+/* El resumen es la cabecera de una guía de despacho. */
 .manifest {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 50%), 1fr));
@@ -106,15 +53,18 @@
 }
 
 .product {
+  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border: 2px solid var(--line);
 }
 
 .photo {
   position: relative;
   aspect-ratio: 4 / 3;
   overflow: hidden;
+  border-bottom: 2px solid var(--line);
 }
 
 .photo of-product-photo {
@@ -130,26 +80,31 @@
   flex: 1;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 0 0;
+  padding: 14px 16px 16px;
 }
 
-.body h2 {
-  font-size: 18px;
+.body h2,
+.price {
+  font-family: var(--display);
+  font-size: 24px;
+  line-height: 1;
+}
+
+.body of-barcode {
+  margin-top: auto;
 }
 
 .count {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 10px;
+  margin: 2px -16px 0;
+  padding: 14px 16px 0;
 }
 
 .count strong {
-  font-size: 44px;
+  font-size: 64px;
   line-height: 0.9;
-}
-
-.price {
-  font-size: 17px;
 }
 
 .tags {
@@ -166,6 +121,9 @@
 .actions {
   display: flex;
   gap: 8px;
+}
+
+.sheet .actions {
   margin-top: auto;
 }
 
@@ -175,15 +133,12 @@
 
 .over {
   position: absolute;
-  top: 12px;
+  bottom: 10px;
   left: 12px;
   background: var(--card);
 }
 
 /* Toda la tarjeta abre la ficha; el nombre es el botón que lee un lector de pantalla. */
-.product {
-  position: relative;
-}
 
 .open {
   min-height: 0;
@@ -214,6 +169,7 @@
 .sheet-photo {
   min-height: 300px;
   overflow: hidden;
+  border-radius: var(--radius-control);
 }
 
 .sheet-text {
@@ -223,11 +179,12 @@
 }
 
 .sheet-text .between {
+  align-items: center;
   flex-wrap: wrap;
 }
 
 .sheet-text .figure {
-  font-size: 38px;
+  font-size: 52px;
 }
 
 dl {
@@ -250,57 +207,4 @@ dt {
 
 dd {
   font-weight: 600;
-}
-
-/* B: cada producto es una etiqueta colgante, con su ojal y su código de barras legible. */
-:host-context([data-look='guia']) .product {
-  position: relative;
-  padding-top: 46px;
-  border: 2px solid var(--line);
-  border-radius: 30px 30px 10px 10px;
-}
-
-:host-context([data-look='guia']) .product::before {
-  position: absolute;
-  z-index: 1;
-  top: 11px;
-  left: 50%;
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--line);
-  border-radius: 50%;
-  background: var(--bg);
-  translate: -50% 0;
-  content: '';
-}
-
-:host-context([data-look='guia']) .over {
-  top: auto;
-  bottom: 10px;
-}
-
-:host-context([data-look='guia']) .body {
-  padding: 14px 16px 16px;
-}
-
-:host-context([data-look='guia']) .body h2,
-:host-context([data-look='guia']) .price {
-  font-family: var(--display);
-  font-size: 24px;
-  line-height: 1;
-}
-
-:host-context([data-look='guia']) .count strong {
-  font-size: 64px;
-}
-
-@media (width < 760px) {
-  .wall {
-    margin: 0 -14px;
-    padding: 24px 14px;
-  }
-
-  .shelf {
-    justify-content: flex-start;
-  }
 }

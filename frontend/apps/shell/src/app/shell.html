@@ -21,6 +21,10 @@
       </a>
     }
   </nav>
+  <button type="button" class="scheme" (click)="scheme.toggle()">
+    <of-icon [name]="scheme.dark() ? 'sun' : 'moon'" [size]="18" />
+    {{ scheme.dark() ? 'Modo claro' : 'Modo oscuro' }}
+  </button>
   <button type="button" class="live" [class]="live.state()" (click)="live.retryNow()">
     <span class="dot" aria-hidden="true"></span>
     <span role="status">{{ liveLabel() }}</span>

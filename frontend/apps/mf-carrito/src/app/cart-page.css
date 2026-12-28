@@ -16,6 +16,7 @@ aside {
   display: flex;
   flex-wrap: wrap;
   overflow: hidden;
+  border: 2px solid var(--line);
 }
 
 .photo {
@@ -38,8 +39,11 @@ aside {
   padding: 18px 20px;
 }
 
+.body h2,
 .amount {
-  font-size: 21px;
+  font-family: var(--display);
+  font-size: 28px;
+  line-height: 1.05;
 }
 
 .strong {
@@ -48,7 +52,8 @@ aside {
 }
 
 .controls {
-  margin-top: auto;
+  margin: auto -20px 0;
+  padding: 14px 20px 0;
 }
 
 .controls .quiet {
@@ -75,31 +80,7 @@ aside {
 }
 
 .expiry {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 22px;
-}
-
-.expiry p {
-  display: flex;
-  flex-direction: column;
-}
-
-.expiry strong {
-  font-size: 26px;
-  letter-spacing: -0.02em;
-}
-
-circle {
-  fill: none;
-  stroke: var(--tone);
-  stroke-linecap: round;
-  stroke-width: 9;
-}
-
-.track {
-  stroke: var(--track);
+  color: var(--tone);
 }
 
 .total {
@@ -107,18 +88,17 @@ circle {
   flex-direction: column;
   gap: 14px;
   padding: 22px;
+  border: 2px solid var(--line);
 }
 
 .sum {
   align-items: baseline;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+  margin: 0 -22px;
+  padding: 14px 22px 0;
 }
 
 .sum strong {
-  font-size: 32px;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
+  font-size: 56px;
 }
 
 .buy {
@@ -130,8 +110,9 @@ circle {
   text-align: center;
 }
 
-.item,
-.expiry,
-.total {
-  border: 1.5px solid var(--line);
+@media (width < 620px) {
+  .photo {
+    flex-basis: 100%;
+    max-width: none;
+  }
 }

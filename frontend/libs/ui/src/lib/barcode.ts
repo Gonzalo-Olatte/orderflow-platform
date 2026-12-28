@@ -42,24 +42,34 @@ const CODE: Readonly<Record<string, string>> = {
   '*': '010010100',
 };
 
-/** Código de barras Code 39 con el texto recibido. */
+/** Código de barras Code 39 con su texto debajo, como en una etiqueta. */
 @Component({
   selector: 'of-barcode',
-  host: { 'aria-hidden': 'true' },
-  template: `<svg [attr.viewBox]="'0 0 ' + drawing().width + ' 40'" preserveAspectRatio="none">
-    <path [attr.d]="drawing().path" />
-  </svg>`,
+  template: `<svg
+      aria-hidden="true"
+      [attr.viewBox]="'0 0 ' + drawing().width + ' 40'"
+      preserveAspectRatio="none"
+    >
+      <path [attr.d]="drawing().path" /></svg
+    >{{ value() }}`,
   styles: `
     :host {
       display: block;
-      padding: 0 8px;
+      padding: 6px 10px 4px;
+      border-radius: 4px;
       background: #ffffff;
+      color: #000000;
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.18em;
+      text-align: center;
     }
 
     svg {
       display: block;
       width: 100%;
-      height: var(--barcode, 44px);
+      height: var(--barcode, 40px);
+      margin-bottom: 4px;
     }
 
     path {
