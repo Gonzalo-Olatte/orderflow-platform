@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from audit_catalog.domain.catalog import (
+    MAX_ALT_LENGTH,
     MAX_ATTRIBUTES,
     MAX_LIST_ITEMS,
     MAX_NAME_LENGTH,
@@ -13,6 +14,7 @@ from audit_catalog.domain.catalog import (
     RESERVED_NAMES,
     RESERVED_PREFIXES,
     CatalogProduct,
+    ProductImage,
     Sku,
     attribute_name,
     attribute_value,
@@ -22,6 +24,7 @@ from audit_catalog.domain.errors import (
     DomainError,
     InvalidCatalogProductError,
 )
+from audit_catalog.domain.rules import MAX_URL_LENGTH
 from audit_catalog.domain.shown import shown
 from audit_catalog.domain.tenant import TenantId
 
@@ -49,6 +52,7 @@ def test_the_catalog_errors_are_domain_errors():
 def test_the_limits_are_the_documented_ones():
     assert (MAX_ATTRIBUTES, MAX_NAME_LENGTH, MAX_TEXT_LENGTH, MAX_LIST_ITEMS) == (50, 40, 500, 20)
     assert MAX_SAFE_INTEGER == 9007199254740991
+    assert MAX_ALT_LENGTH == 200
     assert {
         "sku",
         "skus",
@@ -516,3 +520,113 @@ def test_removing_an_attribute_the_product_does_not_have():
 def test_removing_with_an_invalid_name():
     with invalid(f"Nombre de atributo inválido: 'Talla' {NAME_RULE}"):
         product(color="azul").remove_attribute("Talla")
+
+
+# --- Imagen -------------------------------------------------------------------------------
+
+WEBP = "/assets/products/jacket.webp"
+CDN = "https://cdn.example.com/"
+URL_RULE = "debe ser una URL https o una ruta del panel, de hasta 500 caracteres"
+ALT_RULE = "debe tener de 1 a 200 caracteres visibles"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        WEBP,
+        "/a.webp",
+        CDN + "productos/botas%20cafe.webp",
+        "https://localhost:8443/a.b/foto.svg.webp",
+        CDN + "x" * (MAX_URL_LENGTH - len(CDN) - 5) + ".webp",
+    ],
+)
+def test_valid_images(url):
+    assert ProductImage(url, "Botas").url == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/",
+        "/foto.svg",
+        "/foto.png",
+        "/foto.WEBP",
+        "/fotowebp",
+        "/foto.webp/",
+        "/.webp",
+        "/productos/.webp",
+        "/foto.webp?v=2",
+        "/foto.webp#x",
+        "/foto.svg?x=.webp",
+        "/foto.svg#a.webp",
+        CDN + "foto.jpg",
+        "https://cdn.webp",
+        "https://cdn.example.com?/foto.webp",
+    ],
+)
+def test_an_image_that_is_not_webp_is_rejected(url):
+    with invalid(f"image.url: debe ser una imagen WebP y terminar en .webp: {url!r}"):
+        ProductImage(url, "Botas")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "foto.webp",
+        "http://cdn.example.com/foto.webp",
+        "data:image/webp;base64,UklGRg==.webp",
+        "javascript:alert(1)//.webp",
+        "//otro.example.com/foto.webp",
+        "/\\otro.example.com/foto.webp",
+        "https://usuario:clave@cdn.example.com/foto.webp",
+        'https://cdn.example.com/a"b.webp',
+        "/foto.webp\n",
+        CDN + "x" * (MAX_URL_LENGTH - len(CDN) - 4) + ".webp",
+    ],
+)
+def test_an_image_follows_the_rules_of_the_brand_images(url):
+    with invalid(f"image.url: {URL_RULE}: {shown(url)}"):
+        ProductImage(url, "Botas")
+
+
+@pytest.mark.parametrize(
+    ("raw", "alt"), [(" Botas de cuero ", "Botas de cuero"), ("x" * 200, "x" * 200)]
+)
+def test_the_alternative_text_is_stored_trimmed(raw, alt):
+    assert ProductImage(WEBP, raw).alt == alt
+
+
+@pytest.mark.parametrize("raw", ["", "  ", "...", "x" * 201, "a\nb", "a\ud800", "\u3164"])
+def test_an_image_needs_a_visible_alternative_text(raw):
+    with invalid(f"image.alt: {ALT_RULE}: {shown(raw)}"):
+        ProductImage(WEBP, raw)
+
+
+@pytest.mark.parametrize(
+    ("url", "alt", "message"),
+    [(None, "Botas", "image.url: debe ser texto: None"), (WEBP, 7, "image.alt: debe ser texto: 7")],
+)
+def test_both_fields_of_an_image_must_be_text(url, alt, message):
+    with invalid(message):
+        ProductImage(url, alt)
+
+
+def test_a_product_may_have_an_image_that_the_attributes_never_touch():
+    image = ProductImage(WEBP, "Chaqueta")
+    created = CatalogProduct(TenantId("default"), Sku("TSH-001"), {"color": "azul"}, image=image)
+
+    created.update_attributes({"color": None})
+    created.replace_attributes({"talla": "M"})
+    created.remove_attribute("talla")
+
+    assert created.image == image
+
+
+def test_the_image_can_be_set_replaced_and_removed():
+    created = product(color="azul")
+    assert created.image is None
+    for image in (ProductImage(WEBP, "Chaqueta"), ProductImage("/b.webp", "Botas"), None):
+        created.change_image(image)
+        assert created.image == image
+    assert dict(created.attributes) == {"color": "azul"}

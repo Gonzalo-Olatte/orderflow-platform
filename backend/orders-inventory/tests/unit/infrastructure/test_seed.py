@@ -19,7 +19,7 @@ SKUS = tuple(product.sku for product in CATALOG)
 
 
 def test_the_catalog_is_valid_and_has_edge_cases():
-    assert len(set(SKUS)) == len(SKUS) == 10
+    assert len(set(SKUS)) == len(SKUS) == 11
     assert {product.currency for product in CATALOG} == {"CLP"}
     stocks = {product.sku: product.initial_stock for product in CATALOG}
     assert stocks["OUT-010"] == 0
@@ -59,15 +59,15 @@ def test_running_it_again_changes_nothing():
 def test_existing_products_are_not_overwritten():
     store = InMemoryStore()
     seed(lambda: InMemoryUnitOfWork(store), TENANT, CATALOG[:1])
-    adjust_stock(InMemoryUnitOfWork(store), AdjustStock(sku="TSH-001", change=-5))
-    change_price(InMemoryUnitOfWork(store), ChangePrice(sku="TSH-001", price="8990"))
+    adjust_stock(InMemoryUnitOfWork(store), AdjustStock(sku="AND-CHA-001", change=-2))
+    change_price(InMemoryUnitOfWork(store), ChangePrice(sku="AND-CHA-001", price="79990"))
 
     report = seed(lambda: InMemoryUnitOfWork(store), TENANT)
 
-    assert report.existing == ("TSH-001",)
+    assert report.existing == ("AND-CHA-001",)
     assert report.created == SKUS[1:]
-    view = get_product(InMemoryUnitOfWork(store), "TSH-001")
-    assert (view.on_hand, view.price) == (45, "8990")
+    view = get_product(InMemoryUnitOfWork(store), "AND-CHA-001")
+    assert (view.on_hand, view.price) == (3, "79990")
 
 
 def test_a_product_created_meanwhile_by_another_process_counts_as_existing(monkeypatch, json_logs):
@@ -77,7 +77,7 @@ def test_a_product_created_meanwhile_by_another_process_counts_as_existing(monke
 
     report = seed(lambda: InMemoryUnitOfWork(store), TENANT, CATALOG[:1])
 
-    assert report == SeedReport(created=(), existing=("TSH-001",))
+    assert report == SeedReport(created=(), existing=("AND-CHA-001",))
 
 
 def test_a_second_run_leaves_no_warnings(json_logs):
@@ -118,8 +118,8 @@ def test_main_seeds_the_store_and_prints_a_summary(monkeypatch, capsys, engine):
 
     assert engine.disposed
     assert capsys.readouterr().out.splitlines() == [
-        "Seed: 1 productos creados, 9 ya existían (sin cambios).",
-        "  + TSH-001",
+        "Seed: 1 productos creados, 10 ya existían (sin cambios).",
+        "  + AND-CHA-001",
         *(f"  = {sku}" for sku in SKUS[1:]),
     ]
 

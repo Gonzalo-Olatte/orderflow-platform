@@ -349,7 +349,7 @@ Una tarjeta por producto, ordenadas por SKU:
 
 | Parte | Dato |
 |---|---|
-| Producto | Miniatura, `name` y debajo `sku` |
+| Producto | Foto (`image` de audit-catalog, con su `alt`), `name` y debajo `sku`. Sin foto, o si no carga, la imagen genérica del panel |
 | Precio | `price` con formato de la moneda del tenant |
 | Stock | Barra con lo disponible y lo reservado sobre lo que hay en bodega, y debajo "`available` disponibles · `reserved` reservadas · `on_hand` en bodega". `available` va en negrita: rojo si es 0, ámbar si es igual o menor al umbral del tenant. `reserved` son órdenes pendientes de pago o pagadas por despachar |
 | Atributos | etiquetas `nombre: valor` de audit-catalog (hasta 3; si hay más, 2 y "+N"); al abrir el producto se ven todos |
@@ -357,8 +357,8 @@ Una tarjeta por producto, ordenadas por SKU:
 
 Las dos APIs se combinan así: `/products` (sin paginar) da los productos; los atributos se piden a
 `/catalog/products` página a página (`limit=100`, `next_after`) y se unen por `sku`. Un producto sin
-documento en el catálogo muestra "Sin atributos". Si audit-catalog responde 503, cada tarjeta
-muestra "Atributos no disponibles" y arriba aparece un aviso con "Reintentar"; el resto de la tarjeta
+documento en el catálogo muestra "Sin atributos" y la imagen genérica. Si audit-catalog responde 503, cada tarjeta
+muestra "Atributos no disponibles" con la imagen genérica y arriba aparece un aviso con "Reintentar"; el resto de la tarjeta
 se mantiene.
 
 - **Ajustar stock:** diálogo con el stock actual, un campo de cambio positivo o negativo (no se

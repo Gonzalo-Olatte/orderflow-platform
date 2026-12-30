@@ -31,28 +31,43 @@ from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyU
 
 CATALOG: tuple[CreateProduct, ...] = (
     CreateProduct(
+        sku="AND-CHA-001",
+        name="Chaqueta cortaviento",
+        price="89990",
+        currency="CLP",
+        initial_stock=5,
+    ),
+    CreateProduct(
+        sku="AND-BOT-014",
+        name="Botas de trekking",
+        price="129990",
+        currency="CLP",
+        initial_stock=32,
+    ),
+    CreateProduct(
+        sku="AND-MOC-207", name="Mochila de montaña", price="54990", currency="CLP", initial_stock=1
+    ),
+    CreateProduct(
+        sku="AND-SUE-033", name="Suéter de lana", price="39990", currency="CLP", initial_stock=46
+    ),
+    CreateProduct(
+        sku="AND-CAR-120",
+        name="Carpa dos personas",
+        price="159990",
+        currency="CLP",
+        initial_stock=5,
+    ),
+    CreateProduct(
+        sku="AND-GOR-009", name="Gorro de lana", price="12990", currency="CLP", initial_stock=63
+    ),
+    CreateProduct(
+        sku="AND-TER-051", name="Termo de acero", price="24990", currency="CLP", initial_stock=23
+    ),
+    CreateProduct(
+        sku="AND-TAZ-018", name="Tazón enlozado", price="9990", currency="CLP", initial_stock=40
+    ),
+    CreateProduct(
         sku="TSH-001", name="Polera OrderFlow", price="9990", currency="CLP", initial_stock=50
-    ),
-    CreateProduct(
-        sku="HOD-002", name="Polerón con capucha", price="24990", currency="CLP", initial_stock=20
-    ),
-    CreateProduct(
-        sku="MUG-003", name="Taza de cerámica", price="5990", currency="CLP", initial_stock=100
-    ),
-    CreateProduct(
-        sku="CAP-004", name="Jockey bordado", price="12990", currency="CLP", initial_stock=30
-    ),
-    CreateProduct(
-        sku="BAG-005", name="Bolso de tela", price="7990", currency="CLP", initial_stock=40
-    ),
-    CreateProduct(
-        sku="BTL-006", name="Botella térmica", price="15990", currency="CLP", initial_stock=25
-    ),
-    CreateProduct(
-        sku="NTB-007", name="Libreta de notas", price="3990", currency="CLP", initial_stock=80
-    ),
-    CreateProduct(
-        sku="STK-008", name="Pack de stickers", price="1990", currency="CLP", initial_stock=200
     ),
     CreateProduct(
         sku="LMT-009", name="Edición limitada", price="49990", currency="CLP", initial_stock=3
@@ -62,7 +77,8 @@ CATALOG: tuple[CreateProduct, ...] = (
     ),
 )
 """Productos en pesos chilenos (sin decimales). ``LMT-009`` tiene pocas unidades para probar
-la sobreventa y ``OUT-010`` ninguna, para probar el 409 por falta de stock."""
+la sobreventa y ``OUT-010`` ninguna, para probar el 409 por falta de stock. Los ``AND-`` tienen su
+imagen y sus atributos en el seed de audit-catalog; los otros tres quedan sin imagen a propósito."""
 
 
 @dataclass(frozen=True, slots=True)

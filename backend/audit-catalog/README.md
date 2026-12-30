@@ -361,7 +361,7 @@ function Show-Timeline($id) {
    producto, que no forman parte de la línea de tiempo: `StockReserved` (47) y `StockReleased` (50).
 
    ```powershell
-   $cancelled = New-PaidOrder "CAP-004"
+   $cancelled = New-PaidOrder "AND-GOR-009"
    Invoke-RestMethod "http://localhost:8000/orders/$cancelled/cancellation" -Method Post `
        -ContentType "application/json" -Body '{"reason": "CUSTOMER"}' | Out-Null
    Start-Sleep 5
@@ -381,7 +381,7 @@ function Show-Timeline($id) {
    `StockReserved` (53) y los `StockAdjusted` del despacho y del reingreso (56 y 60).
 
    ```powershell
-   $returned = New-PaidOrder "BAG-005"
+   $returned = New-PaidOrder "AND-TER-051"
    Invoke-RestMethod "http://localhost:8000/orders/$returned/dispatch" -Method Post -ContentType "application/json" `
        -Body '{"courier": "Chilexpress", "tracking_number": "CX-123"}' | Out-Null
    Invoke-RestMethod "http://localhost:8000/orders/$returned/deliver" -Method Post | Out-Null
@@ -435,7 +435,7 @@ contra el doble en memoria y contra MongoDB, con eventos registrados al revés y
 
 ## Catálogo con atributos dinámicos
 
-Cada producto del catálogo guarda atributos libres (color, talla, garantía…) que el negocio define
+Cada producto del catálogo guarda su imagen y atributos libres (color, talla, garantía…) que el negocio define
 sobre la marcha, sin un esquema fijo ni migraciones. Las reglas viven en el dominio
 (`domain/catalog.py`):
 
@@ -452,16 +452,19 @@ sobre la marcha, sin un esquema fijo ni migraciones. Las reglas viven en el domi
 | Valor | Texto (1 a 500 caracteres, sin espacios a los extremos, Unicode válido), entero (±9007199254740991, lo que JavaScript representa sin perder precisión), decimal finito, booleano o lista de 1 a 20 textos. Un booleano nunca se toma como número, y cada valor vuelve con su tipo: `true`, `1`, `1.5` y `"1"` son distintos. |
 | Límite | Hasta 50 atributos por producto. |
 | Mensajes | El valor recibido se muestra recortado a 60 caracteres: un nombre enorme no vuelve entero en la respuesta. |
+| Imagen | Opcional: dirección (`url`) y texto alternativo (`alt`), siempre juntos. La dirección sigue las reglas de las [imágenes de marca](#marca-por-tenant) (URL `https` o ruta del panel, sin descargarla) y además debe ser WebP: termina en `.webp`, en minúsculas y sin `?` ni `#`. El texto, de 1 a 200 caracteres visibles, dice qué muestra la foto a quien no puede verla. |
 | SKU | El mismo formato que orders-inventory (3 a 32 mayúsculas, dígitos o guiones); se acepta en minúsculas. |
 
 | Ruta | Qué hace | Errores |
 |------|----------|---------|
-| `POST /catalog/products` | Agrega un SKU con sus atributos iniciales (pueden ser ninguno). 201. | 409 si ya está |
+| `POST /catalog/products` | Agrega un SKU con sus atributos iniciales (pueden ser ninguno) y su imagen, si trae. 201. | 409 si ya está |
 | `GET /catalog/products?limit=&after=` | Lista por orden de SKU, de a `limit` (1 a 100, 50 por defecto); `next_after` pide la página siguiente. | |
-| `GET /catalog/products/{sku}` | El producto y sus atributos, ordenados por nombre. | 404 |
-| `PUT /catalog/products/{sku}/attributes` | Deja exactamente los atributos enviados. | 404, 409 |
+| `GET /catalog/products/{sku}` | El producto con su imagen (`null` si no tiene) y sus atributos, ordenados por nombre. | 404 |
+| `PUT /catalog/products/{sku}/attributes` | Deja exactamente los atributos enviados. No toca la imagen. | 404, 409 |
 | `PATCH /catalog/products/{sku}/attributes` | Agrega o cambia los enviados y quita los que vienen en `null`. | 404, 409 |
 | `DELETE /catalog/products/{sku}/attributes/{name}` | Quita un atributo. 204. | 404 si no lo tiene |
+| `PUT /catalog/products/{sku}/image` | Pone la imagen o reemplaza la que tenía: `{"url", "alt"}`. | 404, 409 |
+| `DELETE /catalog/products/{sku}/image` | La quita. 204, también si no tenía. | 404, 409 |
 | `DELETE /catalog/products/{sku}` | Quita el SKU del catálogo. 204. | 404 |
 
 Todas responden 422 si algo no cumple las reglas o el esquema y 503 si MongoDB no responde (el
@@ -471,8 +474,19 @@ detalle queda en el log `catalog.store.unavailable`, `WARNING`), con el mismo cu
 sigue funcionando.
 
 ```json
-{"sku": "TSH-001", "attributes": {"apto_lavadora": true, "color": "rojo", "talla": ["S", "M", "L"]}}
+{"sku": "TSH-001", "attributes": {"apto_lavadora": true, "color": "rojo", "talla": ["S", "M", "L"]},
+ "image": {"url": "https://cdn.example.com/productos/polera.webp", "alt": "Polera roja de manga corta"}}
 ```
+
+**Producto sin imagen.** La API entrega `null` y el panel muestra su imagen genérica. Lo resuelve el
+panel porque también la necesita cuando el producto no está en el catálogo, cuando audit-catalog no
+responde o cuando la foto no carga.
+
+**Datos de ejemplo.** `make seed` agrega ocho productos con foto y atributos, los mismos SKU que carga
+orders-inventory; los otros tres de ese servicio quedan sin foto a propósito. Es repetible y no pisa
+cambios. Sin `make`, desde esta carpeta: `uv run --env-file ../../.env audit-catalog-seed`. El origen
+y la licencia de cada foto están en
+[`LICENCIAS.md`](../../frontend/apps/shell/public/assets/products/LICENCIAS.md).
 
 **Tenant.** Cada tenant tiene su propio catálogo: el mismo SKU puede estar en dos tenants con
 atributos distintos. La plataforma todavía no identifica al tenant de una petición, así que la
@@ -483,11 +497,15 @@ API usa siempre `default`. Lo resuelve una sola dependencia (`current_tenant` en
 
 ```json
 {"_id": "default/TSH-001", "tenant_id": "default", "sku": "TSH-001",
- "revision": "5f0c9a…", "attributes": {"color": "rojo", "talla": ["S", "M", "L"]}}
+ "revision": "5f0c9a…", "attributes": {"color": "rojo", "talla": ["S", "M", "L"]},
+ "image": {"url": "https://cdn.example.com/productos/polera.webp", "alt": "Polera roja de manga corta"}}
 ```
 
 - La unicidad por tenant y SKU la da el índice de `_id`, que MongoDB crea siempre: no depende de
   crear índices al arrancar, así que la API sigue arrancando con MongoDB caído.
+- Los productos guardados antes de la v0.4.0 no tienen el campo `image` y se leen sin imagen; no hay que
+  migrar nada. Al actualizar, detener la API anterior: si cambia un producto después de que la nueva le
+  puso la foto, la borra.
 - Las páginas de un tenant se leen por el mismo índice, ya ordenadas por SKU.
 - **Cambios simultáneos:** cada cambio lee el producto, lo valida en el dominio y lo guarda solo si
   `revision` no cambió entretanto. `revision` es un valor al azar que se renueva en cada escritura,
@@ -526,6 +544,8 @@ producto con el de antes); termina con `Todo como se esperaba.` o con código 1:
 [OK ] Crear el mismo SKU otra vez: 409 (esperado 409)
 [OK ] Cambiar, agregar y quitar (null): 200 (esperado 200)
 [OK ] Quitar un atributo: 204 (esperado 204)
+[OK ] Poner la imagen: 200 (esperado 200)
+[OK ] Cambiar un atributo no toca la imagen: 200 (esperado 200)
 [OK ] Leer el producto: 200 (esperado 200)
 [OK ] Listar el catálogo: 200 (esperado 200)
 [OK ] Atributo reservado (price): 422 (esperado 422)
@@ -535,12 +555,17 @@ producto con el de antes); termina con `Todo como se esperaba.` o con código 1:
 [OK ] Objeto anidado: 422 (esperado 422)
 [OK ] Nombre con punto: 422 (esperado 422)
 [OK ] Entero fuera de rango: 422 (esperado 422)
+[OK ] Imagen que no es WebP: 422 (esperado 422)
+[OK ] Imagen WebP sin https: 422 (esperado 422)
+[OK ] Imagen sin texto alternativo: 422 (esperado 422)
 [OK ] Leer con MongoDB caído: 503 (esperado 503) en 2.0 s
 [OK ] Cambiar con MongoDB caído: 503 (esperado 503)
 [OK ] Health informa MongoDB caído: 200 (esperado 200)
 [OK ] Leer al volver MongoDB (nada cambió): 200 (esperado 200)
 [OK ] Health informa RabbitMQ caído: 200 (esperado 200)
 [OK ] Cambiar con RabbitMQ caído: 200 (esperado 200)
+[OK ] Quitar la imagen: 204 (esperado 204)
+[OK ] Leer el producto sin imagen: 200 (esperado 200)
 [OK ] Borrar el producto: 204 (esperado 204)
 [OK ] Leer el producto borrado: 404 (esperado 404)
 ```

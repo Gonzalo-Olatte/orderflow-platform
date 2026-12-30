@@ -149,7 +149,11 @@ def test_the_catalog_answers_503_while_mongodb_is_down_and_recovers(monkeypatch,
 
             proxy.up()
             recovered = _until(lambda: client.get(f"{CATALOG}/TSH-001"), 200)
-            assert recovered.json() == {"sku": "TSH-001", "attributes": {"color": "azul"}}
+            assert recovered.json() == {
+                "sku": "TSH-001",
+                "attributes": {"color": "azul"},
+                "image": None,
+            }
             patched = client.patch(f"{CATALOG}/TSH-001/attributes", json={"attributes": {"a": 1}})
             assert patched.json()["attributes"] == {"a": 1, "color": "azul"}
 
@@ -166,7 +170,7 @@ def test_the_catalog_works_without_rabbitmq(monkeypatch, test_db):
         read = client.get(f"{CATALOG}/MUG-002")
 
     assert [created.status_code, removed.status_code, read.status_code] == [201, 204, 200]
-    assert read.json() == {"sku": "MUG-002", "attributes": {}}
+    assert read.json() == {"sku": "MUG-002", "attributes": {}, "image": None}
     assert health["dependencies"] == {"mongodb": "up", "rabbitmq": "down"}
 
 

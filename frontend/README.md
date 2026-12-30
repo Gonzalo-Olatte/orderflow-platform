@@ -68,7 +68,11 @@ nunca un color escrito a mano: así funciona en claro, en oscuro y con el color 
 | `of-dialog`                          | Diálogo modal; al cerrarse emite `closed` y devuelve el foco   |
 | `of-state-message`, clase `skeleton` | Vista vacía o con error, y carga                               |
 | `of-scheme-switch`                   | Claro u oscuro; `Scheme` guarda la elección                    |
-| `of-icon`, `of-product-photo`        | Íconos y fotos                                                 |
+| `of-product-photo`                   | Foto del producto; sin ella, la imagen genérica                |
+| `of-icon`                            | Íconos                                                         |
+
+Las imágenes de `apps/shell/public/assets/products` son la genérica y las fotos de los datos de ejemplo, con
+su origen y licencia en [`LICENCIAS.md`](apps/shell/public/assets/products/LICENCIAS.md).
 
 Los botones son `<button>`: `class="primary"` para la acción principal y `class="quiet"` para la menor.
 `Store`, de `@orderflow/api`, aplica la marca de la tienda y da su zona horaria.

@@ -1,6 +1,8 @@
-import { Component } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
-import { ProductCard } from '@orderflow/ui';
+import { Component, signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ProductCard, ProductImage } from '@orderflow/ui';
+
+const BOOTS = { url: '/fotos/botas.webp', alt: 'Botas de cuero sobre una roca' };
 
 @Component({
   imports: [ProductCard],
@@ -14,7 +16,7 @@ import { ProductCard } from '@orderflow/ui';
       availableNote="disponibles"
       [available]="29"
       [tags]="['Cuero', '42']"
-      [photo]="photo"
+      [image]="image()"
       (opened)="opened()"
     >
       <button type="button" class="add">Agregar al carrito</button>
@@ -22,25 +24,33 @@ import { ProductCard } from '@orderflow/ui';
   `,
 })
 class Host {
-  photo: string | null = '/fotos/botas.webp';
+  readonly image = signal<ProductImage | null>(null);
   readonly opened = vi.fn();
 }
 
-function render(photo: string | null) {
+function render(image: ProductImage | null) {
   const fixture = TestBed.createComponent(Host);
-  fixture.componentInstance.photo = photo;
+  fixture.componentInstance.image.set(image);
   fixture.detectChanges();
   const element = fixture.nativeElement as HTMLElement;
   return { fixture, element, opened: fixture.componentInstance.opened };
 }
 
+function shownImage(element: HTMLElement) {
+  const image = element.querySelector('img');
+  return image && { url: image.getAttribute('src'), alt: image.alt };
+}
+
+function failImage(fixture: ComponentFixture<Host>) {
+  (fixture.nativeElement as HTMLElement).querySelector('img')?.dispatchEvent(new Event('error'));
+  fixture.detectChanges();
+}
+
 describe('ProductCard', () => {
   it('muestra foto, precio, atributos, código y stock del producto', () => {
-    const { element } = render('/fotos/botas.webp');
+    const { element } = render(BOOTS);
 
-    const photo = element.querySelector('img');
-    expect(photo?.getAttribute('src')).toBe('/fotos/botas.webp');
-    expect(photo?.alt).toBe('Botas de trekking');
+    expect(shownImage(element)).toEqual(BOOTS);
     expect(element.querySelector('h2')?.textContent.trim()).toBe('Botas de trekking');
     expect(element.querySelector('.price')?.textContent).toBe('$131.990');
     expect([...element.querySelectorAll('li')].map((tag) => tag.textContent)).toEqual([
@@ -52,21 +62,33 @@ describe('ProductCard', () => {
     expect(element.querySelector('.count')?.textContent.trim()).toMatch(/^29\s*disponibles$/);
   });
 
-  it('si la foto no carga también muestra el ícono', () => {
-    const { fixture, element } = render('/fotos/rota.webp');
+  it('sin foto, o si no carga, muestra la imagen genérica', () => {
+    const generic = { url: '/assets/products/generic.webp', alt: 'Botas de trekking, sin foto' };
+    expect(shownImage(render(null).element)).toEqual(generic);
 
-    element.querySelector('img')?.dispatchEvent(new Event('error'));
-    fixture.detectChanges();
+    const { fixture, element } = render(BOOTS);
+    failImage(fixture);
+    expect(shownImage(element)).toEqual(generic);
+  });
 
-    expect(element.querySelector('img')).toBeNull();
+  it('si tampoco carga la genérica muestra un ícono, no una imagen rota', () => {
+    const { fixture, element } = render(BOOTS);
+    failImage(fixture);
+    failImage(fixture);
+
+    expect(shownImage(element)).toBeNull();
     expect(element.querySelector('of-product-photo of-icon')).not.toBeNull();
   });
 
-  it('sin foto muestra un ícono, no una imagen rota', () => {
-    const { element } = render(null);
+  it('una foto nueva se muestra aunque la anterior no haya cargado', () => {
+    const { fixture, element } = render(BOOTS);
+    failImage(fixture);
+    const other = { url: '/fotos/otras.webp', alt: 'Botas negras' };
 
-    expect(element.querySelector('img')).toBeNull();
-    expect(element.querySelector('of-product-photo of-icon')).not.toBeNull();
+    fixture.componentInstance.image.set(other);
+    fixture.detectChanges();
+
+    expect(shownImage(element)).toEqual(other);
   });
 
   it('el nombre abre el producto; los botones de la vista hacen solo lo suyo', () => {

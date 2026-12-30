@@ -6,10 +6,7 @@ Los tokens son los del contrato de ``docs/ui-spec.md`` (§3.1) y se nombran con 
 sigue a la ``typography.font_family`` del tenant si él define solo esta última.
 
 - **Colores:** ``#RRGGBB``; se guardan en mayúsculas.
-- **Imágenes:** una URL ``https`` o una ruta del propio panel (empieza con ``/``), solo con
-  caracteres que no pueden salirse de un atributo HTML ni de un ``url()`` de CSS. Nunca se descargan
-  para revisarlas: pedir desde el servidor una URL ajena abriría el acceso a la red interna. Por eso
-  el panel debe mostrarlas con ``<img>``, que no ejecuta los scripts de un SVG.
+- **Imágenes:** una URL ``https`` o una ruta del propio panel, con las reglas de ``rules``.
 - **Fuentes:** una lista de familias de CSS, sin caracteres que puedan cerrar la declaración.
 - **Contraste:** WCAG AA. Se mide sobre la marca completa, con los valores por defecto puestos:
   cambiar solo ``colors.text`` a blanco se rechaza, porque el fondo por defecto es casi blanco.
@@ -26,26 +23,17 @@ from types import MappingProxyType
 from typing import Self
 
 from audit_catalog.domain.errors import InvalidBrandError
+from audit_catalog.domain.rules import image_url, text, visible_text
 from audit_catalog.domain.shown import shown
 from audit_catalog.domain.tenant import TenantId
 
 MAX_DISPLAY_NAME_LENGTH = 60
-MAX_URL_LENGTH = 500
 MAX_FONT_LENGTH = 200
 MAX_PROBLEMS = 10
 MIN_TEXT_CONTRAST = 4.5
 MIN_GRAPHIC_CONTRAST = 3.0
 
 _COLOR_PATTERN = re.compile(r"#[0-9A-Fa-f]{6}")
-# Sin espacios, comillas, paréntesis, <, > ni barra invertida; sin usuario en la URL.
-_URL_CHARS = r"[A-Za-z0-9._~:/?#@!$&*+,;=%-]"
-_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-_URL_PATTERN = re.compile(
-    rf"https://{_LABEL}(?:\.{_LABEL})*(?::[0-9]{{1,5}})?(?:[/?#]{_URL_CHARS}*)?"
-    rf"|/(?!/){_URL_CHARS}*"
-)
-# Rellenos del alfabeto coreano: Python los cuenta como letras, pero no se ven.
-_BLANK_LETTERS = "\u115f\u1160\u3164\uffa0"
 _FAMILY = (
     r"(?:-?[A-Za-z][A-Za-z0-9-]*(?: [A-Za-z][A-Za-z0-9-]*)*|'[A-Za-z0-9 -]+'|\"[A-Za-z0-9 -]+\")"
 )
@@ -54,43 +42,15 @@ _FONT_PATTERN = re.compile(rf"{_FAMILY}(?:, ?{_FAMILY})*")
 type Rule = Callable[[object], str]
 
 
-def _text(raw: object) -> str:
-    if not isinstance(raw, str):
-        raise ValueError(f"debe ser texto: {shown(raw)}")
-    return raw
-
-
-def _display_name(raw: object) -> str:
-    name = _text(raw).strip()
-    visible = name.isprintable() and any(
-        character.isalnum() and character not in _BLANK_LETTERS for character in name
-    )
-    if not visible or len(name) > MAX_DISPLAY_NAME_LENGTH:
-        raise ValueError(
-            f"debe tener de 1 a {MAX_DISPLAY_NAME_LENGTH} caracteres visibles: {shown(raw)}"
-        )
-    return name
-
-
 def _color(raw: object) -> str:
-    color = _text(raw)
+    color = text(raw)
     if not _COLOR_PATTERN.fullmatch(color):
         raise ValueError(f"debe ser un color #RRGGBB: {shown(raw)}")
     return color.upper()
 
 
-def _image(raw: object) -> str:
-    url = _text(raw)
-    if len(url) > MAX_URL_LENGTH or not _URL_PATTERN.fullmatch(url):
-        raise ValueError(
-            f"debe ser una URL https o una ruta del panel, de hasta {MAX_URL_LENGTH} caracteres: "
-            f"{shown(raw)}"
-        )
-    return url
-
-
 def _font(raw: object) -> str:
-    family = _text(raw)
+    family = text(raw)
     if len(family) > MAX_FONT_LENGTH or not _FONT_PATTERN.fullmatch(family):
         raise ValueError(
             f"debe ser una lista de fuentes de hasta {MAX_FONT_LENGTH} caracteres: {shown(raw)}"
@@ -99,14 +59,14 @@ def _font(raw: object) -> str:
 
 
 def _option(options: tuple[str, ...], raw: object) -> str:
-    option = _text(raw)
+    option = text(raw)
     if option not in options:
         raise ValueError(f"debe ser {', '.join(options)}: {shown(raw)}")
     return option
 
 
 RULES: Mapping[str, Rule | Mapping[str, Rule]] = {
-    "display_name": _display_name,
+    "display_name": partial(visible_text, MAX_DISPLAY_NAME_LENGTH),
     "colors": {
         "primary": _color,
         "on_primary": _color,
@@ -124,16 +84,16 @@ RULES: Mapping[str, Rule | Mapping[str, Rule]] = {
         "focus_on_primary": _color,
     },
     "icons": {
-        "logo": _image,
-        "favicon": _image,
+        "logo": image_url,
+        "favicon": image_url,
         "set": partial(_option, ("outlined", "rounded", "sharp")),
     },
     "images": {
-        "empty_catalog": _image,
-        "empty_orders": _image,
-        "empty_cart": _image,
-        "empty_timeline": _image,
-        "error": _image,
+        "empty_catalog": image_url,
+        "empty_orders": image_url,
+        "empty_cart": image_url,
+        "empty_timeline": image_url,
+        "error": image_url,
     },
     "typography": {"font_family": _font, "heading_family": _font},
     "radius": partial(_option, ("none", "small", "medium", "large")),

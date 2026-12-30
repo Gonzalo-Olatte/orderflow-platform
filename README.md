@@ -72,7 +72,7 @@ El `Makefile` de la raíz agrupa las tareas habituales (requiere `make`, `docker
 | `make up`               | Levanta PostgreSQL, MongoDB y RabbitMQ y espera a que estén healthy.     |
 | `make down`             | Detiene la infraestructura (los volúmenes se conservan).                 |
 | `make migrate`          | Aplica las migraciones de PostgreSQL a la base configurada en `.env` y crea el tenant si falta. |
-| `make seed`             | Carga productos y stock de ejemplo (repetible; requiere `make migrate`). |
+| `make seed`             | Carga los productos de ejemplo: stock, foto y atributos (repetible; requiere `make migrate`). |
 | `make api`              | Levanta la API en <http://localhost:8000/docs> (requiere `make migrate`). |
 | `make audit-api`        | Levanta la API de audit-catalog en <http://localhost:8001/docs>.         |
 | `make consume`          | Registra en MongoDB los eventos que llegan a RabbitMQ, una sola vez cada uno. |
@@ -124,7 +124,7 @@ Los comandos de `make` cargan `.env`. Sin `make` (por ejemplo, en Windows), lo m
 ```bash
 uv run --env-file ../../.env alembic upgrade head            # make migrate, paso 1
 uv run --env-file ../../.env orders-inventory-tenant         # make migrate, paso 2
-uv run --env-file ../../.env orders-inventory-seed           # make seed
+uv run --env-file ../../.env orders-inventory-seed           # make seed, paso 1
 uv run --env-file ../../.env uvicorn orders_inventory.infrastructure.api.app:create_app --factory  # make api
 uv run --env-file ../../.env orders-inventory-relay          # make relay
 uv run --env-file ../../.env orders-inventory-expirer        # make expire
@@ -136,6 +136,7 @@ Y desde `backend/audit-catalog`:
 ```bash
 uv run --env-file ../../.env uvicorn audit_catalog.infrastructure.api.app:create_app --factory --port 8001 --ws-max-size 16384  # make audit-api
 uv run --env-file ../../.env audit-catalog-consumer          # make consume
+uv run --env-file ../../.env audit-catalog-seed              # make seed, paso 2
 ```
 
 Y desde `e2e/` (levanta por su cuenta los procesos de ambos servicios):

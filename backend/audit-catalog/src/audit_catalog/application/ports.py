@@ -51,7 +51,7 @@ class CatalogRepository(Protocol):
         ...
 
     def update(self, product: CatalogProduct) -> bool:
-        """Guarda sus atributos si la revisión guardada sigue siendo ``product.revision``.
+        """Guarda el producto si la revisión guardada sigue siendo ``product.revision``.
 
         Cada escritura deja una revisión que nunca se repite, tampoco si el producto se borra y se
         crea de nuevo. ``False`` si otro cambio se guardó antes o el producto ya no es el que se

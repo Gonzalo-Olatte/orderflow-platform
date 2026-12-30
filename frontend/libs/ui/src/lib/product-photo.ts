@@ -1,13 +1,25 @@
 import { Component, computed, input, signal } from '@angular/core';
 import { Icon } from './icon';
 
-/** Foto de un producto; ocupa todo el espacio de su contenedor. Sin foto, o si no carga, muestra un ícono. */
+/** Imagen de un producto, tal como la entrega audit-catalog. */
+export interface ProductImage {
+  readonly url: string;
+  readonly alt: string;
+}
+
+/** La sirve el shell. */
+export const GENERIC_IMAGE = '/assets/products/generic.webp';
+
+/**
+ * Foto de un producto; ocupa todo el espacio de su contenedor. Sin foto, o si no carga, muestra la
+ * imagen genérica; si tampoco esa carga, un ícono.
+ */
 @Component({
   selector: 'of-product-photo',
   imports: [Icon],
   template: `
-    @if (visible(); as src) {
-      <img [src]="src" [alt]="name()" (error)="failed.set(src)" />
+    @if (visible(); as photo) {
+      <img [src]="photo.url" [alt]="photo.alt" (error)="fail(photo.url)" />
     } @else {
       <of-icon name="catalog" [size]="32" />
     }
@@ -34,7 +46,15 @@ import { Icon } from './icon';
 })
 export class ProductPhoto {
   readonly name = input.required<string>();
-  readonly src = input<string | null>(null);
-  protected readonly failed = signal<string | null>(null);
-  protected readonly visible = computed(() => (this.src() === this.failed() ? null : this.src()));
+  readonly image = input<ProductImage | null>(null);
+  private readonly failed = signal<readonly string[]>([]);
+  protected readonly visible = computed(() =>
+    [this.image(), { url: GENERIC_IMAGE, alt: `${this.name()}, sin foto` }].find(
+      (photo) => photo && !this.failed().includes(photo.url),
+    ),
+  );
+
+  protected fail(url: string): void {
+    this.failed.update((failed) => [...failed, url]);
+  }
 }

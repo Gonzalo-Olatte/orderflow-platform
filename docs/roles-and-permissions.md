@@ -153,10 +153,12 @@ nueva con su propio permiso.
 |---|---|---|
 | `GET /catalog/products` | Listar fichas con sus atributos | `catalog:read` |
 | `GET /catalog/products/{sku}` | Ver una ficha | `catalog:read` |
-| `POST /catalog/products` | Crear la ficha de un producto | `products:create` |
+| `POST /catalog/products` | Crear la ficha de un producto, con atributos e imagen | `products:create` |
 | `PUT /catalog/products/{sku}/attributes` | Reemplazar los atributos | `products:edit_details` |
 | `PATCH /catalog/products/{sku}/attributes` | Cambiar algunos atributos | `products:edit_details` |
 | `DELETE /catalog/products/{sku}/attributes/{name}` | Quitar un atributo | `products:edit_details` |
+| `PUT /catalog/products/{sku}/image` | Poner o reemplazar la imagen | `products:edit_details` |
+| `DELETE /catalog/products/{sku}/image` | Quitar la imagen | `products:edit_details` |
 | `DELETE /catalog/products/{sku}` | Borrar la ficha (el producto sigue a la venta en orders-inventory) | `products:delete_details` |
 | `GET /orders/{order_id}/timeline` | Ver la línea de tiempo de una orden | `orders:read_timeline` |
 | `PUT /tenants/{tenant_id}/brand` | Reemplazar la marca | `store:edit_brand` o `stores:configure` |
@@ -193,10 +195,9 @@ Su permiso queda reservado para que los roles estén completos desde el principi
 | Acción | Permiso | Cuándo |
 |---|---|---|
 | Listar órdenes: `GET /orders` | `orders:read`; con `orders:read_own`, solo las propias | [4.3.2](https://app.clickup.com/t/1dffe4jg49z), este sprint |
-| Cambiar la imagen de un producto | `products:edit_details` | [4.2.2](https://app.clickup.com/t/1dffe4jg49y), este sprint |
 | Administrar usuarios y roles, y ver la actividad de los administradores | `users:read`, `users:manage`, `users:assign_roles`, `activity:read` | Al [exigir los permisos](https://app.clickup.com/t/1dffe4jg4a3) |
 | Aprobar o rechazar un reembolso | `orders:approve_refund` | [Después del inicio de sesión](https://app.clickup.com/t/1dffe4jg4h8) |
 | Ver y crear tiendas, y nombrar a su primer administrador | `stores:read`, `stores:create`, `stores:assign_admin` | Sin fecha; hoy solo existe la tienda `default`, que crea `make migrate` |
 
-Dar de alta productos, cambiar precios, editar atributos, políticas y marca ya existen en las APIs,
+Dar de alta productos, cambiar precios, editar atributos, imágenes, políticas y marca ya existen en las APIs,
 pero el panel de la v0.4.0 no tiene pantallas para ellas.

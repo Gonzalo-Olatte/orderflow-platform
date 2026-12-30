@@ -17,6 +17,10 @@ export type { UpdateAttributes$Params as UpdateAttributes$Params } from './fn/au
 export { updateAttributes as updateAttributes } from './fn/audit/update-attributes';
 export type { RemoveAttribute$Params as RemoveAttribute$Params } from './fn/audit/remove-attribute';
 export { removeAttribute as removeAttribute } from './fn/audit/remove-attribute';
+export type { SetImage$Params as SetImage$Params } from './fn/audit/set-image';
+export { setImage as setImage } from './fn/audit/set-image';
+export type { RemoveImage$Params as RemoveImage$Params } from './fn/audit/remove-image';
+export { removeImage as removeImage } from './fn/audit/remove-image';
 export type { ReadBrand$Params as ReadBrand$Params } from './fn/audit/read-brand';
 export { readBrand as readBrand } from './fn/audit/read-brand';
 export type { ReplaceBrand$Params as ReplaceBrand$Params } from './fn/audit/replace-brand';

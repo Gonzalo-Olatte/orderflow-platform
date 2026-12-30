@@ -2,7 +2,7 @@ import { Component, input, output } from '@angular/core';
 import { Badge, Tone } from './badge';
 import { Barcode } from './barcode';
 import { IconName } from './icon';
-import { ProductPhoto } from './product-photo';
+import { ProductImage, ProductPhoto } from './product-photo';
 
 /**
  * Un producto como etiqueta de bodega: foto, precio, código de barras y, bajo la línea de corte, su
@@ -15,7 +15,7 @@ import { ProductPhoto } from './product-photo';
   host: { class: 'card' },
   template: `
     <div class="photo">
-      <of-product-photo [name]="name()" [src]="photo()" />
+      <of-product-photo [name]="name()" [image]="image()" />
       <of-badge [tone]="tone()" [icon]="icon()">{{ status() }}</of-badge>
     </div>
     <div class="body">
@@ -51,7 +51,8 @@ export class ProductCard {
   readonly status = input.required<string>();
   readonly tone = input.required<Tone>();
   readonly icon = input<IconName>();
-  readonly photo = input<string | null>(null);
+  /** Sin imagen se muestra la genérica. */
+  readonly image = input<ProductImage | null>(null);
   readonly tags = input<readonly string[]>([]);
   readonly opened = output();
 }
