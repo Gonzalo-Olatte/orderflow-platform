@@ -64,7 +64,7 @@ las instancias, el mismo `event_id` sirve en cualquiera de ellas.
   el reloj del navegador con la hora del servidor (la primera versión, con `server_time` en
   `pong`) dependía de la hora del equipo y había que recalcularlo al recargar; con
   `seconds_left`, recargar o volver a la pestaña es releer un número.
-- Un evento de stock se entrega por dos canales (stock y el producto del carrito). El cliente
+- Un evento de producto (stock o precio, 4.2.3) se entrega por dos canales (stock y el producto del carrito). El cliente
   informa en `resume` el canal por el que recibió su último `event_id`, y la instancia reenvía
   también las entregas de ese mismo evento que venían después: un corte entre las dos no pierde
   el aviso del carrito.
@@ -140,8 +140,8 @@ audit-catalog.
   (precio o stock) y SKU, y no lo guarda en el historial, así que `resume` tampoco lo reenvía.
   Límites: la instancia solo compara con lo que ella repartió. Si el aviso viejo llega antes que el
   nuevo, o a una instancia recién arrancada, se reparte y el panel queda atrasado hasta el aviso
-  siguiente o hasta releer por REST (que no trae `position`, así que el panel no puede comparar por
-  su cuenta). No se pierde información porque cada aviso trae valores completos (el precio vigente,
+  siguiente o hasta releer por REST (que no trae `position`, así que el panel no puede comparar esa
+  lectura con un aviso). Desde la 4.2.3 el catálogo sí compara entre sí los precios que recibe en vivo. No se pierde información porque cada aviso trae valores completos (el precio vigente,
   el disponible), no diferencias. Por SKU la `position` sí
   sigue el orden real, a diferencia del hecho 2: orders-inventory escribe cada cambio de un
   producto con su fila bloqueada (lo fija `test_outbox_position.py`). Los eventos de una orden no

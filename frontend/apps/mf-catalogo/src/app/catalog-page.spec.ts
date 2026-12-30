@@ -654,6 +654,20 @@ describe('cambios en vivo', () => {
     expect(shown()).toEqual(['$59.990']);
   });
 
+  it.each([{}, { new_price: '1' }, { new_currency: 'CLP' }])(
+    'un cambio de precio sin sus datos se ignora y no tapa al siguiente: %j',
+    async (payload) => {
+      const page = await setup();
+      await page.answer();
+
+      await page.send(productEvent('ProductPriceChanged', JACKET.sku, payload, 30));
+      expect(page.texts('.price', page.card(JACKET.sku))).toEqual(['$89.990']);
+
+      await page.send(repriced(JACKET.sku, '79990.00', 29));
+      expect(page.texts('.price', page.card(JACKET.sku))).toEqual(['$79.990']);
+    },
+  );
+
   it('un cambio de precio y uno de stock durante una lectura se conservan los dos', async () => {
     const page = await setup();
     await page.send(repriced(JACKET.sku, '79990.00'));

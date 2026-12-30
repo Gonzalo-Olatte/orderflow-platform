@@ -210,7 +210,7 @@ export class CatalogData {
     }
   }
 
-  /** Lo que cambia el evento; `null` si no es de precio ni de stock, o si es un precio atrasado. */
+  /** Lo que cambia el evento; `null` si es un precio atrasado o si le faltan los datos. */
   private changeIn({
     event_type,
     aggregate_id: sku,
@@ -218,13 +218,14 @@ export class CatalogData {
     payload,
   }: LiveEvent): Stock | Price | null {
     if (event_type === 'ProductPriceChanged') {
+      const { new_price: price, new_currency: currency } = payload;
+      if (typeof price !== 'string' || typeof currency !== 'string') return null;
       // Un precio cambia rara vez: si uno viejo pisara al vigente, nada lo corregiría pronto.
       if (position !== null) {
         if (position < (this.pricePositions.get(sku) ?? position)) return null;
         this.pricePositions.set(sku, position);
       }
-      const { new_price, new_currency } = payload as { new_price: string; new_currency: string };
-      return { price: new_price, currency: new_currency };
+      return { price, currency };
     }
     // Los eventos de stock son los que traen las tres cantidades.
     if (!('available' in payload)) return null;

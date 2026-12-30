@@ -696,7 +696,7 @@ el historial de cada instancia, en el [ADR 0005](../../docs/adr/0005-reanudacion
   (evento desconocido, RabbitMQ caído o perdido después de él, o son más), responde
   `complete: false` y el panel vuelve a leer por REST. El cliente informa también
   el canal por el que recibió su último evento, para no perder el aviso del carrito de un
-  evento de stock cortado entre sus dos entregas.
+  evento de producto (stock o precio) cortado entre sus dos entregas.
 - **Capas.** `application/live.py` decide a qué canales va cada evento, reparte entre los
   suscriptores y calcula lo que se perdió un cliente (`LiveHub`, `RecentEvents`, sin dependencias
   de infraestructura). `infrastructure/live/` tiene el
@@ -779,6 +779,7 @@ heartbeat de 3 s para no esperar los 90 s reales. Termina con
 [OK ] El evento de otra orden no llega; el de stock sí
 [OK ] Desuscribirse de la orden
 [OK ] Tras desuscribirse no llegan sus eventos
+[OK ] El canal stock también trae los cambios de precio
 == Avisos del carrito ==
 [OK ] Suscribir el carrito con sus SKU (quedan en mayúsculas)
 [OK ] price_changed con el precio anterior y el nuevo
