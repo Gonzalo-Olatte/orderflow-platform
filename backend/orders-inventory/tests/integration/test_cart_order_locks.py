@@ -31,7 +31,7 @@ from orders_inventory.application.use_cases.orders import (
     expire_unpaid_orders,
 )
 from orders_inventory.domain.cart import CartId, CartPolicy
-from orders_inventory.domain.order import OrderPolicy
+from orders_inventory.domain.order import OrderId, OrderPolicy
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
@@ -69,7 +69,7 @@ def test_a_cart_is_edited_while_an_order_holds_its_products(shop):
     cart_id = cart_with_both(shop)
     with SqlAlchemyUnitOfWork(shop) as uow:
         products = uow.products.get_many_for_update([MUG, TSHIRT])
-        products[MUG].reserve(Quantity(1))
+        products[MUG].reserve(Quantity(1), OrderId.new())
         uow.products.flush()  # la reserva ya está escrita, sin confirmar
 
         edited = change_quantity(
@@ -100,7 +100,7 @@ def test_a_product_is_locked_while_a_cart_is_being_saved(shop, many):
                 locked = uow.products.get_for_update(MUG)
                 assert locked is not None
                 product = locked
-            product.reserve(Quantity(2))
+            product.reserve(Quantity(2), OrderId.new())
             uow.commit()
 
         saving.commit()

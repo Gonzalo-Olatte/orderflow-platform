@@ -243,7 +243,7 @@ class UnitOfWorkContract:
         with new_uow() as uow:
             product = uow.products.get_for_update(TSHIRT)
             assert product is not None
-            product.reserve(Quantity(2))
+            product.reserve(Quantity(2), OrderId.new())
             product.change_price(clp("8990"))
             uow.commit()
         with new_uow() as uow:
@@ -256,7 +256,7 @@ class UnitOfWorkContract:
         with new_uow() as uow:
             product = uow.products.get(TSHIRT)
             assert product is not None
-            product.reserve(Quantity(1))
+            product.reserve(Quantity(1), OrderId.new())
             with pytest.raises(PersistenceUsageError, match="se leyó sin bloqueo"):
                 uow.commit()
         with new_uow() as uow:
@@ -727,14 +727,14 @@ class UnitOfWorkContract:
         with new_uow() as uow:
             first = uow.products.get_for_update(TSHIRT)
             assert first is not None
-            first.reserve(Quantity(1))
+            first.reserve(Quantity(1), OrderId.new())
             uow.commit()
 
             second = uow.products.get_for_update(TSHIRT)
             assert second is not None
             assert second is not first
             assert second.stock.reserved == Quantity(1)
-            second.reserve(Quantity(1))
+            second.reserve(Quantity(1), OrderId.new())
             uow.commit()
         with new_uow() as uow:
             loaded = uow.products.get(TSHIRT)
@@ -751,7 +751,7 @@ class UnitOfWorkContract:
                 products = uow.products.get_many_for_update([TSHIRT, MUG])
                 order = new_order()
                 for line in order.lines:
-                    products[line.sku].reserve(line.quantity)
+                    products[line.sku].reserve(line.quantity, order.id)
                 pay(order)
                 products[TSHIRT].increase_stock(Quantity(4))
                 uow.orders.add(order)
@@ -770,6 +770,12 @@ class UnitOfWorkContract:
             "StockAdjusted",
         ]
         assert ("MUG-002", "StockReserved") in by_aggregate
+        sources = {
+            (row["event_type"], row["payload"]["source_order_id"])
+            for row in rows
+            if row["event_type"].startswith("Stock")
+        }
+        assert sources == {("StockReserved", str(order.id)), ("StockAdjusted", None)}
         assert {row["correlation_id"] for row in rows} == {"req-2.2"}
         paid_row = next(row for row in rows if row["event_type"] == "OrderPaid")
         assert paid_row["payload"] == {
@@ -804,7 +810,7 @@ class UnitOfWorkContract:
             product = uow.products.get_for_update(TSHIRT)
             assert product is not None
             with pytest.raises(InsufficientStockError):
-                product.reserve(Quantity(6))
+                product.reserve(Quantity(6), OrderId.new())
             uow.commit()
         with new_uow() as uow:
             loaded = uow.products.get(TSHIRT)

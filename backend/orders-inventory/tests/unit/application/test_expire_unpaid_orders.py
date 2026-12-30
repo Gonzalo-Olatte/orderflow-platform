@@ -86,8 +86,22 @@ def test_an_unpaid_order_past_its_deadline_is_cancelled_and_its_stock_released(u
     assert stock(store) == {"TSH-001": (5, 1), "MUG-002": (2, 0)}
     assert events(store)[placed:] == ["StockReleased", "StockReleased", "OrderCancelled"]
     assert [row["payload"] for row in store.outbox[placed:-1]] == [
-        {"sku": "MUG-002", "quantity": 1, "on_hand": 2, "reserved": 0, "available": 2},
-        {"sku": "TSH-001", "quantity": 2, "on_hand": 5, "reserved": 1, "available": 4},
+        {
+            "sku": "MUG-002",
+            "quantity": 1,
+            "on_hand": 2,
+            "reserved": 0,
+            "available": 2,
+            "source_order_id": view.order_id,
+        },
+        {
+            "sku": "TSH-001",
+            "quantity": 2,
+            "on_hand": 5,
+            "reserved": 1,
+            "available": 4,
+            "source_order_id": view.order_id,
+        },
     ]
     assert store.outbox[-1]["payload"]["reason"] == "PAYMENT_EXPIRED"
 

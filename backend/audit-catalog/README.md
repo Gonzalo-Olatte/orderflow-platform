@@ -89,7 +89,8 @@ RabbitMQ vuelve a entregar el mensaje y el índice único evita el segundo regis
 Cada documento guarda el sobre del evento (`event_id`, `event_type`, `event_version`,
 `aggregate_id`, `occurred_at`, `position`, `payload`), su `correlation_id`, `recorded_at` y
 `order_id`, que es `null` en los eventos de producto (`StockAdjusted`, `StockReserved`,
-`StockReleased` y `ProductPriceChanged`).
+`StockReleased` y `ProductPriceChanged`). En los de stock, `payload.source_order_id` es la orden que
+movió las unidades, o `null` si fue un ajuste manual; la conexión en vivo no lo envía.
 MongoDB guarda los instantes con precisión de milisegundos. Al arrancar, el consumidor crea los
 índices `uq_events_event_id` (único) y `ix_events_order_id_position`.
 

@@ -87,7 +87,7 @@ def place_order(
                 f"disponible {product.available}"
             )
     for line in order.lines:
-        products[line.sku].reserve(line.quantity)
+        products[line.sku].reserve(line.quantity, order.id)
     return order
 
 
@@ -123,7 +123,7 @@ def _release_after(
     _check_reservation(order, moves, Stock.release)
     transition()
     for product, quantity in moves:
-        product.release(quantity)
+        product.release(quantity, order.id)
 
 
 def cancel_order(order: Order, products: Mapping[Sku, Product], reason: CancelReason) -> None:
@@ -149,7 +149,7 @@ def dispatch_order(
     _check_reservation(order, moves, Stock.consume)
     order.dispatch(shipment, policy)
     for product, quantity in moves:
-        product.consume_reservation(quantity)
+        product.consume_reservation(quantity, order.id)
 
 
 def receive_return(order: Order, products: Mapping[Sku, Product]) -> None:
@@ -157,4 +157,4 @@ def receive_return(order: Order, products: Mapping[Sku, Product]) -> None:
     moves = _stock_moves(order, products)
     order.receive_return()
     for product, quantity in moves:
-        product.increase_stock(quantity)
+        product.take_back(quantity, order.id)

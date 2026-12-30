@@ -84,6 +84,7 @@ def test_the_order_and_its_reservation_are_saved_together(shop):
         "MUG-002": 0,
         "TSH-001": 7,
     }
+    assert {row["payload"]["source_order_id"] for row in reservations} == {view.order_id}
 
 
 def test_insufficient_stock_leaves_no_partial_changes(shop):

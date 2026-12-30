@@ -5,7 +5,13 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from audit_catalog.application.live import Channel, ChannelKind, Subscription, SubscriptionKind
+from audit_catalog.application.live import (
+    STOCK,
+    Channel,
+    ChannelKind,
+    Subscription,
+    SubscriptionKind,
+)
 from audit_catalog.domain.events import AuditEvent
 from audit_catalog.infrastructure.live import protocol
 from audit_catalog.infrastructure.live.protocol import (
@@ -332,6 +338,18 @@ def product_event(event_type: str, payload: dict[str, object]) -> AuditEvent:
         payload=payload,
         correlation_id=None,
     )
+
+
+@pytest.mark.parametrize("event_type", ["StockAdjusted", "StockReserved", "StockReleased"])
+def test_the_live_connection_never_says_which_order_moved_the_stock(event_type):
+    """Con el id de una orden ajena se la puede leer o cancelar."""
+    moved = product_event(event_type, {"sku": "TSH-001", "available": 2, "source_order_id": ORDER})
+
+    stock = protocol.event_message(STOCK, moved)
+    cart = protocol.cart_message(Channel.of_product("TSH-001"), moved)
+
+    assert json.loads(stock)["event"]["payload"] == {"sku": "TSH-001", "available": 2}
+    assert ORDER not in stock + cart
 
 
 def test_a_price_change_becomes_a_cart_notice_with_both_prices():

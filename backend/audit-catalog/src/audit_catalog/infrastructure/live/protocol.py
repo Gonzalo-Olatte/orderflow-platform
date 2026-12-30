@@ -35,7 +35,7 @@ from pydantic_core import ErrorDetails
 from audit_catalog.application.live import Channel, ChannelKind, Subscription, SubscriptionKind
 from audit_catalog.domain.catalog import Sku
 from audit_catalog.domain.errors import DomainError
-from audit_catalog.domain.events import AuditEvent
+from audit_catalog.domain.events import STOCK_SOURCE_ORDER, AuditEvent
 
 MAX_ID_LENGTH = 64
 MAX_ORDER_ID_LENGTH = 64
@@ -425,6 +425,8 @@ def error(problem: ProtocolError) -> str:
 
 
 def event_message(channel: Channel, event: AuditEvent) -> str:
+    """El evento tal como se auditó, sin la orden que movió el stock: el canal ``stock`` es de todos
+    los productos, y con el id de una orden ajena se la puede leer o cancelar por REST."""
     return EventMessage(
         channel=channel.kind,
         order_id=channel.order_id,
@@ -436,7 +438,7 @@ def event_message(channel: Channel, event: AuditEvent) -> str:
             position=event.position,
             occurred_at=event.occurred_at,
             correlation_id=event.correlation_id,
-            payload=dict(event.payload),
+            payload={k: v for k, v in event.payload.items() if k != STOCK_SOURCE_ORDER},
         ),
     ).to_json()
 

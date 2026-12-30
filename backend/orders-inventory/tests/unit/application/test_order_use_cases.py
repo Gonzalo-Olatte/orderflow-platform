@@ -118,8 +118,22 @@ def test_creates_a_pending_order_that_reserves_its_stock(uow, store):
         ("OrderCreated", view.order_id),
     ]
     assert [row["payload"] for row in store.outbox[:2]] == [
-        {"sku": "MUG-002", "quantity": 2, "on_hand": 2, "reserved": 2, "available": 0},
-        {"sku": "TSH-001", "quantity": 2, "on_hand": 5, "reserved": 3, "available": 2},
+        {
+            "sku": "MUG-002",
+            "quantity": 2,
+            "on_hand": 2,
+            "reserved": 2,
+            "available": 0,
+            "source_order_id": view.order_id,
+        },
+        {
+            "sku": "TSH-001",
+            "quantity": 2,
+            "on_hand": 5,
+            "reserved": 3,
+            "available": 2,
+            "source_order_id": view.order_id,
+        },
     ]
 
 

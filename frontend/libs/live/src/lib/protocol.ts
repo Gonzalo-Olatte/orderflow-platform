@@ -1,7 +1,10 @@
 // Mensajes de `/ws`, como los define docs/live-protocol.md. No están en el OpenAPI de audit-catalog,
 // así que estos tipos no se generan.
 
-/** Un evento de dominio, con los campos de la línea de tiempo salvo `recorded_at`. */
+/**
+ * Un evento de dominio, con los campos de la línea de tiempo salvo `recorded_at`. En los eventos de
+ * stock, `payload` no trae `source_order_id`.
+ */
 export interface LiveEvent {
   readonly event_id: string;
   readonly event_type: string;

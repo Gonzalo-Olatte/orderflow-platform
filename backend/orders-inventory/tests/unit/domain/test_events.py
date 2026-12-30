@@ -29,6 +29,7 @@ from tests.unit.domain.helpers import NOW, POLICY
 
 TSHIRT = Sku("TSH-001")
 MUG = Sku("MUG-002")
+ORDER = OrderId.new()
 
 
 def tshirt(on_hand: int = 10) -> Product:
@@ -52,8 +53,12 @@ def place(products: dict[Sku, Product], *items: tuple[Sku, int]) -> Order:
 
 class TestDomainEventBase:
     def test_has_unique_id_utc_timestamp_and_version(self):
-        a = StockAdjusted(sku="A", change=1, on_hand=1, reserved=0, available=1)
-        b = StockAdjusted(sku="A", change=1, on_hand=1, reserved=0, available=1)
+        a = StockAdjusted(
+            sku="A", change=1, on_hand=1, reserved=0, available=1, source_order_id=None
+        )
+        b = StockAdjusted(
+            sku="A", change=1, on_hand=1, reserved=0, available=1, source_order_id=None
+        )
         assert isinstance(a.event_id, uuid.UUID)
         assert a.event_id != b.event_id
         assert a.occurred_at.tzinfo is UTC
@@ -62,7 +67,9 @@ class TestDomainEventBase:
         assert a.event_type == "StockAdjusted"
 
     def test_events_are_immutable(self):
-        event = StockAdjusted(sku="A", change=1, on_hand=1, reserved=0, available=1)
+        event = StockAdjusted(
+            sku="A", change=1, on_hand=1, reserved=0, available=1, source_order_id=None
+        )
         with pytest.raises(AttributeError):
             event.sku = "B"  # type: ignore[misc]
 
@@ -91,7 +98,7 @@ class TestDomainEventBase:
 class TestProductEvents:
     def test_increase_and_decrease_record_stock_adjusted(self):
         product = tshirt(on_hand=10)
-        product.reserve(Quantity(3))
+        product.reserve(Quantity(3), ORDER)
         product.pull_events()
         product.increase_stock(Quantity(5))
         product.decrease_stock(Quantity(2))
@@ -107,12 +114,13 @@ class TestProductEvents:
         )
         assert isinstance(second, StockAdjusted)
         assert (second.change, second.on_hand, second.available) == (-2, 13, 10)
+        assert (first.source_order_id, second.source_order_id) == (None, None)
 
     def test_consuming_a_reservation_records_stock_adjusted(self):
         product = tshirt(on_hand=10)
-        product.reserve(Quantity(4))
+        product.reserve(Quantity(4), ORDER)
         product.pull_events()
-        product.consume_reservation(Quantity(3))
+        product.consume_reservation(Quantity(3), ORDER)
 
         (event,) = product.pull_events()
         assert isinstance(event, StockAdjusted)
@@ -123,11 +131,21 @@ class TestProductEvents:
             1,
             6,
         )
+        assert event.source_order_id == str(ORDER)
+
+    def test_taking_back_returned_units_records_stock_adjusted(self):
+        product = tshirt(on_hand=10)
+        product.take_back(Quantity(2), ORDER)
+
+        (event,) = product.pull_events()
+        assert isinstance(event, StockAdjusted)
+        assert (event.change, event.on_hand, event.available) == (2, 12, 12)
+        assert event.source_order_id == str(ORDER)
 
     def test_reserve_and_release_record_the_available_units(self):
         product = tshirt(on_hand=10)
-        product.reserve(Quantity(4))
-        product.release(Quantity(3))
+        product.reserve(Quantity(4), ORDER)
+        product.release(Quantity(3), ORDER)
 
         reserved, released = product.pull_events()
         assert isinstance(reserved, StockReserved)
@@ -136,13 +154,14 @@ class TestProductEvents:
         assert isinstance(released, StockReleased)
         assert (released.sku, released.quantity) == ("TSH-001", 3)
         assert (released.on_hand, released.reserved, released.available) == (10, 1, 9)
+        assert reserved.source_order_id == released.source_order_id == str(ORDER)
 
     def test_failed_reserve_and_release_record_nothing(self):
         product = tshirt(on_hand=1)
         with pytest.raises(InsufficientStockError):
-            product.reserve(Quantity(2))
+            product.reserve(Quantity(2), ORDER)
         with pytest.raises(InvalidStockOperationError):
-            product.release(Quantity(1))
+            product.release(Quantity(1), ORDER)
         assert product.pull_events() == []
 
     def test_pull_events_empties_the_list(self):
@@ -159,10 +178,10 @@ class TestProductEvents:
 
     def test_failed_consumption_records_nothing(self):
         product = tshirt(on_hand=5)
-        product.reserve(Quantity(1))
+        product.reserve(Quantity(1), ORDER)
         product.pull_events()
         with pytest.raises(InvalidStockOperationError):
-            product.consume_reservation(Quantity(2))
+            product.consume_reservation(Quantity(2), ORDER)
         assert product.pull_events() == []
         assert product.stock == Stock(Quantity(5), Quantity(1))
 

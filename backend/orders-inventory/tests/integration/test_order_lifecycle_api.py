@@ -196,7 +196,7 @@ def due_order(engine: Engine) -> str:
                 TSHIRT, "Polera", Money.of("9990", "CLP"), Stock(Quantity(50), Quantity(0))
             )
             uow.products.add(products[TSHIRT])
-        products[TSHIRT].reserve(Quantity(1))
+        products[TSHIRT].reserve(Quantity(1), OrderId.new())
         line = OrderLine(TSHIRT, Quantity(1), Money.of("9990", "CLP"))
         uow.orders.add(Order.create(order_id, [line], CREATED_AT, POLICY))
         uow.commit()

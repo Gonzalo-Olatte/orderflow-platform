@@ -762,10 +762,9 @@ Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatc
 | `StockReleased` | Una orden se cancela, su pago se rechaza o vence | Lo reservado baja en `quantity` |
 
 Los tres traen cómo quedó el producto (`on_hand`, `reserved` y `available`), uno por producto de la
-orden, y salen en el mismo commit que el cambio. `StockReserved` y `StockReleased` no nombran la
-orden: sus unidades están en `OrderCreated` y `OrderCancelled`. El `correlation_id` es el de la
-petición o, en los jobs de vencimiento y conciliación, el de la pasada completa: si en ella se
-cancelan dos órdenes del mismo producto, no distingue a cuál corresponde cada `StockReleased`.
+orden, y salen en el mismo commit que el cambio. `source_order_id` es la orden que movió el stock
+(`null` en un ingreso o retiro manual). El `correlation_id` no basta para saberlo: en los jobs de
+vencimiento y conciliación es el de la pasada completa, que puede cancelar varias órdenes.
 
 El consumidor de audit-catalog aparta en `.dead` los tipos que no conoce y su API no los reparte en
 vivo: **los dos se despliegan antes que la API y los procesos de este servicio**.

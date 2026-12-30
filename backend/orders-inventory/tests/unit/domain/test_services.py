@@ -120,6 +120,7 @@ class TestPlaceOrder:
         assert (tshirts.sku, tshirts.quantity, tshirts.available) == ("TSH-001", 2, 8)
         assert isinstance(mugs, StockReserved)
         assert (mugs.sku, mugs.quantity, mugs.available) == ("MUG-002", 1, 4)
+        assert tshirts.source_order_id == mugs.source_order_id == str(order.id)
 
         products[TSHIRT].change_price(Money.of("25", "USD"))
         assert order.lines[0].unit_price == Money.of("19.99", "USD")
@@ -196,6 +197,7 @@ class TestReleasingServices:
         assert (tshirts.sku, tshirts.quantity, tshirts.available) == ("TSH-001", 4, 10)
         assert isinstance(mugs, StockReleased)
         assert (mugs.sku, mugs.quantity, mugs.available) == ("MUG-002", 2, 5)
+        assert tshirts.source_order_id == mugs.source_order_id == str(order.id)
 
     @pytest.mark.parametrize("reason", [CancelReason.CUSTOMER, CancelReason.STORE])
     def test_cancel_reason_reaches_the_order(self, reason):
@@ -245,7 +247,7 @@ class TestReleasingServices:
     def test_inconsistent_reservation_leaves_everything_untouched(self, release):
         products = catalog()
         order = placed(OrderStatus.PENDING_PAYMENT, products)
-        products[MUG].release(Quantity(1))
+        products[MUG].release(Quantity(1), OrderId.new())
         with raises_exactly(
             InvalidStockOperationError, "No se pueden liberar 2 unidades: reservadas 1"
         ):
@@ -265,6 +267,7 @@ class TestDispatchOrder:
         (tshirt_event,) = products[TSHIRT].pull_events()
         assert isinstance(tshirt_event, StockAdjusted)
         assert (tshirt_event.change, tshirt_event.on_hand, tshirt_event.available) == (-4, 6, 6)
+        assert tshirt_event.source_order_id == str(order.id)
 
     def test_unpaid_order_cannot_be_dispatched(self):
         products = catalog()
@@ -293,7 +296,7 @@ class TestDispatchOrder:
     def test_inconsistent_reservation_leaves_everything_untouched(self):
         products = catalog()
         order = placed(OrderStatus.AWAITING_DISPATCH, products)
-        products[MUG].release(Quantity(1))
+        products[MUG].release(Quantity(1), OrderId.new())
         pull_events(products)
         with raises_exactly(
             InvalidStockOperationError, "No se pueden despachar 2 unidades: reservadas 1"
@@ -317,6 +320,7 @@ class TestReceiveReturn:
         (mug_event,) = products[MUG].pull_events()
         assert isinstance(mug_event, StockAdjusted)
         assert (mug_event.change, mug_event.on_hand) == (2, 5)
+        assert mug_event.source_order_id == str(order.id)
 
     @pytest.mark.parametrize("status", [OrderStatus.DELIVERED, OrderStatus.RETURNED])
     def test_a_return_nobody_expects_changes_no_stock(self, status):

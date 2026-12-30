@@ -165,6 +165,12 @@ stock resultante, en la misma transacción que la orden. Como todo cambio de res
 agregado, ningún caso de uso puede olvidarlo. Se publican siempre; el panel decide cuáles muestra
 en el carrito, porque solo él conoce la cantidad que tiene.
 
+Cada evento de stock dice en `source_order_id` qué orden lo causó, también `StockAdjusted` al
+despachar o recibir una devolución; en un ajuste manual es `null`. La auditoría lo guarda, así que
+se sabe qué orden movió cada unidad aunque el job de vencimiento cancele varias en una pasada.
+**No sale por `/ws`**: el canal `stock` y el del carrito los puede abrir cualquiera, y con el id de
+una orden ajena se la puede leer o cancelar. Se revisará cuando haya inicio de sesión y permisos.
+
 Los tres eventos de stock informan lo mismo, cuánto queda, así que `LiveHub` los trata como una
 sola clase (`notice_kind`) al descartar avisos viejos y al compactar una reanudación. Con una clase
 por tipo, un ajuste atrasado pisaría el disponible que dejó una reserva posterior.
@@ -184,11 +190,10 @@ por tipo, un ajuste atrasado pisaría el disponible que dejó una reserva poster
 - El consumidor y la API de audit-catalog se despliegan antes que orders-inventory. Un consumidor
   anterior no conoce los tipos nuevos y los aparta en `.dead`; una API anterior los ignora, así que
   no los reparte en vivo ni los guarda para `resume`.
-- Los eventos no nombran la orden que movió el stock, y quien compra recibe también el aviso de su
-  propia reserva. El panel relee el carrito antes de mostrar que no alcanza: como la compra y la
-  reserva se guardan en la misma transacción, distingue su propia compra, también desde otra
-  pestaña. Cuesta una lectura solo cuando el disponible no alcanza. Agregar la orden al evento no lo
-  evitaba: otra pestaña no sabe cuál es la orden de su carrito sin leerlo.
+- Quien compra recibe también el aviso de su propia reserva. El panel relee el carrito antes de
+  mostrar que no alcanza: como la compra y la reserva se guardan en la misma transacción, distingue
+  su propia compra, también desde otra pestaña, que de todos modos no conoce su orden sin leerlo.
+  Cuesta una lectura solo cuando el disponible no alcanza.
 - Más eventos: uno por producto al reservar y otro al liberar. Una orden de un producto que vence
   sin pago pasa de 2 a 4. Los 10 000 eventos del historial cubren menos tiempo; pasado ese límite,
   el panel vuelve a leer por REST, como ya hacía. `LiveSettings.history` lo ajusta.

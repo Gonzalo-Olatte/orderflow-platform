@@ -101,7 +101,8 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
 
 - `event` trae los mismos campos que la línea de tiempo REST salvo `recorded_at`. Se envía
   después de que la auditoría lo guardó: lo que llega en vivo ya está en la línea de tiempo REST.
-  `aggregate_id` es la orden o, en los eventos de stock, el SKU.
+  `aggregate_id` es la orden o, en los eventos de stock, el SKU. A los eventos de stock se les
+  quita `source_order_id`, la orden que movió el stock: queda en la auditoría.
 - `price_changed` sale de `ProductPriceChanged` y `stock_changed` de cualquiera de los tres eventos
   de stock. Los tres traen `on_hand`, `reserved` y `available` ya actualizados; solo cambia el dato
   del movimiento: `change` en `StockAdjusted` y `quantity` en los otros dos. `available` es lo
@@ -282,10 +283,11 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
 - `stock_changed` llega con cada cambio de stock del SKU, también cuando la orden de otra persona
   reserva o libera unidades (4.2.1). Es un aviso, no una reserva: entre el aviso y la compra
   alguien puede llevarse la unidad, y por eso el checkout revalida el stock con bloqueo.
-- El aviso no dice qué orden movió el stock: quien compra recibe también el de su propia reserva. Por
-  eso, si `available` no alcanza, el panel relee el carrito (`GET /carts/{id}`) antes de avisar: la
-  compra y la reserva se guardan en la misma transacción, así que un carrito ya comprado se ve como
-  tal (spec de UI §5.2).
+- El aviso no dice qué orden movió el stock: con el id de una orden ajena, cualquiera podría leerla o
+  cancelarla por REST. Quien compra recibe también el aviso de su propia reserva; por eso, si
+  `available` no alcanza, el panel relee el carrito (`GET /carts/{id}`) antes de avisar: la compra y
+  la reserva se guardan en la misma transacción, así que un carrito ya comprado se ve como tal, con
+  su `order_id` (spec de UI §5.2).
 - El servidor no filtra: envía cada cambio, y el panel decide cuáles mostrar. En el carrito, solo
   cuando `available` queda por debajo de la cantidad que tiene (spec de UI §5.2). Un despacho no
   cambia `available` (esas unidades ya estaban reservadas), pero también llega.

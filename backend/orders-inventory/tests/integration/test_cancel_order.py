@@ -53,8 +53,22 @@ def test_cancelling_releases_the_stock_and_saves_order_cancelled(shop):
         if row["event_type"] == "StockReleased"
     }
     assert released == {
-        "TSH-001": {"sku": "TSH-001", "quantity": 3, "on_hand": 10, "reserved": 0, "available": 10},
-        "MUG-002": {"sku": "MUG-002", "quantity": 1, "on_hand": 1, "reserved": 0, "available": 1},
+        "TSH-001": {
+            "sku": "TSH-001",
+            "quantity": 3,
+            "on_hand": 10,
+            "reserved": 0,
+            "available": 10,
+            "source_order_id": view.order_id,
+        },
+        "MUG-002": {
+            "sku": "MUG-002",
+            "quantity": 1,
+            "on_hand": 1,
+            "reserved": 0,
+            "available": 1,
+            "source_order_id": view.order_id,
+        },
     }
     assert events(shop) == [
         "StockReserved",
