@@ -65,6 +65,7 @@ nunca un color escrito a mano: así funciona en claro, en oscuro y con el color 
 | `of-product-card`                    | Producto como etiqueta: foto, precio, código de barras y stock |
 | `of-badge`                           | Estado con color, texto e ícono                                |
 | `of-barcode`                         | Código de barras Code 39 del SKU                               |
+| `of-buy-button`                      | Comprar o crear la orden una sola vez, y abrir su detalle      |
 | `of-dialog`                          | Diálogo modal; al cerrarse emite `closed` y devuelve el foco   |
 | `of-state-message`, clase `skeleton` | Vista vacía o con error, y carga                               |
 | `of-scheme-switch`                   | Claro u oscuro; `Scheme` guarda la elección                    |
@@ -94,6 +95,17 @@ orders.createOrder({ 'Idempotency-Key': key, body: { items: [{ sku: 'TSH-001', q
 - Cada ruta es un método con el nombre de su función en Python (`create_order` → `createOrder`).
 - `createOrder$Response` entrega además las cabeceras, como `Idempotent-Replayed`. `StockAdjustments`, en
   `mf-catalogo`, muestra cómo repetir un envío cuyo resultado no se conoce.
+- Para comprar un carrito o crear una orden no se llama al cliente directamente, sino con `of-buy-button`:
+
+  ```html
+  <of-buy-button [purchase]="{ cart_id: cart.cart_id }" [disabled]="cart.price_changes" />
+  ```
+
+  Usa `Purchases`, que envía cada compra con una sola clave y la repite en silencio hasta conocer el
+  resultado ([`docs/ui-spec.md` §7.1](../docs/ui-spec.md)). `Purchases.open(compra)` dice si hay una sin
+  resultado: mientras tanto la pantalla no deja editar los datos. Si el cliente cambia el carrito después de
+  un rechazo, la pantalla llama a `dismiss()` del botón para borrar ese mensaje.
+
 - Toda petición espera 15 s como máximo y todo error de HTTP llega como `ApiError`.
 
 ## Conexión en vivo

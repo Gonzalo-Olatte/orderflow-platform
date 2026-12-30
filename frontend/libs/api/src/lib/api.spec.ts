@@ -134,6 +134,23 @@ describe('clientes generados', () => {
     });
   });
 
+  it.each([
+    ['2', 2],
+    [null, null],
+    ['Wed, 30 Dec 2026 12:00:00 GMT', null],
+  ])('entrega los segundos de Retry-After: %s', async (header, retryAfter) => {
+    const { orders, http } = setup();
+
+    const products = firstValueFrom(orders.listProducts());
+    http.expectOne('https://orders.test/products').flush(null, {
+      status: 409,
+      statusText: 'Conflict',
+      headers: header === null ? {} : { 'Retry-After': header },
+    });
+
+    await expect(products).rejects.toMatchObject({ retryAfter });
+  });
+
   it('informa estado 0 si no hubo respuesta', async () => {
     const { orders, http } = setup();
 
