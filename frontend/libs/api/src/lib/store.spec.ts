@@ -57,6 +57,9 @@ describe('Store', () => {
     ['es-CL', '$', null],
     ['es-CL', '1,2,3', null],
     ['es-CL', 'caro', null],
+    ['es-CL', '1e5', null],
+    ['es-CL', '-5', null],
+    ['es-CL', ',5', 0.5],
   ])('en %s, "%s" es el monto %s', async (locale, text, amount) => {
     const { store, http } = setup();
     const loaded = store.load();

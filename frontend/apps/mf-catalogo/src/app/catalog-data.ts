@@ -11,10 +11,18 @@ import {
 } from '@orderflow/api';
 import { Live, LiveEvent } from '@orderflow/live';
 import { catchError, EMPTY, expand, Observable, reduce, startWith, Subject, switchMap } from 'rxjs';
+import { CatalogItem } from './catalog-item';
 
 /** Cuánto se resalta un dato que cambió en vivo (docs/ui-spec.md §5.1). */
 export const HIGHLIGHT_MS = 2_000;
 const PAGE_SIZE = 100;
+
+/** Un ajuste enviado cuyo efecto todavía no se conoce, con el producto como estaba al enviarlo. */
+export interface OpenAdjustment {
+  readonly before: CatalogItem;
+  /** Se espera la respuesta; si es falso, la respuesta se perdió. */
+  readonly saving: boolean;
+}
 
 type Stock = Pick<ProductOut, 'on_hand' | 'reserved' | 'available'>;
 
@@ -40,6 +48,7 @@ export class CatalogData {
   private readonly upToDate = signal(false);
   private readonly failedDetails = signal(false);
   private readonly stoppedLive = signal(false);
+  private readonly openAdjustments = signal<ReadonlyMap<string, OpenAdjustment>>(new Map());
   private readonly changedSkus = signal<ReadonlySet<string>>(new Set());
   private readonly lastChange = signal('');
 
@@ -52,6 +61,8 @@ export class CatalogData {
   /** Si la última lectura de los productos ya respondió bien. */
   readonly fresh = this.upToDate.asReadonly();
   readonly detailsFailed = this.failedDetails.asReadonly();
+  /** Por SKU. Viven aquí y no en el diálogo: cerrarlo y volver a abrirlo no los olvida. */
+  readonly adjustments = this.openAdjustments.asReadonly();
   /** El servidor rechazó seguir el stock: los cambios no llegan solos. */
   readonly liveStopped = this.stoppedLive.asReadonly();
   /** Productos cuya cantidad disponible cambió hace menos de `HIGHLIGHT_MS`. */
@@ -93,6 +104,16 @@ export class CatalogData {
   /** Vuelve a leer las dos APIs. */
   load(): void {
     this.reads.next();
+  }
+
+  /** Registra en qué está el ajuste de un producto; `null` cuando ya se conoce su resultado. */
+  track(sku: string, adjustment: OpenAdjustment | null): void {
+    this.openAdjustments.update((all) => {
+      const next = new Map(all);
+      if (adjustment === null) next.delete(sku);
+      else next.set(sku, adjustment);
+      return next;
+    });
   }
 
   /** Vuelve a pedir los cambios de stock después de un rechazo. */

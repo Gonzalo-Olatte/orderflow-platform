@@ -65,7 +65,9 @@ let showModal: PropertyDescriptor | undefined;
 beforeEach(() => {
   // jsdom no implementa showModal.
   showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
-  HTMLDialogElement.prototype.showModal = vi.fn();
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
 });
 
 afterEach(() => {
@@ -506,6 +508,36 @@ describe('búsqueda, filtros y orden', () => {
   });
 });
 
+describe('foco', () => {
+  const adjust = (page: Page) => page.button('Ajustar stock', page.card(JACKET.sku));
+
+  it('sigue en la tarjeta que cambió de lugar', async () => {
+    const page = await setup();
+    await page.answer();
+    await page.click('Primero lo que falta');
+    const button = adjust(page);
+    button.focus();
+
+    await page.send(moved(JACKET.sku, 5, 5));
+
+    expect(page.names()[0]).toBe(JACKET.name);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('no vuelve a la vista si el usuario ya lo había sacado', async () => {
+    const page = await setup();
+    await page.answer();
+    const button = adjust(page);
+    button.focus();
+    button.blur();
+    await Promise.resolve();
+
+    await page.send(moved(BOOTS.sku, 30, 2));
+
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
 describe('cambios en vivo', () => {
   it('un aviso de stock actualiza la tarjeta sin volver a leer, la resalta y lo anuncia', async () => {
     const page = await setup();
@@ -836,6 +868,43 @@ describe('ajuste de stock', () => {
     await page.stable();
     expect(preview()).toBe('En bodega pasará de 15 a 16. Apartadas en órdenes: 2.');
     page.http.expectOne(URL);
+  });
+
+  it('cerrar y volver a abrir no olvida un ajuste sin resultado', async () => {
+    const { page, submit, save } = await openAdjust();
+    const preview = () => page.text('#adjust-preview');
+    const reopen = async () => {
+      await page.click('Volver');
+      await page.click('Ajustar stock', page.card(JACKET.sku));
+    };
+    await page.type('dialog input', '10');
+    submit();
+    await reopen();
+
+    // Todavía sin respuesta: no se puede escribir ni enviar otro.
+    expect(save()?.textContent.trim()).toBe('Guardando…');
+    expect(page.element.querySelector<HTMLInputElement>('dialog input')?.readOnly).toBe(true);
+    submit();
+    page.http.expectOne(URL).error(new ProgressEvent('error'));
+    await vi.waitFor(async () => {
+      await page.stable();
+      expect(preview()).toBe('Antes del ajuste había 5 en bodega. Revisando la bodega…');
+    });
+    page.http.expectOne(PRODUCTS).error(new ProgressEvent('error'));
+    await reopen();
+    await page.type('dialog input', '10');
+    expect(save()?.disabled).toBe(true);
+
+    await page.click('Comprobar de nuevo');
+    expect(document.activeElement).toBe(page.element.querySelector('dialog input'));
+    page.http.expectOne(PRODUCTS).flush([{ ...JACKET, on_hand: 15, available: 13 }]);
+    await page.stable();
+    expect(preview()).toContain('Antes del ajuste había 5 en bodega.');
+    expect(save()?.disabled).toBe(false);
+
+    // Ya se vio el resultado: la siguiente vez se empieza de cero.
+    await reopen();
+    expect(preview()).toBe('En bodega hay 15. Apartadas en órdenes: 2.');
   });
 
   const UNKNOWN =

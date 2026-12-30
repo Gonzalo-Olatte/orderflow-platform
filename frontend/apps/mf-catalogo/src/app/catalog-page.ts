@@ -24,9 +24,10 @@ import { ProductSheet } from './product-sheet';
   providers: [CatalogData],
   templateUrl: './catalog-page.html',
   styleUrl: './catalog-page.css',
-  host: { '(focusin)': 'focused = $event.target' },
+  host: { '(focusin)': 'focusEntered($event)', '(focusout)': 'focusLeft()' },
 })
 export class CatalogPage {
+  private readonly document = inject(DOCUMENT);
   private readonly router = inject(Router);
   private readonly params = toSignal(inject(ActivatedRoute).queryParamMap);
   protected readonly store = inject(Store);
@@ -78,20 +79,32 @@ export class CatalogPage {
   protected readonly opened = computed(() => this.find(this.openSku()));
   protected readonly adjusting = computed(() => this.find(this.adjustSku()));
 
-  /** Lo último que tuvo el foco en esta vista. */
-  protected focused: EventTarget | null = null;
+  /** Lo que tiene el foco en esta vista; `null` si el usuario lo sacó. */
+  private focused: HTMLElement | null = null;
 
   constructor() {
-    const document = inject(DOCUMENT);
     const { nativeElement: host } = inject<ElementRef<HTMLElement>>(ElementRef);
-    // Si lo que tenía el foco desapareció (un aviso resuelto, una tarjeta que ya no pasa el filtro),
-    // sigue en el título de la vista y no al comienzo de la página.
+    // Dibujar puede quitar el foco sin que el usuario lo mueva: una tarjeta cambió de lugar, o ya no
+    // está. Se le devuelve, o pasa al título de la vista en vez de volver al comienzo de la página.
     afterEveryRender(() => {
-      const lost = this.focused !== null && !(this.focused as Element).isConnected;
-      if (!lost || document.activeElement !== document.body) return;
+      if (this.focused === null || this.document.activeElement !== this.document.body) return;
       const title = host.querySelector('h1');
       title?.setAttribute('tabindex', '-1');
-      title?.focus({ preventScroll: true });
+      const target = this.focused.isConnected ? this.focused : title;
+      target?.focus({ preventScroll: true });
+    });
+  }
+
+  protected focusEntered(event: FocusEvent): void {
+    this.focused = event.target as HTMLElement;
+  }
+
+  protected focusLeft(): void {
+    // El dibujo recupera el foco antes de llegar aquí; si sigue perdido, fue el usuario.
+    queueMicrotask(() => {
+      if (this.focused?.isConnected && this.focused !== this.document.activeElement) {
+        this.focused = null;
+      }
     });
   }
 

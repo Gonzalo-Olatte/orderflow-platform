@@ -383,18 +383,19 @@ se mantiene.
   marcado. La vista previa ya advierte antes de enviar cuando el cambio supera lo disponible. Un ajuste
   no lleva clave de idempotencia: si no se conoce el resultado, el panel no lo repite. Vacía el campo,
   dice cuántas unidades había antes y cuántas hay ahora, y no deja guardar otro hasta haber leído la
-  bodega (§8).
+  bodega, aunque se cierre y se vuelva a abrir el diálogo (§8).
 - **En vivo:** un `StockAdjusted`, un `StockReserved` o un `StockReleased` actualizan la tarjeta sin
-  recargar ni volver a leer; si cambió lo disponible, la cantidad se resalta con `accent` durante 2 s. Un aviso que llega durante
-  una lectura por REST prevalece sobre esa lectura, que puede ser anterior. Al revés, un aviso atrasado puede mostrar por
-  un momento una cantidad previa a la lectura: los avisos llegan en orden y el siguiente la corrige. Un `ProductPriceChanged`
-  actualiza el precio de la misma forma (4.2.3).
+  recargar ni volver a leer; si cambió lo disponible, la cantidad se resalta con `accent` durante 2 s. Un
+  aviso que llega durante una lectura por REST prevalece sobre esa lectura, que puede ser anterior. Al
+  revés, un aviso atrasado puede mostrar por un momento una cantidad previa a la lectura: los avisos
+  llegan en orden y el siguiente la corrige. Un `ProductPriceChanged` actualiza el precio de la misma
+  forma (4.2.3).
 - **Foto que no cargó:** se vuelve a pedir cuando se lee de nuevo audit-catalog (al reconectar o con
   "Reintentar"), no con cada aviso de stock, para que la imagen no parpadee.
 - **Falla al actualizar:** si ya había productos, se mantienen con el aviso "los datos pueden ser antiguos"
   y "Reintentar"; con el catálogo vacío se muestra la pantalla de error.
-- **Foco:** si el control que lo tenía desaparece (un aviso resuelto, una tarjeta que ya no pasa el
-  filtro), pasa al título de la vista.
+- **Foco:** si una tarjeta cambia de lugar, lo conserva; si el control que lo tenía desaparece (un aviso
+  resuelto, una tarjeta que ya no pasa el filtro), pasa al título de la vista.
 - **Vacío:** "Todavía no hay productos en el catálogo" con `images.empty_catalog`.
 - **Agregar al carrito** (4.9.3): botón en cada tarjeta; al pulsarlo pide la cantidad (1 por defecto, hasta
   `available`). Deshabilitado si `available` es 0 ("Sin stock").

@@ -17,13 +17,14 @@ const UNKNOWN =
   imports: [Dialog],
   template: `
     <of-dialog [heading]="'Ajustar stock de ' + item().name" (closed)="closed.emit()">
-      <form (submit)="save($event)">
+      <form (submit)="save($event, units)">
         <label class="field">
           Unidades que entran o salen de la bodega
           <input
             #units
             type="number"
             step="1"
+            [readOnly]="saving()"
             placeholder="Por ejemplo 10 o -3"
             aria-describedby="adjust-preview adjust-error"
             [attr.aria-invalid]="problem() !== null"
@@ -61,7 +62,7 @@ const UNKNOWN =
             {{ saving() ? 'Guardando…' : 'Guardar ajuste' }}
           </button>
           @if (unchecked() && data.failure()) {
-            <button type="button" (click)="data.load()">Comprobar de nuevo</button>
+            <button type="button" (click)="check(units)">Comprobar de nuevo</button>
           }
           <button type="button" (click)="closed.emit()">Volver</button>
         </div>
@@ -89,14 +90,20 @@ export class AdjustStock {
   /** `null` mientras no sea un entero distinto de cero. */
   protected readonly change = signal<number | null>(null);
   private readonly notAChange = signal(false);
+  /** El último ajuste de este producto, si no se conoce su resultado. */
+  private readonly adjustment = computed(() => this.data.adjustments().get(this.item().sku));
+  protected readonly saving = computed(() => this.adjustment()?.saving === true);
   /** El producto al enviar. Mientras se guarda, un aviso en vivo puede traer ya el resultado. */
-  private readonly sent = signal<CatalogItem | null>(null);
-  protected readonly saving = computed(() => this.sent() !== null);
-  protected readonly stock = computed(() => this.sent() ?? this.item());
+  protected readonly stock = computed(() => {
+    const adjustment = this.adjustment();
+    return adjustment?.saving ? adjustment.before : this.item();
+  });
   /** El producto antes de un ajuste cuyo resultado no se conoce. */
-  protected readonly before = signal<CatalogItem | null>(null);
+  protected readonly before = computed(() =>
+    this.saving() ? undefined : this.adjustment()?.before,
+  );
   /** Falta leer la bodega después de ese ajuste: la cantidad que se tiene puede ser la anterior. */
-  protected readonly unchecked = computed(() => this.before() !== null && !this.data.fresh());
+  protected readonly unchecked = computed(() => this.before() !== undefined && !this.data.fresh());
   private readonly tooMany = computed(() => (this.change() ?? 0) < -this.stock().available);
   protected readonly result = computed(() => {
     const change = this.change();
@@ -111,6 +118,8 @@ export class AdjustStock {
   constructor() {
     inject(DestroyRef).onDestroy(() => {
       this.open = false;
+      // Ya vio cuántas unidades quedaron: la próxima vez se empieza de cero.
+      if (this.before() && this.data.fresh()) this.data.track(this.item().sku, null);
     });
   }
 
@@ -122,27 +131,29 @@ export class AdjustStock {
     this.rejection.set(null);
   }
 
-  protected async save(event: Event): Promise<void> {
+  protected async save(event: Event, units: HTMLInputElement): Promise<void> {
     event.preventDefault();
     const change = this.change();
     if (change === null || this.saving() || this.unchecked()) return;
-    const form = event.target as HTMLFormElement;
     const item = this.item();
     const { sku, name } = item;
-    this.sent.set(item);
-    this.before.set(null);
+    this.data.track(sku, { before: item, saving: true });
+    // El botón se deshabilita mientras guarda: el foco pasa al campo para no salir del diálogo.
+    units.focus();
     this.rejection.set(null);
     try {
       await firstValueFrom(this.orders.adjustStock({ sku, body: { change } }));
+      this.data.track(sku, null);
       this.toasts.show(`Stock ajustado: ${name}`);
       if (this.open) this.closed.emit();
     } catch (error) {
       const message = rejectionMessage(error as ApiError);
-      if (message === UNKNOWN) {
+      const unknown = message === UNKNOWN;
+      this.data.track(sku, unknown ? { before: item, saving: false } : null);
+      if (unknown) {
         // El campo se vacía: otro Enter aplicaría el ajuste dos veces.
-        form.reset();
+        units.value = '';
         this.change.set(null);
-        this.before.set(item);
       }
       // Se cerró sin esperar la respuesta: el resultado no se puede perder.
       if (this.open) this.rejection.set(message);
@@ -150,8 +161,13 @@ export class AdjustStock {
     } finally {
       // Aceptado o no, el stock que se muestra puede ser antiguo.
       this.data.load();
-      this.sent.set(null);
     }
+  }
+
+  protected check(units: HTMLInputElement): void {
+    // El botón desaparece mientras se lee.
+    units.focus();
+    this.data.load();
   }
 }
 

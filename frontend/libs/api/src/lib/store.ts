@@ -65,8 +65,7 @@ export class Store {
   amount(text: string): number | null {
     const decimal = new Intl.NumberFormat(this.locale()).format(0.5).replace(/\d/g, '');
     const plain = text.replace(/[\s\p{Sc}.,'’]/gu, (mark) => (mark === decimal ? '.' : ''));
-    const amount = Number(plain);
-    return plain === '' || Number.isNaN(amount) ? null : amount;
+    return /^(\d+\.?\d*|\.\d+)$/.test(plain) ? Number(plain) : null;
   }
 
   /** Hora de un instante UTC en la zona de la tienda, por ejemplo 16:05. */

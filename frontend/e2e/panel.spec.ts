@@ -333,9 +333,11 @@ test('si se pierde la respuesta de un ajuste, otro Enter no lo repite', async ({
   await page.goto('/');
   await card(page, JACKET.name).getByRole('button', { name: 'Ajustar stock' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('spinbutton').fill('10');
-  await page.keyboard.press('Enter');
+  const units = dialog.getByRole('spinbutton');
+  await units.fill('10');
+  await dialog.getByRole('button', { name: 'Guardar ajuste' }).press('Enter');
 
+  await expect(units).toBeFocused();
   await expect(dialog.getByText('Antes del ajuste había 5 en bodega.')).toBeVisible();
   await expect(dialog.getByText('En bodega hay 15.')).toBeVisible();
   await expect(dialog.getByRole('spinbutton')).toHaveValue('');
