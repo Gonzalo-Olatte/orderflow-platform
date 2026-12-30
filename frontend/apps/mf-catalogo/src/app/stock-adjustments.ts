@@ -53,7 +53,7 @@ export class StockAdjustments {
 
   private async request(
     { sku, name }: CatalogItem,
-    { change, key }: Adjustment,
+    { change, key, before }: Adjustment,
   ): Promise<string | null> {
     try {
       const { headers, body } = await firstValueFrom(
@@ -67,7 +67,7 @@ export class StockAdjustments {
       );
       return null;
     } catch (error) {
-      const rejection = rejectionMessage(error as ApiError);
+      const rejection = rejectionMessage(error as ApiError, before !== null);
       this.track(sku, rejection === null ? { change, key, before: null, reply: null } : null);
       return rejection ?? UNKNOWN;
     }
@@ -85,10 +85,12 @@ export class StockAdjustments {
 
 /**
  * Los mensajes de docs/ui-spec.md §8 para un ajuste que el servidor rechazó, o `null` si pudo guardarse.
- * Solo un rechazo que la API evalúa después de mirar la clave asegura que nada se guardó, tampoco en un
- * envío anterior; ante cualquier otra respuesta se conserva la clave.
+ *
+ * En el primer envío, todo 4xx asegura que nada se guardó, salvo el que avisa que sigue en curso. Al
+ * repetirlo solo lo aseguran los rechazos propios del ajuste: un 403, por ejemplo, no dice qué pasó con
+ * el envío anterior. Ante cualquier otra respuesta se conserva la clave.
  */
-function rejectionMessage(error: ApiError): string | null {
+function rejectionMessage(error: ApiError, first: boolean): string | null {
   switch (error.code) {
     case 'InsufficientStockError':
       return TOO_MANY;
@@ -98,6 +100,9 @@ function rejectionMessage(error: ApiError): string | null {
       return 'No encontramos el producto';
     case 'InvalidRequestError':
       return generalMessage(error);
+    case 'IdempotencyKeyInProgressError':
+      return null;
   }
-  return error.status === 422 ? error.detail : null;
+  if (error.status === 422 && error.detail !== null) return error.detail;
+  return first && error.status >= 400 && error.status < 500 ? generalMessage(error) : null;
 }

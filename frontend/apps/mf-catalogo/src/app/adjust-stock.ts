@@ -32,7 +32,7 @@ const NOT_A_CHANGE = 'Escribe un número entero distinto de 0';
             [readOnly]="adjustment() !== undefined"
             placeholder="Por ejemplo 10 o -3"
             aria-describedby="adjust-preview adjust-error"
-            [attr.aria-invalid]="problem() !== null"
+            [attr.aria-invalid]="problem() !== null && adjustment() === undefined"
             (input)="edit(units.valueAsNumber)"
           />
         </label>

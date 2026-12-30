@@ -386,7 +386,9 @@ se mantiene.
   aplica dos veces. Vale también al cerrar y volver a abrir el diálogo o al salir de la vista y volver,
   pero no al recargar la página. Mientras tanto muestra lo que hay en bodega sin anticipar el resultado,
   porque el ajuste puede estar ya sumado. Si ya estaba guardado, avisa "El ajuste ya estaba guardado y
-  no se repitió: Polera, 15 en bodega". Un rechazo libera el campo y el siguiente envío lleva otra clave.
+  no se repitió: Polera, 15 en bodega". Un rechazo del
+  primer envío (4xx) libera el campo y el siguiente lleva otra clave; al repetir, solo lo liberan los
+  rechazos propios del ajuste (§8).
 - **En vivo:** un `StockAdjusted`, un `StockReserved` o un `StockReleased` actualizan la tarjeta sin
   recargar ni volver a leer; si cambió lo disponible, la cantidad se resalta con `accent` durante 2 s. Un
   aviso que llega durante una lectura por REST prevalece sobre esa lectura, que puede ser anterior. Al

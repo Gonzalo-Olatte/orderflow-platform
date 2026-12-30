@@ -59,8 +59,8 @@ def validated_key(key: str) -> str:
 
 
 def request_hash(body: Mapping[str, Any]) -> str:
-    """SHA-256 de la forma canónica del cuerpo: el orden de los campos y los espacios no
-    importan, el orden de las listas sí (otro orden de las líneas es otro cuerpo)."""
+    """SHA-256 de la forma canónica de los datos: el orden de los campos y los espacios no
+    importan, el orden de las listas sí (otro orden de las líneas son otros datos)."""
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 

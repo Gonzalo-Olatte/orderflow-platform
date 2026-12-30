@@ -986,6 +986,26 @@ describe('ajuste de stock', () => {
     ]);
   });
 
+  it('un 403 al repetir no dice qué pasó con el primer envío: conserva la clave', async () => {
+    const { page, submit } = await openAdjust();
+    await page.type('dialog input', '10');
+    submit();
+    const first = sent(page);
+    await lose(page, first.call);
+    expect(field(page).getAttribute('aria-invalid')).toBe('false');
+
+    submit();
+    const second = sent(page);
+    second.call.flush({ error: 'Forbidden' }, { status: 403, statusText: 'Forbidden' });
+    await vi.waitFor(async () => {
+      await page.stable();
+      expect(page.text('[role=alert]')).toBe(UNKNOWN);
+    });
+    submit();
+
+    expect([second.key, sent(page).key]).toEqual([first.key, first.key]);
+  });
+
   it('dos ajustes iguales a propósito llevan dos claves', async () => {
     const { page, submit } = await openAdjust();
     const keys: (string | null)[] = [];
@@ -1108,6 +1128,8 @@ describe('ajuste de stock', () => {
     [404, 'ProductNotFoundError', 'x', 'No encontramos el producto'],
     [422, 'InvalidRequestError', 'x', 'Revisa los datos ingresados'],
     [422, 'InvalidQuantityError', 'La cantidad es muy grande', 'La cantidad es muy grande'],
+    [422, 'InvalidQuantityError', null, /^No pudimos completar la operación/],
+    [403, 'Forbidden', 'x', /^No pudimos completar la operación/],
   ])('%i %s deja el diálogo abierto con su mensaje', async (status, error, detail, message) => {
     const { page, submit } = await openAdjust();
     await page.type('dialog input', '1');
@@ -1127,7 +1149,6 @@ describe('ajuste de stock', () => {
 
   it.each([
     [409, 'IdempotencyKeyInProgressError'],
-    [422, null],
     [500, 'InternalServerError'],
     [503, 'ServiceUnavailable'],
   ])('%i %s no asegura que no se guardó: conserva la clave', async (status, error) => {
