@@ -43,6 +43,11 @@ h2,
   line-height: 1;
 }
 
+/* Con un nombre de dos líneas, el resalte cubre solo el precio. */
+.price {
+  align-self: flex-start;
+}
+
 .open {
   min-height: 0;
   padding: 0;

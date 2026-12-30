@@ -408,7 +408,15 @@ test('un cambio de precio en vivo llega a la tarjeta sin recargar', async ({ pag
   });
   await page.goto('/');
 
-  await expect(card(page, JACKET.name).locator('.price')).toHaveText('$79.990');
+  const price = card(page, JACKET.name).locator('.price');
+  await expect(price).toHaveText('$79.990');
+  // El resalte rodea el precio aunque el nombre ocupe varias líneas: su alto es el de una (24 px).
+  await card(page, JACKET.name)
+    .locator('h2')
+    .evaluate((name) => {
+      name.style.height = '72px';
+    });
+  await expect(price).toHaveCSS('height', '24px');
 });
 
 for (const [state, stub, message] of [
