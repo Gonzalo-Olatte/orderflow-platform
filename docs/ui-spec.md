@@ -432,7 +432,7 @@ se mantiene.
     sigue hasta usar el botón.
   - `price_change` solo vale `UP`, `DOWN` o `null`: un producto nunca cambia de moneda.
 - **Comprar** queda deshabilitado mientras `price_changes` sea `true`, con el texto de ayuda "Acepta
-  los precios nuevos para continuar".
+  los precios nuevos para continuar". El botón es `of-buy-button` (§7.1).
 - **409 al comprar por cambio de precio:** la vista se queda en el carrito, marca los productos de
   `changes` con su aviso y muestra un toast "Algunos precios cambiaron. Revísalos antes de comprar".
 - **410 carrito vencido:** la vista reemplaza el contenido por "Tu carrito venció por inactividad" y
@@ -480,8 +480,9 @@ Toda la vista, con "Agregar línea" y "Crear orden", pide `orders:create_own`.
 - Formulario de líneas: producto (buscador por SKU o nombre que muestra el disponible), cantidad y
   subtotal estimado; botón "Agregar línea" hasta `effective_max_order_lines` (por defecto 150,
   el tope de la plataforma). Total estimado abajo.
-- **Idempotencia:** ver §7.1. El formulario queda bloqueado mientras el resultado de un envío no se
-  conozca.
+- **Idempotencia:** ver §7.1. El botón es `of-buy-button` con el texto "Crear orden". El formulario queda
+  bloqueado mientras el resultado de un envío no se conozca; si se recarga la página, muestra las líneas
+  ya enviadas (`Purchases.open`).
 - **409 de stock insuficiente:** el formulario queda con los datos, se muestra el `detail` de la API
   ("Stock insuficiente para MUG-002: pedido 3, disponible 1") y el panel vuelve a leer
   `GET /products/{sku}` de cada línea para marcar en rojo las que no alcanzan y ofrecer "Usar N" con el
@@ -623,19 +624,33 @@ orden, el carrito a los SKU de sus productos (3.9).
 
 ### 7.1 Crear orden sin duplicados
 
-1. Al abrir `/ordenes/nueva` el panel genera una `Idempotency-Key` con `newIdempotencyKey()`.
-2. "Crear orden" envía `POST /orders` con esa clave y deshabilita el botón ("Creando…").
-3. Si el resultado no se conoce (corte de red, timeout de 15 s o 5xx), el panel reintenta hasta 3
-   veces con **la misma clave y el mismo cuerpo**; la API devuelve la orden ya creada si el primer
-   intento sí llegó, con su estado actual y `Idempotent-Replayed: true`. El usuario ve una sola
-   orden.
-4. Si tras los reintentos el resultado sigue sin conocerse, el formulario **queda bloqueado** con
-   "No sabemos si la orden se creó" y el único botón "Reintentar" (misma clave y mismo cuerpo). La
-   clave y el cuerpo se guardan en el navegador para reintentar aunque se recargue la página.
-5. Solo una respuesta 4xx definitiva (400, 409, 422 de validación) libera el formulario: la API no
-   guarda nada de un intento rechazado, así que al editar se genera una clave nueva.
+Vale para crear una orden y para comprar el carrito. Lo resuelven `Purchases` (`@orderflow/api`) y
+`of-buy-button` (`@orderflow/ui`); las pantallas no envían la compra por su cuenta.
+
+1. El panel genera una `Idempotency-Key` con `newIdempotencyKey()` por cada intención de compra, al
+   pulsar el botón. Todos los envíos de esa compra llevan la misma clave y los mismos datos.
+2. Con el primer clic el botón se bloquea y dice "Procesando compra…". Los clics siguientes no envían
+   nada. Al crearse la orden se abre su detalle.
+3. Mientras no se conozca el resultado, el panel repite la compra en silencio, hasta 4 envíos en total.
+   Si el servidor ya había creado la orden, responde esa misma orden con `Idempotent-Replayed: true`.
+
+   | Respuesta                              | Espera antes de repetir                                          |
+   | -------------------------------------- | ---------------------------------------------------------------- |
+   | 409 `IdempotencyKeyInProgressError`    | Lo que indica `Retry-After` (10 s como máximo). Nunca se muestra |
+   | Corte de red, 15 s sin respuesta o 5xx | 1, 2 y 4 s                                                       |
+
+4. Tras el cuarto envío sin respuesta definitiva se lee "Tu compra se está procesando, revisa tus
+   órdenes", con enlace a la lista y el botón "Reintentar", que repite la misma compra con la misma
+   clave. La pantalla no deja editar los datos. La clave y los datos se guardan en la pestaña
+   (`sessionStorage`) desde el primer envío: tras recargar la página se ve este mismo mensaje.
+5. Una respuesta definitiva termina la compra y muestra su mensaje (§8). Nada quedó guardado, así que el
+   próximo clic es otra compra, con otra clave. Es definitiva:
+   - en cualquier envío, un rechazo propio de la compra: los demás 409 de §8, el 410, los 404 de producto
+     y carrito, el 400 de la clave y los 422;
+   - solo en el primer envío, cualquier otro 4xx y el 503 `ServiceUnavailable`. Al repetir, un 403 o un
+     429 no dicen qué pasó con el envío anterior, y se tratan como una respuesta desconocida.
 6. 422 `IdempotencyKeyReusedError` significa que **ya existe** una orden con esa clave y otro
-   cuerpo: no se reintenta ni se genera otra clave. Se avisa "Ya se creó una orden con este envío;
+   cuerpo: no se reintenta. Se avisa "Ya se creó una orden con este envío;
    revisa tus órdenes antes de crear otra" con enlace a la lista, y se registra en consola.
 
 ### 7.2 Del carrito a la orden
@@ -661,35 +676,37 @@ validación del esquema traen mensajes en inglés y algunos `detail` llevan fech
 (`CartExpiredError`, `RetractPeriodExpiredError`). En esos casos el panel usa su propio mensaje y
 formatea las fechas en la zona del tenant con los datos que ya tiene.
 
-| Código             | `error`                                                           | Dónde                               | Mensaje al usuario                                                                                                                                                        |
-| ------------------ | ----------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400                | `InvalidIdempotencyKeyError`                                      | Crear orden, comprar                | Error del panel (la clave la genera el panel): se registra en consola y se muestra "No pudimos enviar la orden"; la API no guardó nada, así que se genera una clave nueva |
-| 404                | `ProductNotFoundError`, `OrderNotFoundError`, `CartNotFoundError` | Detalles                            | "No encontramos {producto/orden/carrito}" con enlace a la lista                                                                                                           |
-| 404                | (timeline)                                                        | Auditoría                           | Ver §5.6                                                                                                                                                                  |
-| 409                | `InsufficientStockError`                                          | Crear orden, comprar                | `detail` + relectura de stock y botón "Usar N" (§5.4, §5.2)                                                                                                               |
-| 409                | `InsufficientStockError`                                          | Ajustar stock                       | "No puedes retirar más unidades de las disponibles; el resto está apartado en órdenes"                                                                                    |
-| 409                | `InvalidStockOperationError`                                      | Ajustar stock                       | "No se pudo aplicar el ajuste" y recarga del producto                                                                                                                     |
-| 409                | `IdempotencyKeyInProgressError`                                   | Ajustar stock                       | El mismo de la fila siguiente: el primer envío sigue en curso y se repite con la misma clave                                                                              |
-| sin respuesta, 5xx | —                                                                 | Ajustar stock                       | "No sabemos si el ajuste se guardó. Guárdalo de nuevo: no se aplicará dos veces" y recarga del stock                                                                      |
-| 409                | `InvalidCartStateError`                                           | Carrito                             | "Este carrito ya se compró" (§5.2)                                                                                                                                        |
-| 422                | `InvalidCartError`                                                | Comprar                             | "Tu carrito está vacío"                                                                                                                                                   |
-| 409                | `CartPriceChangedError`                                           | Comprar                             | Ver §5.2; usa `changes`                                                                                                                                                   |
-| 409                | `InvalidOrderTransitionError`                                     | Acciones de orden                   | "La orden cambió mientras la veías" y recarga                                                                                                                             |
-| 409                | `PaymentInProgressError`                                          | Pagar, cancelar                     | "Estamos confirmando un pago de esta orden. Espera unos segundos"                                                                                                         |
-| 409                | `PaymentConflictError`                                            | Pagar                               | "Este pago no corresponde a la orden o ya fue registrado"                                                                                                                 |
-| 502                | `PaymentMismatchError`                                            | Pagar                               | "No pudimos confirmar tu pago. Lo estamos revisando; no vuelvas a pagar"                                                                                                  |
-| 409                | `PaymentNotCompletedError`                                        | Pagar                               | "No se completó el pago y no se cobró nada. Vuelve a pagar"                                                                                                               |
-| 503                | `PaymentGatewayUnavailableError`                                  | Pagar                               | "La pasarela no responde. Intenta de nuevo en unos segundos"                                                                                                              |
-| 409                | `RetractPeriodExpiredError`                                       | Retracto                            | "El plazo de retracto venció el {último día}" (fecha desde `retract_until`, §5.5)                                                                                         |
-| 409                | `ProductAlreadyExistsError`                                       | (alta de producto, fuera del panel) | —                                                                                                                                                                         |
-| 410                | `CartExpiredError`                                                | Carrito                             | Ver §5.2                                                                                                                                                                  |
-| 422                | `IdempotencyKeyReusedError`                                       | Crear orden, comprar                | Ver §7.1 paso 6                                                                                                                                                           |
-| 422                | otros del dominio                                                 | Formularios                         | `detail` bajo el campo o arriba del formulario                                                                                                                            |
-| 422                | `InvalidRequestError`                                             | Formularios                         | "Revisa los datos ingresados" (el panel valida antes de enviar)                                                                                                           |
-| 500                | —                                                                 | orders-inventory                    | "No pudimos completar la operación. Intenta de nuevo en unos segundos."                                                                                                   |
-| 503                | `ServiceUnavailable`                                              | orders-inventory                    | La tienda aún no está configurada (falta crear el tenant): "La tienda todavía no está disponible."                                                                        |
-| 503                | —                                                                 | audit-catalog                       | Atributos: "Atributos no disponibles" en la tarjeta; auditoría: §5.6                                                                                                      |
-| sin respuesta      | —                                                                 | cualquiera                          | "No hay conexión con el servidor" + Reintentar                                                                                                                            |
+| Código             | `error`                                                           | Dónde                               | Mensaje al usuario                                                                                                                                                               |
+| ------------------ | ----------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400                | `InvalidIdempotencyKeyError`                                      | Crear orden, comprar                | Error del panel (la clave la genera el panel): se registra en consola y se muestra "No pudimos enviar la orden"; la API no guardó nada, así que el próximo clic lleva otra clave |
+| 404                | `ProductNotFoundError`, `OrderNotFoundError`, `CartNotFoundError` | Detalles                            | "No encontramos {producto/orden/carrito}" con enlace a la lista                                                                                                                  |
+| 404                | (timeline)                                                        | Auditoría                           | Ver §5.6                                                                                                                                                                         |
+| 409                | `InsufficientStockError`                                          | Crear orden, comprar                | `detail` + relectura de stock y botón "Usar N" (§5.4, §5.2)                                                                                                                      |
+| 409                | `InsufficientStockError`                                          | Ajustar stock                       | "No puedes retirar más unidades de las disponibles; el resto está apartado en órdenes"                                                                                           |
+| 409                | `InvalidStockOperationError`                                      | Ajustar stock                       | "No se pudo aplicar el ajuste" y recarga del producto                                                                                                                            |
+| 409                | `IdempotencyKeyInProgressError`                                   | Ajustar stock                       | El mismo de la fila siguiente: el primer envío sigue en curso y se repite con la misma clave                                                                                     |
+| sin respuesta, 5xx | —                                                                 | Ajustar stock                       | "No sabemos si el ajuste se guardó. Guárdalo de nuevo: no se aplicará dos veces" y recarga del stock                                                                             |
+| 409                | `InvalidCartStateError`                                           | Carrito                             | "Este carrito ya se compró" (§5.2)                                                                                                                                               |
+| 409                | `IdempotencyKeyInProgressError`                                   | Crear orden, comprar                | Ninguno: se espera `Retry-After` y se repite con la misma clave (§7.1 paso 3)                                                                                                    |
+| sin respuesta, 5xx | —                                                                 | Crear orden, comprar                | Ninguno mientras se repite; después "Tu compra se está procesando, revisa tus órdenes" (§7.1 paso 4)                                                                             |
+| 422                | `InvalidCartError`                                                | Comprar                             | "Tu carrito está vacío"                                                                                                                                                          |
+| 409                | `CartPriceChangedError`                                           | Comprar                             | Ver §5.2; usa `changes`                                                                                                                                                          |
+| 409                | `InvalidOrderTransitionError`                                     | Acciones de orden                   | "La orden cambió mientras la veías" y recarga                                                                                                                                    |
+| 409                | `PaymentInProgressError`                                          | Pagar, cancelar                     | "Estamos confirmando un pago de esta orden. Espera unos segundos"                                                                                                                |
+| 409                | `PaymentConflictError`                                            | Pagar                               | "Este pago no corresponde a la orden o ya fue registrado"                                                                                                                        |
+| 502                | `PaymentMismatchError`                                            | Pagar                               | "No pudimos confirmar tu pago. Lo estamos revisando; no vuelvas a pagar"                                                                                                         |
+| 409                | `PaymentNotCompletedError`                                        | Pagar                               | "No se completó el pago y no se cobró nada. Vuelve a pagar"                                                                                                                      |
+| 503                | `PaymentGatewayUnavailableError`                                  | Pagar                               | "La pasarela no responde. Intenta de nuevo en unos segundos"                                                                                                                     |
+| 409                | `RetractPeriodExpiredError`                                       | Retracto                            | "El plazo de retracto venció el {último día}" (fecha desde `retract_until`, §5.5)                                                                                                |
+| 409                | `ProductAlreadyExistsError`                                       | (alta de producto, fuera del panel) | —                                                                                                                                                                                |
+| 410                | `CartExpiredError`                                                | Carrito                             | Ver §5.2                                                                                                                                                                         |
+| 422                | `IdempotencyKeyReusedError`                                       | Crear orden, comprar                | Ver §7.1 paso 6                                                                                                                                                                  |
+| 422                | otros del dominio                                                 | Formularios                         | `detail` bajo el campo o arriba del formulario                                                                                                                                   |
+| 422                | `InvalidRequestError`                                             | Formularios                         | "Revisa los datos ingresados" (el panel valida antes de enviar)                                                                                                                  |
+| 500                | —                                                                 | orders-inventory                    | "No pudimos completar la operación. Intenta de nuevo en unos segundos."                                                                                                          |
+| 503                | `ServiceUnavailable`                                              | orders-inventory                    | La tienda aún no está configurada (falta crear el tenant): "La tienda todavía no está disponible."                                                                               |
+| 503                | —                                                                 | audit-catalog                       | Atributos: "Atributos no disponibles" en la tarjeta; auditoría: §5.6                                                                                                             |
+| sin respuesta      | —                                                                 | cualquiera                          | "No hay conexión con el servidor" + Reintentar                                                                                                                                   |
 
 Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuesta.
 

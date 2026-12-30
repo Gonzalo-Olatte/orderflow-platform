@@ -1,5 +1,6 @@
 export * from './lib/badge';
 export * from './lib/barcode';
+export * from './lib/buy-button';
 export * from './lib/dialog';
 export * from './lib/icon';
 export * from './lib/product-card';

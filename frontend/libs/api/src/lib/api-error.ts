@@ -3,6 +3,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 /** Error de una API, con el cuerpo `{error, detail}` que envían los dos servicios. */
 export class ApiError extends Error {
   override readonly name = 'ApiError';
+  /** Segundos que la API pide esperar antes de repetir (`Retry-After`), o `null` si no lo pide. */
+  readonly retryAfter: number | null;
 
   constructor(
     /** Código HTTP, o 0 si no hubo respuesta (sin red o tiempo agotado). */
@@ -13,9 +15,10 @@ export class ApiError extends Error {
     readonly detail: string | null,
     /** Cuerpo completo, para los errores que traen más campos. */
     readonly body: unknown,
-    options?: ErrorOptions,
+    { retryAfter = null, ...options }: ErrorOptions & { retryAfter?: number | null } = {},
   ) {
     super(`HTTP ${String(status)}${code ? ` ${code}` : ''}`, options);
+    this.retryAfter = retryAfter;
   }
 
   static from(response: HttpErrorResponse): ApiError {
@@ -25,7 +28,7 @@ export class ApiError extends Error {
       textField(body, 'error'),
       textField(body, 'detail'),
       body,
-      { cause: response },
+      { cause: response, retryAfter: seconds(response.headers.get('Retry-After')) },
     );
   }
 }
@@ -50,4 +53,9 @@ function textField(body: unknown, field: string): string | null {
   }
   const value = (body as Record<string, unknown>)[field];
   return typeof value === 'string' ? value : null;
+}
+
+/** La cabecera también admite una fecha, que las APIs de OrderFlow no usan: vale como ausente. */
+function seconds(header: string | null): number | null {
+  return header !== null && /^\d+$/.test(header) ? Number(header) : null;
 }
