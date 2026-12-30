@@ -1,8 +1,9 @@
 """Casos de uso del carrito: armarlo, ver los cambios de precio y comprarlo.
 
 Cada cambio bloquea primero el carrito (``SELECT ... FOR UPDATE``): dos cambios simultáneos
-del mismo carrito se aplican de a uno y ninguno pisa al otro. El precio que se guarda al
-agregar un producto nuevo, o al aceptar un cambio, es el precio actual del catálogo.
+del mismo carrito se aplican de a uno y ninguno pisa al otro. Un producto nuevo se guarda con el
+precio actual del catálogo. Para aceptar un cambio, el cliente envía el precio que vio: si ya no
+es el actual, no se acepta (``CartPriceChangedError``).
 
 ``checkout_cart`` compra el carrito como ``create_order``: exige una ``Idempotency-Key`` que se
 toma antes que nada (un reintento con la misma clave devuelve la misma orden; si la primera
@@ -126,6 +127,15 @@ class CartItemChange:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class AcceptPrice:
+    """Precio nuevo que el cliente vio y acepta, en la moneda del producto."""
+
+    cart_id: str
+    sku: str
+    price: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class CheckoutCart:
     """Compra del carrito; ``idempotency_key`` es obligatoria, como al crear una orden."""
 
@@ -231,14 +241,19 @@ def remove_item(
 
 @logged_use_case("accept_cart_price")
 def accept_price(
-    uow: UnitOfWork, cart_id: str, sku: str, policy: CartPolicy, clock: Clock = utc_now
+    uow: UnitOfWork, command: AcceptPrice, policy: CartPolicy, clock: Clock = utc_now
 ) -> CartView:
-    """El cliente acepta el precio actual del producto: el aviso desaparece."""
-    parsed, parsed_sku = CartId.parse(cart_id), Sku(sku)
+    """El cliente acepta el precio que vio y el aviso desaparece.
+
+    El producto se lee sin bloqueo: si su precio cambia justo después, el carrito guarda el que el
+    cliente aceptó y la compra vuelve a pedirle que acepte el nuevo.
+    """
+    cart_id, sku = CartId.parse(command.cart_id), Sku(command.sku)
     with uow:
-        cart = _locked_cart(uow, parsed)
-        price = _product(uow, parsed_sku).price
-        cart.accept_price(parsed_sku, price, clock(), policy)
+        cart = _locked_cart(uow, cart_id)
+        current = _product(uow, sku).price
+        seen = Money.of(command.price, current.currency)
+        cart.accept_price(sku, seen, current, clock(), policy)
         view = _view(uow, cart)
         uow.commit()
     return view

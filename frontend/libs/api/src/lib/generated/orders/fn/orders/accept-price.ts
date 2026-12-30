@@ -8,10 +8,12 @@ import { StrictHttpResponse } from '../../strict-http-response';
 import { RequestBuilder } from '../../request-builder';
 
 import { CartOut } from '../../models/cart-out';
+import { PriceAcceptanceIn } from '../../models/price-acceptance-in';
 
 export interface AcceptPrice$Params {
   cart_id: string;
   sku: string;
+      body: PriceAcceptanceIn
 }
 
 export function acceptPrice(http: HttpClient, rootUrl: string, params: AcceptPrice$Params, context?: HttpContext): Observable<StrictHttpResponse<CartOut>> {
@@ -19,6 +21,7 @@ export function acceptPrice(http: HttpClient, rootUrl: string, params: AcceptPri
   if (params) {
     rb.path('cart_id', params.cart_id, {});
     rb.path('sku', params.sku, {});
+    rb.body(params.body, 'application/json');
   }
 
   return http.request(

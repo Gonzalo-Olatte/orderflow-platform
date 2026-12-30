@@ -12,6 +12,7 @@ from orders_inventory.application.idempotency import (
 from orders_inventory.application.ports import DuplicateAggregateError
 from orders_inventory.application.use_cases import carts
 from orders_inventory.application.use_cases.carts import (
+    AcceptPrice,
     CartItemChange,
     CartView,
     CheckoutCart,
@@ -25,6 +26,7 @@ from orders_inventory.domain.errors import (
     InsufficientStockError,
     InvalidCartError,
     InvalidCartStateError,
+    InvalidMoneyError,
     InvalidQuantityError,
     ProductNotFoundError,
 )
@@ -85,6 +87,13 @@ def add(
 ) -> CartView:
     change = CartItemChange(cart_id=cart_id, sku=sku, quantity=quantity)
     return carts.add_item(uow(store), change, CART_POLICY, at(moment))
+
+
+def accept(
+    store: InMemoryStore, cart_id: str, price: str, moment: datetime = NOW, sku: str = "TSH-001"
+) -> CartView:
+    command = AcceptPrice(cart_id=cart_id, sku=sku, price=price)
+    return carts.accept_price(uow(store), command, CART_POLICY, at(moment))
 
 
 def filled(store: InMemoryStore) -> str:
@@ -162,7 +171,7 @@ def test_adding_again_sums_the_quantity_and_keeps_the_price_warning(store):
     with pytest.raises(CartPriceChangedError):
         buy(store, cart_id)
 
-    carts.accept_price(uow(store), cart_id, "TSH-001", CART_POLICY, at())
+    accept(store, cart_id, "8990")
     (line,) = buy(store, cart_id).lines
     assert (line.quantity, line.unit_price) == (3, "8990")
 
@@ -208,11 +217,68 @@ def test_accepting_the_price_clears_the_warning(store):
     cart_id = filled(store)
     reprice(store, TSHIRT, "10990")
 
-    view = carts.accept_price(uow(store), cart_id, "TSH-001", CART_POLICY, at())
+    view = accept(store, cart_id, "10990")
 
     assert view.items[0].unit_price == "10990"
     assert view.items[0].price_change is None
     assert view.price_changes is False
+
+
+def test_a_price_the_customer_did_not_see_is_not_accepted(store):
+    """Vio 12.000 y, antes del clic, el precio pasó a 50.000: el carrito no cambia."""
+    cart_id = filled(store)
+    reprice(store, TSHIRT, "12000")
+    reprice(store, TSHIRT, "50000")
+    before = carts.get_cart(uow(store), cart_id, at())
+
+    with pytest.raises(CartPriceChangedError) as raised:
+        accept(store, cart_id, "12000", NOW + timedelta(minutes=5))
+
+    (change,) = raised.value.changes
+    assert (change.sku, change.seen, change.current) == (TSHIRT, clp("12000"), clp("50000"))
+    assert carts.get_cart(uow(store), cart_id, at()) == before
+    with pytest.raises(CartPriceChangedError):
+        buy(store, cart_id)
+
+    accept(store, cart_id, "50000")
+    assert buy(store, cart_id).total == "104990"
+
+
+def test_accepting_the_same_price_again_changes_nothing_else(store):
+    """Un doble clic, o repetir la petición porque no llegó la respuesta."""
+    cart_id = filled(store)
+    reprice(store, TSHIRT, "10990")
+
+    assert accept(store, cart_id, "10990") == accept(store, cart_id, "10990")
+
+
+def test_a_price_that_changes_after_accepting_it_is_asked_again(store):
+    cart_id = filled(store)
+    reprice(store, TSHIRT, "12000")
+    accept(store, cart_id, "12000")
+    reprice(store, TSHIRT, "50000")
+
+    (shirt, _) = carts.get_cart(uow(store), cart_id, at()).items
+
+    assert (shirt.unit_price, shirt.current_price, shirt.price_change) == ("12000", "50000", "UP")
+    with pytest.raises(CartPriceChangedError):
+        buy(store, cart_id)
+
+
+@pytest.mark.parametrize("price", ["", "abc", "-1", "NaN"])
+def test_an_invalid_accepted_price_changes_nothing(store, price):
+    cart_id = filled(store)
+    before = carts.get_cart(uow(store), cart_id, at())
+
+    with pytest.raises(InvalidMoneyError):
+        accept(store, cart_id, price)
+
+    assert carts.get_cart(uow(store), cart_id, at()) == before
+
+
+def test_accepting_the_price_of_an_unknown_product_is_not_found(store):
+    with pytest.raises(ProductNotFoundError, match="NOP-404"):
+        accept(store, filled(store), "9990", sku="NOP-404")
 
 
 def test_change_quantity_and_remove_an_item(store):
@@ -358,7 +424,7 @@ def test_a_changed_price_blocks_the_checkout_without_side_effects(store):
     assert stock(store) == {"TSH-001": (5, 0), "MUG-002": (2, 0)}
     assert saved(store, cart_id).status is CartStatus.ACTIVE
 
-    carts.accept_price(uow(store), cart_id, "TSH-001", CART_POLICY, at())
+    accept(store, cart_id, "10990")
     order = buy(store, cart_id)
     assert order.total == "26970"
 
@@ -438,7 +504,8 @@ def test_the_default_clock_is_used(store):
     change = CartItemChange(cart_id=cart_id, sku="TSH-001", quantity=1)
     carts.add_item(uow(store), change, CART_POLICY)
     carts.change_quantity(uow(store), change, CART_POLICY)
-    carts.accept_price(uow(store), cart_id, "TSH-001", CART_POLICY)
+    accepted = AcceptPrice(cart_id=cart_id, sku="TSH-001", price="9990")
+    carts.accept_price(uow(store), accepted, CART_POLICY)
     assert carts.get_cart(uow(store), cart_id).items[0].quantity == 1
     order = carts.checkout_cart(
         uow(store), CheckoutCart(cart_id=cart_id, idempotency_key="k"), ORDER_POLICY

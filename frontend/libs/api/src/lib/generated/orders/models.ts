@@ -19,6 +19,7 @@ export type { PaymentIn } from './models/payment-in';
 export type { PaymentOut } from './models/payment-out';
 export type { PaymentTransactionOut } from './models/payment-transaction-out';
 export type { PoliciesBody } from './models/policies-body';
+export type { PriceAcceptanceIn } from './models/price-acceptance-in';
 export type { PriceChangedResponse } from './models/price-changed-response';
 export type { PriceChangeOut } from './models/price-change-out';
 export type { PriceIn } from './models/price-in';

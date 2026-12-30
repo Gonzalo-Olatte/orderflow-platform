@@ -104,7 +104,7 @@ def test_a_price_change_is_accepted_before_buying(clean_engine):
     warned = client.get(f"/carts/{cart_id}").json()
     blocked = client.post(f"/carts/{cart_id}/checkout", headers={"Idempotency-Key": "k-1"})
     untouched = reserved(client)
-    client.post(f"/carts/{cart_id}/items/TSH-001/price-acceptance")
+    client.post(f"/carts/{cart_id}/items/TSH-001/price-acceptance", json={"price": "10990"})
     bought = client.post(f"/carts/{cart_id}/checkout", headers={"Idempotency-Key": "k-1"})
 
     assert warned["items"][0]["price_change"] == "UP"
@@ -114,6 +114,30 @@ def test_a_price_change_is_accepted_before_buying(clean_engine):
     assert bought.status_code == 201
     assert bought.json()["total"] == "26970"
     assert reserved(client) == {"TSH-001": 2, "MUG-002": 1}
+
+
+def test_the_customer_never_pays_a_price_that_was_not_shown(clean_engine):
+    """Ve 12.000, el precio pasa a 50.000 y acepta: no hay orden hasta que acepte 50.000."""
+    client = shop(clean_engine)
+    cart_id = filled_cart(client)
+    acceptance = f"/carts/{cart_id}/items/TSH-001/price-acceptance"
+    client.put("/products/TSH-001/price", json={"price": "12000"})
+    seen = client.get(f"/carts/{cart_id}").json()["items"][0]["current_price"]
+    client.put("/products/TSH-001/price", json={"price": "50000"})
+
+    refused = client.post(acceptance, json={"price": seen})
+    blocked = client.post(f"/carts/{cart_id}/checkout", headers={"Idempotency-Key": "k-1"})
+    kept = client.get(f"/carts/{cart_id}").json()["items"][0]
+    (change,) = refused.json()["changes"]
+    accepted = client.post(acceptance, json={"price": change["current_price"]})
+    bought = client.post(f"/carts/{cart_id}/checkout", headers={"Idempotency-Key": "k-1"})
+
+    assert (refused.status_code, blocked.status_code) == (409, 409)
+    assert (change["seen_price"], change["current_price"]) == ("12000", "50000")
+    assert (kept["unit_price"], kept["price_change"]) == ("9990", "UP")
+    assert accepted.status_code == 200
+    assert (bought.status_code, bought.json()["total"]) == (201, "104990")
+    assert order_events(clean_engine) == ["OrderCreated"]
 
 
 def test_an_expired_cart_is_410(clean_engine):

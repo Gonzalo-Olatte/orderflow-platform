@@ -38,6 +38,10 @@ def checkout(client: TestClient, cart_id: str, key: str | None = "compra-1") -> 
     return client.post(f"/carts/{cart_id}/checkout", headers=headers)
 
 
+def accept(client: TestClient, cart_id: str, price: str) -> Any:
+    return client.post(f"/carts/{cart_id}/items/TSH-001/price-acceptance", json={"price": price})
+
+
 def test_a_new_cart_is_empty(client):
     response = client.post("/carts")
 
@@ -90,7 +94,7 @@ def test_a_price_change_is_shown_and_can_be_accepted(client):
     assert client.put("/products/TSH-001/price", json={"price": "10990"}).status_code == 200
 
     warned = client.get(f"/carts/{cart_id}").json()
-    accepted = client.post(f"/carts/{cart_id}/items/TSH-001/price-acceptance")
+    accepted = accept(client, cart_id, "10990")
 
     shirt = warned["items"][0]
     assert (shirt["unit_price"], shirt["current_price"], shirt["price_change"]) == (
@@ -102,6 +106,52 @@ def test_a_price_change_is_shown_and_can_be_accepted(client):
     assert accepted.status_code == 200
     assert accepted.json()["items"][0]["price_change"] is None
     assert accepted.json()["price_changes"] is False
+
+
+def test_a_price_the_customer_did_not_see_is_409_with_the_current_one(client):
+    cart_id = filled(client)
+    client.put("/products/TSH-001/price", json={"price": "50000"})
+    before = client.get(f"/carts/{cart_id}").json()
+
+    response = accept(client, cart_id, "12000")
+
+    assert response.status_code == 409
+    body = response.json()
+    assert body["error"] == "CartPriceChangedError"
+    assert body["changes"] == [
+        {
+            "sku": "TSH-001",
+            "seen_price": "12000",
+            "seen_currency": "CLP",
+            "current_price": "50000",
+            "current_currency": "CLP",
+        }
+    ]
+    after = client.get(f"/carts/{cart_id}").json()
+    assert {**after, "seconds_left": 0} == {**before, "seconds_left": 0}
+    assert checkout(client, cart_id).status_code == 409
+
+
+@pytest.mark.parametrize("sent", [{}, {"json": {}}, {"json": {"price": 10990}}])
+def test_accepting_without_saying_the_price_is_422(client, sent):
+    cart_id = filled(client)
+    client.put("/products/TSH-001/price", json={"price": "10990"})
+
+    response = client.post(f"/carts/{cart_id}/items/TSH-001/price-acceptance", **sent)
+
+    assert (response.status_code, response.json()["error"]) == (422, "InvalidRequestError")
+    assert client.get(f"/carts/{cart_id}").json()["price_changes"] is True
+
+
+def test_adding_units_does_not_accept_a_new_price(client):
+    cart_id = filled(client)
+    client.put("/products/TSH-001/price", json={"price": "50000"})
+
+    added = client.post(f"/carts/{cart_id}/items", json={"sku": "TSH-001", "quantity": 1})
+
+    shirt = added.json()["items"][0]
+    assert (shirt["quantity"], shirt["unit_price"], shirt["price_change"]) == (3, "9990", "UP")
+    assert checkout(client, cart_id).status_code == 409
 
 
 def test_checkout_creates_the_order(client):
@@ -192,7 +242,7 @@ def test_an_expired_cart_is_410(client, store):
         client.post(f"/carts/{cart_id}/items", json={"sku": "MUG-002", "quantity": 1}),
         client.put(f"/carts/{cart_id}/items/MUG-002", json={"quantity": 2}),
         client.delete(f"/carts/{cart_id}/items/MUG-002"),
-        client.post(f"/carts/{cart_id}/items/MUG-002/price-acceptance"),
+        accept(client, cart_id, "9990"),
         checkout(client, cart_id),
     ]
 
@@ -233,6 +283,10 @@ def test_openapi_documents_the_cart_routes(client):
     assert {"201", "400", "404", "409", "410", "422"} <= set(checkout_responses)
     assert "Idempotent-Replayed" in checkout_responses["201"]["headers"]
     assert "PriceChangedResponse" in spec["components"]["schemas"]
+    acceptance = spec["paths"]["/carts/{cart_id}/items/{sku}/price-acceptance"]["post"]
+    assert acceptance["requestBody"]["required"] is True
+    conflict = acceptance["responses"]["409"]["content"]["application/json"]["schema"]
+    assert {"$ref": "#/components/schemas/PriceChangedResponse"} in conflict["anyOf"]
     assert set(spec["paths"]) >= {
         "/carts",
         "/carts/{cart_id}",
