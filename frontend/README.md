@@ -16,7 +16,7 @@ pantalla y por qué se eligió esta arquitectura está en [`docs/ui-spec.md`](..
 | `libs/api`          | Cliente generado de las dos APIs, `ApiError` y permisos (`@orderflow/api`) |        |
 | `libs/live`         | Conexión en vivo (`@orderflow/live`)                                       |        |
 
-El catálogo y las órdenes ya están construidos. El carrito y la auditoría todavía muestran un mensaje de
+El catálogo, las órdenes y la auditoría ya están construidos. El carrito todavía muestra un mensaje de
 "en construcción".
 
 ## Instalar Node
@@ -107,6 +107,7 @@ orders.createOrder({ 'Idempotency-Key': key, body: { items: [{ sku: 'TSH-001', q
   un rechazo, la pantalla llama a `dismiss()` del botón para borrar ese mensaje. `Purchases.keyOf(orden)` es
   la clave con que se creó, si se creó en este navegador.
 
+- `Products` da el nombre y la foto de cada producto: las órdenes y los eventos solo traen su SKU.
 - Toda petición espera 15 s como máximo y todo error de HTTP llega como `ApiError`.
 
 ## Conexión en vivo
@@ -122,12 +123,12 @@ live.stock(); // stock y precio de todos los productos
 live.cart(toObservable(this.skus)); // la lista completa, cada vez que cambia
 ```
 
-| `update.type`                    | Qué hace la vista                                                                                            |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `event`                          | Aplica el evento de la orden o del producto (stock o precio). Descarta por `event_id` los que ya trajo REST. |
-| `price_changed`, `stock_changed` | Aplica el cambio al producto del carrito.                                                                    |
-| `reload`                         | Lee su dato por REST: la suscripción recién quedó activa o se perdieron cambios. Ya está suscrita.           |
-| `unavailable`                    | El servidor rechazó lo pedido. Para "Reintentar", se suscribe de nuevo. Después puede llegar `reload`.       |
+| `update.type`                    | Qué hace la vista                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `event`                          | Aplica el evento del producto (stock o precio). Con uno de una orden, vuelve a leer su dato por REST.  |
+| `price_changed`, `stock_changed` | Aplica el cambio al producto del carrito.                                                              |
+| `reload`                         | Lee su dato por REST: la suscripción recién quedó activa o se perdieron cambios. Ya está suscrita.     |
+| `unavailable`                    | El servidor rechazó lo pedido. Para "Reintentar", se suscribe de nuevo. Después puede llegar `reload`. |
 
 `live.state()` es el estado del indicador, `live.lastEventAt()` la hora del último evento y
 `live.retryNow()` el botón "Reintentar ahora". Las reconexiones y la reanudación no requieren nada de

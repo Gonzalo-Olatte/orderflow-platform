@@ -1,0 +1,166 @@
+.timeline {
+  flex: 1.7 1 460px;
+  min-width: 0;
+  padding: 24px 26px 10px;
+  border: 2px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+ol {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  display: flex;
+  gap: 18px;
+}
+
+.arrived {
+  animation: arrive 0.3s ease both;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+.rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+}
+
+.rail::after {
+  flex: 1;
+  width: 3px;
+  margin: 6px 0;
+  border-radius: 2px;
+  background: var(--track);
+  content: '';
+}
+
+li:last-child .rail::after {
+  background: transparent;
+}
+
+.mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius);
+  background: var(--tone-bg);
+  color: var(--tone);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-bottom: 16px;
+}
+
+li + li .body {
+  padding-top: 14px;
+  border-top: 3px dashed var(--track);
+}
+
+.body .between {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.body h2 {
+  font-family: var(--display);
+  font-size: 26px;
+  line-height: 1.05;
+}
+
+.after {
+  padding: 4px 10px;
+  border-radius: 3px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+summary {
+  width: fit-content;
+  padding: 11px 0;
+  color: var(--info);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+pre {
+  margin: 4px 0 0;
+  padding: 16px;
+  border-radius: var(--radius);
+  background: var(--soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+aside {
+  flex: 1 1 300px;
+  min-width: 0;
+  overflow: hidden;
+  border: 2px solid var(--line);
+}
+
+.photos {
+  display: flex;
+  gap: 3px;
+  height: 168px;
+}
+
+.photos div {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px 20px;
+  overflow-wrap: anywhere;
+}
+
+.summary strong {
+  font-size: 40px;
+}
+
+@media (width < 600px) {
+  .timeline {
+    flex-basis: 100%;
+    padding: 16px 14px 4px;
+  }
+
+  li {
+    gap: 12px;
+  }
+
+  .mark {
+    width: 36px;
+    height: 36px;
+  }
+
+  .body h2 {
+    font-size: 22px;
+  }
+}

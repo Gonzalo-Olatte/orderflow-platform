@@ -1,14 +1,11 @@
 import { inject, Injectable, signal } from '@angular/core';
-import {
-  ApiError,
-  AuditClient,
-  generalMessage,
-  OrdersClient,
-  productDetails,
-  ProductImageOut,
-  ProductOut,
-} from '@orderflow/api';
 import { catchError, EMPTY, firstValueFrom, forkJoin } from 'rxjs';
+import { ApiError, generalMessage } from './api-error';
+import type { ProductImageOut } from './generated/audit/models';
+import { AuditClient } from './generated/audit/services';
+import type { OrderOut, ProductOut } from './generated/orders/models';
+import { OrdersClient } from './generated/orders/services';
+import { productDetails } from './product-details';
 
 /**
  * El nombre y la foto de cada producto: las líneas de una orden solo traen su SKU. Si no se pueden leer, la
@@ -45,6 +42,12 @@ export class Products {
 
   name(sku: string): string {
     return this.all()?.get(sku)?.name ?? sku;
+  }
+
+  /** Lo que lleva una orden: "Botas de trekking y 2 más". */
+  title({ lines: [first, ...others] }: OrderOut): string {
+    const name = this.name(first?.sku ?? '');
+    return others.length === 0 ? name : `${name} y ${String(others.length)} más`;
   }
 
   image(sku: string): ProductImageOut | null {

@@ -73,9 +73,28 @@ export class Store {
     return this.format(instant, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   }
 
+  /** Fecha y hora con segundos en la zona de la tienda, por ejemplo 16-12-2026, 16:05:09. */
+  exact(instant: string): string {
+    const time = this.format(instant, {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    return `${this.date(instant)}, ${time}`;
+  }
+
   /** Fecha de un instante UTC en la zona de la tienda, por ejemplo 16-12-2026. */
   date(instant: string): string {
     return this.format(instant, { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  /**
+   * El último día completo de un plazo: termina en la medianoche que lo cierra, así que se muestra ese día
+   * y no el siguiente.
+   */
+  lastDay(until: string): string {
+    return this.date(new Date(Date.parse(until) - 1).toISOString());
   }
 
   private format(instant: string, options: Intl.DateTimeFormatOptions): string {

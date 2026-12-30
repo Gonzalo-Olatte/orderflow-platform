@@ -7,7 +7,14 @@ import {
   RouterLinkActive,
   RouterOutlet,
 } from '@angular/router';
-import { ACTIVE_ORDERS, PAST_ORDERS, Permission, Permissions, Store } from '@orderflow/api';
+import {
+  ACTIVE_ORDERS,
+  orderNumber,
+  PAST_ORDERS,
+  Permission,
+  Permissions,
+  Store,
+} from '@orderflow/api';
 import { Live, LIVE_STATE_LABELS } from '@orderflow/live';
 import { Icon, Scheme, SchemeSwitch, ToastOutlet } from '@orderflow/ui';
 
@@ -16,9 +23,6 @@ const LINKS: readonly { path: string; label: string; any: readonly Permission[] 
   { path: '/ordenes', label: 'Órdenes', any: ['orders:read', 'orders:read_own'] },
   { path: '/auditoria', label: 'Auditoría', any: ['orders:read_timeline'] },
 ];
-
-/** Un número de orden completo, con guiones o sin ellos. */
-const ORDER_NUMBER = /^([\da-f]{8})-?([\da-f]{4})-?([\da-f]{4})-?([\da-f]{4})-?([\da-f]{12})$/;
 
 @Component({
   selector: 'of-root',
@@ -72,7 +76,7 @@ export class Shell {
   protected search(event: Event, text: string): void {
     event.preventDefault();
     const wanted = text.trim();
-    const number = ORDER_NUMBER.exec(wanted.toLowerCase())?.slice(1).join('-');
+    const number = orderNumber(wanted);
     const seesOrders = this.links().some(({ path }) => path === '/ordenes');
     if (number && seesOrders) void this.router.navigate(['/ordenes', number]);
     else this.find(wanted);

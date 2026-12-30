@@ -3,6 +3,7 @@ export * from './lib/barcode';
 export * from './lib/buy-button';
 export * from './lib/dialog';
 export * from './lib/icon';
+export * from './lib/order-status';
 export * from './lib/product-card';
 export * from './lib/product-photo';
 export * from './lib/scheme';

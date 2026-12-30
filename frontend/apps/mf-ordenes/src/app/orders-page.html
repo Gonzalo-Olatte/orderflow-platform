@@ -82,7 +82,7 @@
               }
             </span>
             <span class="what">
-              <b>{{ title(order) }}</b>
+              <b>{{ products.title(order) }}</b>
               <span class="muted small">
                 <span class="mono" [title]="order.order_id">{{ number(order) }}</span>
                 · {{ store.date(order.created_at) }}, {{ store.time(order.created_at) }}

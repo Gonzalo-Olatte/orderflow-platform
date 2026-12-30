@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { OrderOut, provideApi, Store } from '@orderflow/api';
-import { deadline, noteOf, remaining, STATUSES, statusView } from './order-view';
+import { deadline, noteOf, remaining } from './order-view';
 
 /** 22:00 del 30-12 en Chile; en UTC ya es 31. */
 const NOW = '2026-12-31T01:00:00Z';
@@ -81,11 +81,6 @@ describe('el plazo o el motivo de cada estado', () => {
   ])('%s', (_, change, note) => {
     expect(noteOf({ ...ORDER, ...change }, TestBed.inject(Store))).toBe(note);
   });
-});
-
-it('con un pago en curso el estado lo dice', () => {
-  expect(statusView(ORDER)).toBe(STATUSES.PENDING_PAYMENT);
-  expect(statusView({ ...ORDER, payment_in_progress: true }).label).toBe('Confirmando pago');
 });
 
 it('hoy se decide con la fecha de Chile, no con la del equipo', () => {

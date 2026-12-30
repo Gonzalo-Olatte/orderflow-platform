@@ -100,6 +100,41 @@ async function serveOrders(page: Page, current: () => object[]) {
   });
 }
 
+const timelineEvent = (position: number, event_type: string, payload: object) => ({
+  event_id: `00000000-0000-4000-8000-00000000000${String(position)}`,
+  event_type,
+  event_version: 1,
+  position,
+  occurred_at: `2026-12-30T15:0${String(position)}:07Z`,
+  recorded_at: `2026-12-30T15:0${String(position)}:08Z`,
+  correlation_id: '5f877441-6c1e-4d5e-9a3b-0b2c7d4e8f10',
+  payload,
+});
+const CREATED = timelineEvent(1, 'OrderCreated', {
+  lines: PENDING.lines,
+  total: PENDING.total,
+  currency: 'CLP',
+});
+const PAID = timelineEvent(2, 'OrderPaid', {
+  total: PENDING.total,
+  currency: 'CLP',
+  payment_ref: 'WP-0001-0002-0003-0004',
+});
+const REFUND = timelineEvent(3, 'RefundRequested', {
+  amount: PENDING.total,
+  currency: 'CLP',
+  reason: 'CANCELLED_CUSTOMER',
+});
+
+/** Responde la línea de tiempo de cualquier orden con los eventos de cada momento. */
+async function serveTimeline(page: Page, current: () => object[]) {
+  await page.route('http://localhost:8001/orders/*/timeline', (route) =>
+    current().length > 0
+      ? route.fulfill({ headers, json: { events: current() } })
+      : route.fulfill({ headers, status: 404, json: { error: 'OrderTimelineNotFoundError' } }),
+  );
+}
+
 const card = (page: Page, name: string) =>
   page.locator('of-product-card').filter({ has: page.getByRole('heading', { name }) });
 
@@ -141,6 +176,7 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ headers, json: DETAILS }),
   );
   await serveOrders(page, () => []);
+  await serveTimeline(page, () => [CREATED]);
   await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
     socket.onMessage(() => {
       socket.send(JSON.stringify({ type: 'pong' }));
@@ -168,6 +204,7 @@ test('el shell abre las cuatro vistas, cada una desde su remoto', async ({ page 
   await openFromNav(page, 'Carrito');
   await expect(heading(page)).toHaveText('Carrito');
   await expectOtherViewsWork(page);
+  await serveOrders(page, () => [{ ...PENDING, order_id: '7f3a' }]);
   await page.goto('/ordenes/7f3a/auditoria');
   await expect(heading(page)).toHaveText('Auditoría de la orden 7f3a');
 
@@ -279,7 +316,17 @@ for (const scheme of ['light', 'dark']) {
     test(`los textos cumplen AA con la marca ${String(primary)} en ${scheme}`, async ({ page }) => {
       await useBrand(page, { scheme, colors: { primary, on_primary } });
       await serveOrders(page, () => ORDERS);
-      for (const path of ['/no-existe', '/catalogo', '/ordenes', '/ordenes/nueva']) {
+      await serveTimeline(page, () => [CREATED, PAID, REFUND]);
+      const timeline = `/ordenes/${PENDING.order_id}/auditoria`;
+      const paths = [
+        '/no-existe',
+        '/catalogo',
+        '/ordenes',
+        '/ordenes/nueva',
+        '/auditoria',
+        timeline,
+      ];
+      for (const path of paths) {
         await page.goto(path);
         await expect(page.getByRole('img', { name: 'Logo de Tienda Puerto' })).toBeVisible();
         await expect(heading(page)).toBeVisible();
@@ -290,6 +337,14 @@ for (const scheme of ['light', 'dark']) {
         }
         if (path === '/ordenes/nueva') {
           await page.getByRole('button', { name: `Agregar ${JACKET.name}` }).click();
+        }
+        if (path === '/auditoria') {
+          await expect(page.locator('.recent a')).toHaveCount(ORDERS.length);
+          await page.getByRole('button', { name: 'Ver línea de tiempo' }).click();
+        }
+        if (path === timeline) {
+          await page.getByText('Ver detalle').first().click();
+          await expect(page.getByRole('link', { name: 'Ver la orden' })).toBeVisible();
         }
         await page.getByRole('button', { name: 'Mi cuenta' }).click();
         await expect(page.locator('html')).toHaveAttribute('data-scheme', scheme);
@@ -554,6 +609,82 @@ test('buscar un número de orden la abre, y un número que no existe lo dice', a
   await search.press('Enter');
   await expect(page.getByText('No encontramos la orden')).toBeVisible();
 });
+
+test('se busca una orden y su línea de tiempo recibe un evento en vivo', async ({ page }) => {
+  let events = [CREATED];
+  await serveOrders(page, () => [PENDING]);
+  await serveTimeline(page, () => events);
+  let notify: () => void = () => undefined;
+  await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(String(data)) as { type: string; id?: string; channel?: string };
+      if (message.type !== 'subscribe') return;
+      socket.send(JSON.stringify({ type: 'subscribed', id: message.id }));
+      if (message.channel !== 'order') return;
+      notify = () => {
+        const order_id = PENDING.order_id;
+        socket.send(
+          JSON.stringify({
+            type: 'event',
+            channel: 'order',
+            order_id,
+            event: { ...PAID, recorded_at: undefined, aggregate_id: order_id },
+          }),
+        );
+      };
+    });
+  });
+  await page.goto('/auditoria');
+  const number = page.getByRole('searchbox', { name: 'Número de orden' });
+  await number.fill('7f3a');
+  await number.press('Enter');
+  await expect(page.getByText('Ese no es un número de orden completo.')).toBeVisible();
+  await number.fill(PENDING.order_id);
+  await number.press('Enter');
+
+  const items = page.getByRole('region', { name: 'Línea de tiempo' }).getByRole('listitem');
+  await expect(items).toHaveCount(1);
+  await expect(items.first()).toContainText('1 × Botas de trekking, 2 × Chaqueta cortaviento');
+  await expect(items.first()).toContainText('OrderCreated · 30-12-2026, 12:01:07');
+  await items.first().getByText('Ver detalle').press('Enter');
+  await expect(items.first().locator('pre')).toContainText(CREATED.event_id);
+
+  events = [CREATED, PAID];
+  notify();
+  await expect(items).toHaveCount(2);
+  await expect(items.last()).toContainText('Pago aprobado');
+  await expect(items.last()).toContainText('1 min después');
+  await expect(page.getByText('Nuevo evento: Pago aprobado')).toBeAttached();
+  await expect(items.first().locator('pre')).toBeVisible();
+});
+
+test('una orden sin eventos todavía lo dice con su ilustración', async ({ page }) => {
+  await serveTimeline(page, () => []);
+  await page.goto(`/ordenes/${PENDING.order_id}/auditoria`);
+  await expect(page.getByText('Aún no hay eventos de esta orden.')).toBeVisible();
+  await expect(page.locator('of-state-message img')).toHaveJSProperty('naturalWidth', 200);
+});
+
+for (const width of [320, 390, 768, 1366, 1920]) {
+  test(`la auditoría cabe en una ventana de ${String(width)} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await serveOrders(page, () => ORDERS);
+    await serveTimeline(page, () => [CREATED, PAID, REFUND]);
+    const overflow = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+    await page.goto('/auditoria');
+    await expect(page.locator('.recent a')).toHaveCount(ORDERS.length);
+    expect(await overflow()).toBe(0);
+    await page.locator('.recent a').first().click();
+    await expect(page.locator('li h2')).toHaveCount(3);
+    await expect(page.getByRole('link', { name: 'Ver la orden' })).toBeVisible();
+    await page.getByText('Ver detalle').first().click();
+    await expect(page.locator('pre').first()).toBeVisible();
+    expect(await overflow()).toBe(0);
+  });
+}
 
 test('en una ventana angosta, los filtros siguen al botón que los abre', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 800 });

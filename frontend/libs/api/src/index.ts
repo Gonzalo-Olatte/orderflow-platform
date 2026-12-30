@@ -5,6 +5,7 @@ export * from './lib/interceptors';
 export * from './lib/order-status';
 export * from './lib/permissions';
 export * from './lib/product-details';
+export * from './lib/products';
 export * from './lib/purchases';
 export * from './lib/search';
 export * from './lib/store';
