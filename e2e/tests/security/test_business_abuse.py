@@ -41,8 +41,12 @@ def test_an_idempotency_key_buys_once(shop: Shop) -> None:
 
     replies = at_once(20, lambda _: shop.buy(sku, key=key))
 
-    assert statuses(replies) == {201: 20}
-    assert len({reply.body["order_id"] for reply in replies}) == 1
+    # La repetida que llega con la primera en curso se rechaza; cuántas son depende del reloj.
+    bought = [reply for reply in replies if reply.status == 201]
+    refused = {(reply.status, reply.body["error"]) for reply in replies if reply.status != 201}
+    assert refused <= {(409, "IdempotencyKeyInProgressError")}
+    assert len({reply.body["order_id"] for reply in bought}) == 1
+    assert shop.buy(sku, key=key).body["order_id"] == bought[0].body["order_id"]
     assert shop.stock(sku) == (10, 1)
 
 
