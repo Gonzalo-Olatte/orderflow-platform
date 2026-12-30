@@ -4,6 +4,7 @@ Un cliente WebSocket real conectado a ``/ws`` de audit-catalog recibe lo que hac
 por su API y su job de vencimiento, a través del outbox, el relay y RabbitMQ:
 
 - ``price_changed`` y ``stock_changed`` de un SKU de su carrito (y nada de otro SKU).
+- El cambio de precio de cualquier producto por el canal ``stock``, que sigue el catálogo (4.2.3).
 - ``stock_changed`` cuando la orden de otro cliente reserva la última unidad y cuando, al vencer,
   la libera (4.2.1).
 - ``OrderCancelled`` con motivo ``PAYMENT_EXPIRED`` por el canal de la orden cuando vence sin pago,
@@ -101,7 +102,8 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
             stack.diagnostics,
         )
         ws_url = stack.audit_url.replace("http://", "ws://") + "/ws"
-        with connect(ws_url, open_timeout=10) as ws:
+        with connect(ws_url, open_timeout=10) as ws, connect(ws_url, open_timeout=10) as catalog:
+            assert ask(catalog, {"type": "subscribe", "channel": "stock"})["type"] == "subscribed"
             cart = ask(ws, {"type": "subscribe", "channel": "cart", "skus": [in_cart.lower()]})
             assert (cart["type"], cart["skus"]) == ("subscribed", [in_cart])
 
@@ -119,6 +121,18 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
             assert all(notice["sku"] == in_cart for notice in notices)
             prices = [notice for notice in notices if notice["type"] == "price_changed"]
             assert [(n["old_price"], n["new_price"]) for n in prices] == [("10000", "12000")]
+
+            # El catálogo recibe los dos cambios de precio, con el anterior y el nuevo.
+            changes: list[tuple[str, ...]] = []
+            while len(changes) < 2:
+                event = receive(catalog)["event"]
+                if event["event_type"] == "ProductPriceChanged":
+                    fields = ("sku", "old_price", "old_currency", "new_price", "new_currency")
+                    changes.append(tuple(event["payload"][field] for field in fields))
+            assert changes == [
+                (other, "5000", "CLP", "12000", "CLP"),
+                (in_cart, "10000", "CLP", "12000", "CLP"),
+            ]
 
             # Una orden que no se paga: vence al minuto y el canal de la orden lo avisa.
             created = http(

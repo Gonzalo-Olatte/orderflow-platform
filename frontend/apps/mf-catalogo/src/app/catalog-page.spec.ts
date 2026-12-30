@@ -166,17 +166,31 @@ function moved(sku: string, on_hand: number, reserved: number): EventUpdate {
   return stockEvent(sku, { on_hand, reserved, available: on_hand - reserved, quantity: 1 });
 }
 
+function repriced(sku: string, new_price: string, position: number | null = 1): EventUpdate {
+  const payload = { old_price: '1', old_currency: 'CLP', new_price, new_currency: 'CLP' };
+  return productEvent('ProductPriceChanged', sku, payload, position);
+}
+
 function stockEvent(sku: string, payload: Record<string, unknown>): EventUpdate {
+  return productEvent('StockReserved', sku, payload, 1);
+}
+
+function productEvent(
+  event_type: string,
+  sku: string,
+  payload: Record<string, unknown>,
+  position: number | null,
+): EventUpdate {
   return {
     type: 'event',
     channel: 'stock',
     order_id: null,
     event: {
       event_id: 'e1',
-      event_type: 'StockReserved',
+      event_type,
       event_version: 1,
       aggregate_id: sku,
-      position: 1,
+      position,
       occurred_at: '2026-12-30T12:00:00Z',
       correlation_id: null,
       payload,
@@ -589,6 +603,82 @@ describe('cambios en vivo', () => {
     expect(page.element.querySelector('.changed')).toBeNull();
   });
 
+  it('un cambio de precio actualiza la tarjeta y la ficha, lo resalta 2 s y lo anuncia', async () => {
+    const page = await setup();
+    await page.answer();
+    await page.click(JACKET.name);
+    vi.useFakeTimers();
+    const shown = () => page.card(JACKET.sku).querySelector('.price');
+
+    await page.send(repriced(JACKET.sku, '79990.00'));
+
+    expect(shown()?.textContent).toBe('$79.990');
+    expect(page.text('dialog .figure')).toBe('$79.990');
+    expect(shown()?.classList).toContain('changed');
+    expect(page.card(JACKET.sku).classList).not.toContain('changed');
+    expect(page.card(BOOTS.sku).querySelector('.changed')).toBeNull();
+    expect(page.text('[aria-live]')).toBe('Chaqueta cortaviento: ahora cuesta $79.990');
+    expect(count(page, JACKET.sku)).toBe('3 libres, 2 apartadas');
+
+    // El stock se resalta por su cuenta: no alarga ni corta el resalte del precio.
+    vi.advanceTimersByTime(HIGHLIGHT_MS - 1);
+    await page.send(moved(JACKET.sku, 5, 3));
+    expect(shown()?.classList).toContain('changed');
+    vi.advanceTimersByTime(1);
+    await page.stable();
+    expect(shown()?.classList).not.toContain('changed');
+    expect(page.card(JACKET.sku).classList).toContain('changed');
+    expect(shown()?.textContent).toBe('$79.990');
+
+    page.http.expectNone(PRODUCTS);
+  });
+
+  it('un precio atrasado no reemplaza a uno más nuevo, ni después de volver a leer', async () => {
+    const page = await setup();
+    await page.answer();
+    const shown = () => page.texts('.price', page.card(JACKET.sku));
+
+    await page.send(repriced(JACKET.sku, '79990.00', 20));
+    await page.send(repriced(JACKET.sku, '84990.00', 10));
+    expect(shown()).toEqual(['$79.990']);
+
+    await page.send({ type: 'reload' });
+    await page.answer([{ ...JACKET, price: '79990.00' }]);
+    await page.send(repriced(JACKET.sku, '84990.00', 10));
+    expect(shown()).toEqual(['$79.990']);
+
+    // Los eventos antiguos no traen posición: se aplican, como hace el servidor.
+    await page.send(repriced(JACKET.sku, '69990.00', null));
+    expect(shown()).toEqual(['$69.990']);
+    await page.send(repriced(JACKET.sku, '59990.00', 21));
+    expect(shown()).toEqual(['$59.990']);
+  });
+
+  it.each([{}, { new_price: '1' }, { new_currency: 'CLP' }])(
+    'un cambio de precio sin sus datos se ignora y no tapa al siguiente: %j',
+    async (payload) => {
+      const page = await setup();
+      await page.answer();
+
+      await page.send(productEvent('ProductPriceChanged', JACKET.sku, payload, 30));
+      expect(page.texts('.price', page.card(JACKET.sku))).toEqual(['$89.990']);
+
+      await page.send(repriced(JACKET.sku, '79990.00', 29));
+      expect(page.texts('.price', page.card(JACKET.sku))).toEqual(['$79.990']);
+    },
+  );
+
+  it('un cambio de precio y uno de stock durante una lectura se conservan los dos', async () => {
+    const page = await setup();
+    await page.send(repriced(JACKET.sku, '79990.00'));
+    await page.send(moved(JACKET.sku, 5, 5));
+
+    await page.answer();
+
+    expect(page.texts('.price', page.card(JACKET.sku))).toEqual(['$79.990']);
+    expect(count(page, JACKET.sku)).toBe('0 libres, 5 apartadas');
+  });
+
   it('una lectura que ya iba en camino no pisa un aviso más nuevo', async () => {
     const page = await setup();
     await page.send(moved(JACKET.sku, 5, 5));
@@ -656,7 +746,7 @@ describe('cambios en vivo', () => {
     await page.answer();
 
     await page.send({ type: 'unavailable', code: 'too_many_subscriptions' });
-    expect(page.text('.notice')).toContain('Los cambios de stock no llegan en vivo.');
+    expect(page.text('.notice')).toContain('Los cambios de precio y stock no llegan en vivo.');
 
     await page.click('Volver a conectar');
     expect(page.stock).toHaveBeenCalledTimes(2);

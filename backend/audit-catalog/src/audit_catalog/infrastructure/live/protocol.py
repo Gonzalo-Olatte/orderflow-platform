@@ -165,7 +165,7 @@ class Resume(_ClientMessage):
     channel: SubscriptionKind | None = Field(
         default=None,
         description=(
-            "El canal por el que llegó event_id; un evento de stock llega por stock y luego por "
+            "El canal por el que llegó event_id; un evento de producto llega por stock y luego por "
             "cart, y con él se reenvía también la entrega que siguió en el mismo evento"
         ),
     )
@@ -264,7 +264,7 @@ class LiveEvent(BaseModel):
     event_id: str
     event_type: str = Field(examples=["OrderPaid"])
     event_version: int
-    aggregate_id: str = Field(description="La orden, o el SKU en los eventos de stock")
+    aggregate_id: str = Field(description="La orden, o el SKU en los eventos de producto")
     position: int | None = Field(description="Orden de publicación en orders-inventory")
     occurred_at: datetime
     correlation_id: str | None

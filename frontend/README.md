@@ -103,16 +103,16 @@ muestra y deja de seguirlo al destruirse:
 import { Live } from '@orderflow/live';
 
 live.order(id).pipe(takeUntilDestroyed()).subscribe((update) => { … });
-live.stock();
+live.stock(); // stock y precio de todos los productos
 live.cart(toObservable(this.skus)); // la lista completa, cada vez que cambia
 ```
 
-| `update.type`                    | Qué hace la vista                                                                                      |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `event`                          | Aplica el evento de la orden o del stock. Descarta por `event_id` los que ya trajo REST.               |
-| `price_changed`, `stock_changed` | Aplica el cambio al producto del carrito.                                                              |
-| `reload`                         | Lee su dato por REST: la suscripción recién quedó activa o se perdieron cambios. Ya está suscrita.     |
-| `unavailable`                    | El servidor rechazó lo pedido. Para "Reintentar", se suscribe de nuevo. Después puede llegar `reload`. |
+| `update.type`                    | Qué hace la vista                                                                                            |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `event`                          | Aplica el evento de la orden o del producto (stock o precio). Descarta por `event_id` los que ya trajo REST. |
+| `price_changed`, `stock_changed` | Aplica el cambio al producto del carrito.                                                                    |
+| `reload`                         | Lee su dato por REST: la suscripción recién quedó activa o se perdieron cambios. Ya está suscrita.           |
+| `unavailable`                    | El servidor rechazó lo pedido. Para "Reintentar", se suscribe de nuevo. Después puede llegar `reload`.       |
 
 `live.state()` es el estado del indicador, `live.lastEventAt()` la hora del último evento y
 `live.retryNow()` el botón "Reintentar ahora". Las reconexiones y la reanudación no requieren nada de

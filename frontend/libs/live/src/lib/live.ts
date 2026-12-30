@@ -86,7 +86,7 @@ export class Live {
     return this.follow({ channel: 'order', orderId: canonicalOrderId(orderId) });
   }
 
-  /** Los ajustes de stock de todos los productos. */
+  /** Los cambios de stock y de precio de todos los productos. */
   stock(): Observable<EventUpdate> {
     return this.follow({ channel: 'stock' });
   }

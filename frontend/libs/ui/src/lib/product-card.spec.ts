@@ -18,6 +18,7 @@ const BOOTS = { url: '/fotos/botas.webp', alt: 'Botas de cuero sobre una roca' }
       [tags]="['Cuero', '42']"
       [image]="image()"
       [changed]="changed()"
+      [priceChanged]="priceChanged()"
       (opened)="opened()"
     >
       <button type="button" class="add">Agregar al carrito</button>
@@ -27,6 +28,7 @@ const BOOTS = { url: '/fotos/botas.webp', alt: 'Botas de cuero sobre una roca' }
 class Host {
   readonly image = signal<ProductImage | null>(null);
   readonly changed = signal(false);
+  readonly priceChanged = signal(false);
   readonly opened = vi.fn();
 }
 
@@ -115,6 +117,18 @@ describe('ProductCard', () => {
     fixture.detectChanges();
 
     expect(card?.classList).toContain('changed');
+  });
+
+  it('resalta el precio aparte de la cantidad', () => {
+    const { fixture, element } = render(null);
+    const price = element.querySelector('.price');
+    expect(price?.classList).not.toContain('changed');
+
+    fixture.componentInstance.priceChanged.set(true);
+    fixture.detectChanges();
+
+    expect(price?.classList).toContain('changed');
+    expect(element.querySelector('of-product-card')?.classList).not.toContain('changed');
   });
 
   it('el nombre abre el producto; los botones de la vista hacen solo lo suyo', () => {

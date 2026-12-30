@@ -388,8 +388,10 @@ se mantiene.
   recargar ni volver a leer; si cambió lo disponible, la cantidad se resalta con `accent` durante 2 s. Un
   aviso que llega durante una lectura por REST prevalece sobre esa lectura, que puede ser anterior. Al
   revés, un aviso atrasado puede mostrar por un momento una cantidad previa a la lectura: los avisos
-  llegan en orden y el siguiente la corrige. Un `ProductPriceChanged` actualiza el precio de la misma
-  forma (4.2.3).
+  llegan en orden y el siguiente la corrige. Un `ProductPriceChanged` actualiza de la misma forma el
+  precio: en la tarjeta se resalta aparte de la cantidad y se anuncia con el precio nuevo ("Polera:
+  ahora cuesta $12.000"). La ficha abierta muestra el precio y el stock nuevos, sin resaltarlos. Un precio con una `position` menor que la del último recibido de ese
+  producto se descarta.
 - **Foto que no cargó:** se vuelve a pedir cuando se lee de nuevo audit-catalog (al reconectar o con
   "Reintentar"), no con cada aviso de stock, para que la imagen no parpadee.
 - **Falla al actualizar:** si ya había productos, se mantienen con el aviso "los datos pueden ser antiguos"

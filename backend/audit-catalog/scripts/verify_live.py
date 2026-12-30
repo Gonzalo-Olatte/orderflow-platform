@@ -268,6 +268,11 @@ def scenario(url: str, other: str, publisher: Publisher, mongo: TcpProxy, broker
         publisher.publish("OrderDispatched", ORDER)
         reply = receive(ws, timeout=2)
         run.step("Tras desuscribirse no llegan sus eventos", reply is None, reply)
+        changed = price(publisher, "TSH-001", "9000", "10000")
+        reply = receive(ws)
+        run.step(
+            "El canal stock también trae los cambios de precio", is_event(reply, changed), reply
+        )
         ask(ws, {"type": "unsubscribe", "channel": "stock"})
 
         print("\n== Avisos del carrito ==")

@@ -8,6 +8,7 @@ import {
   OrdersClient,
   Permissions,
   ProductOut,
+  Store,
 } from '@orderflow/api';
 import { Live, LiveEvent } from '@orderflow/live';
 import { catchError, EMPTY, expand, Observable, reduce, startWith, Subject, switchMap } from 'rxjs';
@@ -25,21 +26,27 @@ export interface OpenAdjustment {
 }
 
 type Stock = Pick<ProductOut, 'on_hand' | 'reserved' | 'available'>;
+type Price = Pick<ProductOut, 'price' | 'currency'>;
+/** Lo que se resalta de un producto. */
+type Part = 'stock' | 'price';
 
 /**
  * Los productos del catálogo: nombre, precio y stock de orders-inventory; foto y atributos de
- * audit-catalog. Si una de las dos falla, la otra se muestra igual. El stock sigue al día con la
- * conexión en vivo.
+ * audit-catalog. Si una de las dos falla, la otra se muestra igual. El precio y el stock siguen al día
+ * con la conexión en vivo.
  */
 @Injectable()
 export class CatalogData {
   private readonly orders = inject(OrdersClient);
   private readonly audit = inject(AuditClient);
   private readonly live = inject(Live);
+  private readonly store = inject(Store);
   private readonly reads = new Subject<void>();
   private readonly follows = new Subject<void>();
-  /** Stock recibido en vivo desde que empezó la última lectura, que puede traer uno anterior. */
-  private readonly received = new Map<string, Stock>();
+  /** Lo recibido en vivo desde que empezó la última lectura, que puede traer un dato anterior. */
+  private readonly received = new Map<string, Partial<Stock & Price>>();
+  /** `position` del último cambio de precio de cada producto. Las lecturas no la borran. */
+  private readonly pricePositions = new Map<string, number>();
   private readonly highlights = new Map<string, ReturnType<typeof setTimeout>>();
 
   private readonly currentProducts = signal<readonly ProductOut[] | null>(null);
@@ -49,7 +56,7 @@ export class CatalogData {
   private readonly failedDetails = signal(false);
   private readonly stoppedLive = signal(false);
   private readonly openAdjustments = signal<ReadonlyMap<string, OpenAdjustment>>(new Map());
-  private readonly changedSkus = signal<ReadonlySet<string>>(new Set());
+  private readonly highlighted = signal<ReadonlySet<string>>(new Set());
   private readonly lastChange = signal('');
 
   /** `null` hasta la primera lectura. */
@@ -63,10 +70,8 @@ export class CatalogData {
   readonly detailsFailed = this.failedDetails.asReadonly();
   /** Por SKU. Viven aquí y no en el diálogo: cerrarlo y volver a abrirlo no los olvida. */
   readonly adjustments = this.openAdjustments.asReadonly();
-  /** El servidor rechazó seguir el stock: los cambios no llegan solos. */
+  /** El servidor rechazó la suscripción: los cambios de precio y stock no llegan solos. */
   readonly liveStopped = this.stoppedLive.asReadonly();
-  /** Productos cuya cantidad disponible cambió hace menos de `HIGHLIGHT_MS`. */
-  readonly changed = this.changedSkus.asReadonly();
   /** El último cambio en palabras, para quien usa un lector de pantalla. */
   readonly announcement = this.lastChange.asReadonly();
 
@@ -93,7 +98,7 @@ export class CatalogData {
       .subscribe((details) => {
         this.currentDetails.set(new Map(details.map((product) => [product.sku, product])));
       });
-    if (inject(Permissions).can('stock:read')) this.followStock();
+    if (inject(Permissions).can('stock:read')) this.followChanges();
     inject(DestroyRef).onDestroy(() => {
       this.highlights.forEach((timer) => {
         clearTimeout(timer);
@@ -116,7 +121,12 @@ export class CatalogData {
     });
   }
 
-  /** Vuelve a pedir los cambios de stock después de un rechazo. */
+  /** Si el precio o la cantidad disponible cambió hace menos de `HIGHLIGHT_MS`. */
+  changed(part: Part, sku: string): boolean {
+    return this.highlighted().has(`${part}:${sku}`);
+  }
+
+  /** Vuelve a pedir los cambios en vivo después de un rechazo. */
   follow(): void {
     this.follows.next();
   }
@@ -152,7 +162,7 @@ export class CatalogData {
     );
   }
 
-  private followStock(): void {
+  private followChanges(): void {
     this.follows
       .pipe(
         startWith(undefined),
@@ -169,11 +179,11 @@ export class CatalogData {
       });
   }
 
-  private apply({ aggregate_id: sku, payload }: LiveEvent): void {
-    // Solo los eventos de stock traen las tres cantidades; otros del canal no son de esta parte.
-    if (!('available' in payload)) return;
-    const { on_hand, reserved, available } = payload as unknown as Stock;
-    this.received.set(sku, { on_hand, reserved, available });
+  private apply(event: LiveEvent): void {
+    const sku = event.aggregate_id;
+    const change = this.changeIn(event);
+    if (change === null) return;
+    this.received.set(sku, { ...this.received.get(sku), ...change });
 
     const products = this.currentProducts();
     if (products === null) return;
@@ -183,29 +193,55 @@ export class CatalogData {
       this.load();
       return;
     }
-    if (before.on_hand === on_hand && before.reserved === reserved) return;
-    this.currentProducts.set(
-      products.map((product) =>
-        product === before ? { ...product, on_hand, reserved, available } : product,
-      ),
-    );
-    if (before.available === available) return;
-    this.highlight(sku);
-    this.lastChange.set(
-      `${before.name}: ${String(available)} ${available === 1 ? 'disponible' : 'disponibles'}`,
-    );
+    const after = { ...before, ...change };
+    this.currentProducts.set(products.map((product) => (product === before ? after : product)));
+    if (after.available !== before.available) {
+      const { available } = after;
+      this.highlight('stock', sku);
+      this.lastChange.set(
+        `${after.name}: ${String(available)} ${available === 1 ? 'disponible' : 'disponibles'}`,
+      );
+    }
+    if (after.price !== before.price) {
+      this.highlight('price', sku);
+      this.lastChange.set(
+        `${after.name}: ahora cuesta ${this.store.money(after.price, after.currency)}`,
+      );
+    }
   }
 
-  private highlight(sku: string): void {
-    clearTimeout(this.highlights.get(sku));
-    this.changedSkus.update((changed) => new Set(changed).add(sku));
+  /** Lo que cambia el evento; `null` si es un precio atrasado o si le faltan los datos. */
+  private changeIn({
+    event_type,
+    aggregate_id: sku,
+    position,
+    payload,
+  }: LiveEvent): Stock | Price | null {
+    if (event_type === 'ProductPriceChanged') {
+      const { new_price: price, new_currency: currency } = payload;
+      if (typeof price !== 'string' || typeof currency !== 'string') return null;
+      // Un precio cambia rara vez: si uno viejo pisara al vigente, nada lo corregiría pronto.
+      if (position !== null) {
+        if (position < (this.pricePositions.get(sku) ?? position)) return null;
+        this.pricePositions.set(sku, position);
+      }
+      return { price, currency };
+    }
+    // Los eventos de stock son los que traen las tres cantidades.
+    if (!('available' in payload)) return null;
+    const { on_hand, reserved, available } = payload as unknown as Stock;
+    return { on_hand, reserved, available };
+  }
+
+  private highlight(part: Part, sku: string): void {
+    const key = `${part}:${sku}`;
+    clearTimeout(this.highlights.get(key));
+    this.highlighted.update((all) => new Set(all).add(key));
     this.highlights.set(
-      sku,
+      key,
       setTimeout(() => {
-        this.highlights.delete(sku);
-        this.changedSkus.update(
-          (changed) => new Set([...changed].filter((other) => other !== sku)),
-        );
+        this.highlights.delete(key);
+        this.highlighted.update((all) => new Set([...all].filter((other) => other !== key)));
       }, HIGHLIGHT_MS),
     );
   }

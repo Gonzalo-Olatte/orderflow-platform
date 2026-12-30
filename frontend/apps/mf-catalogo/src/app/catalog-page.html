@@ -34,7 +34,7 @@
       }
       @if (data.liveStopped()) {
         <div class="notice warn">
-          <span>Los cambios de stock no llegan en vivo.</span>
+          <span>Los cambios de precio y stock no llegan en vivo.</span>
           <button type="button" (click)="data.follow()">Volver a conectar</button>
         </div>
       }
@@ -122,7 +122,8 @@
               [icon]="level.icon"
               [image]="item.image"
               [tags]="tags(item)"
-              [changed]="data.changed().has(item.sku)"
+              [changed]="data.changed('stock', item.sku)"
+              [priceChanged]="data.changed('price', item.sku)"
               (opened)="open(item.sku)"
             >
               @if (permissions.can('stock:adjust')) {

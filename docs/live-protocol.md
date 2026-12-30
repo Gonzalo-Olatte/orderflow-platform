@@ -39,7 +39,7 @@ para que el cliente sepa a qué pedido responde.
 | `channel` | Con | Recibe |
 |---|---|---|
 | `order` | `order_id` (UUID; se acepta en mayúsculas o sin guiones y se normaliza) | `event` con `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`, `OrderDelivered`, `OrderDeliveryFailed`, `OrderRetracted`, `OrderReturned` y `RefundRequested` de esa orden |
-| `stock` | — | `event` con los eventos de stock de todos los productos: `StockAdjusted` (cambió la bodega), `StockReserved` y `StockReleased` (una orden apartó o liberó unidades) |
+| `stock` | — | `event` con los eventos de todos los productos, lo que muestra el catálogo: `StockAdjusted` (cambió la bodega), `StockReserved` y `StockReleased` (una orden apartó o liberó unidades) y `ProductPriceChanged` (cambió el precio) |
 | `cart` | `skus`: los SKU del carrito (1 a 150; se normalizan a mayúsculas y se ignoran los repetidos) | `price_changed` y `stock_changed` de esos SKU |
 
 Una conexión tiene a lo sumo una suscripción por orden, una al stock y una al carrito. El carrito
@@ -88,6 +88,11 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
   "event_id": "42c84aa6-0703-4839-8c1c-81c5b872026c", "event_type": "StockAdjusted", "event_version": 1,
   "aggregate_id": "TSH-001", "position": 812, "occurred_at": "2026-12-17T18:42:46.413994Z",
   "correlation_id": "c0a8…", "payload": {"sku": "TSH-001", "change": 5, "on_hand": 25, "reserved": 3, "available": 22}}}
+{"type": "event", "channel": "stock", "order_id": null, "event": {
+  "event_id": "9e1d…", "event_type": "ProductPriceChanged", "event_version": 1,
+  "aggregate_id": "TSH-001", "position": 813, "occurred_at": "2026-12-17T18:43:10.002110Z",
+  "correlation_id": "f31b…", "payload": {"sku": "TSH-001", "old_price": "10000", "old_currency": "CLP",
+  "new_price": "12000", "new_currency": "CLP"}}}
 {"type": "price_changed", "sku": "TSH-001", "event_id": "9e1d…", "position": 813,
  "occurred_at": "2026-12-17T18:43:10.002110Z", "old_price": "10000", "old_currency": "CLP",
  "new_price": "12000", "new_currency": "CLP"}
@@ -101,15 +106,17 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
 
 - `event` trae los mismos campos que la línea de tiempo REST salvo `recorded_at`. Se envía
   después de que la auditoría lo guardó: lo que llega en vivo ya está en la línea de tiempo REST.
-  `aggregate_id` es la orden o, en los eventos de stock, el SKU. A los eventos de stock se les
-  quita `source_order_id`, la orden que movió el stock: queda en la auditoría.
+  `aggregate_id` es la orden o, en los eventos de producto (stock y precio), el SKU. A los eventos
+  de stock se les quita `source_order_id`, la orden que movió el stock: queda en la auditoría.
 - `price_changed` sale de `ProductPriceChanged` y `stock_changed` de cualquiera de los tres eventos
   de stock. Los tres traen `on_hand`, `reserved` y `available` ya actualizados; solo cambia el dato
   del movimiento: `change` en `StockAdjusted` y `quantity` en los otros dos. `available` es lo
   disponible para nuevas órdenes; el panel compara con la cantidad del carrito (la conoce él, no el
   servidor) y avisa si ya no alcanza (spec de UI §5.2). Un cliente suscrito al stock y a un carrito
-  con ese SKU recibe el cambio dos veces: como `event` del canal `stock` y como `stock_changed` del
-  carrito.
+  con ese SKU recibe el cambio dos veces: como `event` del canal `stock` y como `stock_changed` o
+  `price_changed` del carrito.
+- En el canal `stock`, `ProductPriceChanged` trae en `payload` el precio y la moneda anteriores y los
+  nuevos, como texto decimal, igual que la API REST.
 - Cada `event`, `price_changed` y `stock_changed` trae su `event_id`: el cliente guarda el último
   que recibió, de cualquier canal, y por cuál llegó (`order` o `stock` según el `channel` del
   `event`; `cart` en los avisos del carrito), para reanudar.
@@ -138,10 +145,10 @@ Al reconectar (spec de UI §6), el panel abre una conexión nueva y envía **un*
 antes de cualquier otro `subscribe`. Cualquier instancia de audit-catalog sirve. Si nunca recibió un
 evento (no tiene `event_id`), no reanuda: se suscribe con `subscribe` y lee por REST.
 
-El canal importa en un caso: un evento de stock se entrega primero por `stock` y después, como
-`stock_changed`, por el carrito. Si la conexión se cortó entre las dos entregas, el cliente tiene
-ese `event_id` pero le falta el aviso del carrito; con `"channel": "stock"` el servidor lo reenvía
-también. Sin `channel`, reenvía solo lo posterior a `event_id`.
+El canal importa en un caso: un evento de producto se entrega primero por `stock` y después, como
+`stock_changed` o `price_changed`, por el carrito. Si la conexión se cortó entre las dos entregas,
+el cliente tiene ese `event_id` pero le falta el aviso del carrito; con `"channel": "stock"` el
+servidor lo reenvía también. Sin `channel`, reenvía solo lo posterior a `event_id`.
 
 1. El servidor valida el mensaje. Si es inválido, pide más de 50 suscripciones o la conexión ya
    tenía suscripciones, responde `error` y no suscribe nada.
@@ -157,9 +164,9 @@ también. Sin `channel`, reenvía solo lo posterior a `event_id`.
    posteriores a `event_id` que van a las suscripciones restauradas, activa esas suscripciones y
    encola `resumed` seguido del **estado de lo que cambió**, en el orden en que se publicó:
    - de cada SKU (canal `stock` o carrito), solo el último aviso de cada tipo: el último
-     `stock_changed` (o `event` en `stock`, sea ajuste, reserva o liberación) y el último
-     `price_changed`. Lo intermedio ya no importa: el disponible y el precio vigentes son los del
-     último. El `old_price` de un `price_changed` reenviado es el del último cambio, no el que vio
+     `stock_changed` (o `event` de stock en `stock`, sea ajuste, reserva o liberación) y el último
+     `price_changed` (o `event` con `ProductPriceChanged` en `stock`). Lo intermedio ya no importa:
+     el disponible y el precio vigentes son los del último. El `old_price` de un cambio de precio reenviado es el del último cambio, no el que vio
      el cliente: el panel compara el precio nuevo con el que tiene su carrito;
    - de cada orden, todos sus eventos: son su línea de tiempo (una orden tiene a lo sumo unos 8).
 
@@ -187,8 +194,9 @@ también. Sin `channel`, reenvía solo lo posterior a `event_id`.
   anterior. Entre el corte y el momento en que la instancia lo detecta (al instante si se cierra
   el socket; hasta el heartbeat de AMQP si la red queda colgada) aún responde `complete: true`;
 - tendría que reenviar más de **50** mensajes ya compactados. Con un carrito, el stock y unas
-  pocas órdenes, 50 cubre un corte de minutos con actividad normal (cada SKU cuenta a lo sumo tres
-  veces, por cambiado que esté: el `event` de `stock`, `stock_changed` y `price_changed`). Pasado eso, el cliente tiene muchas cosas desactualizadas a la
+  pocas órdenes, 50 cubre un corte de minutos con actividad normal (cada SKU cuenta a lo sumo cuatro
+  veces, por cambiado que esté: en `stock`, un `event` de stock y uno de precio; en el carrito,
+  `stock_changed` y `price_changed`). Pasado eso, el cliente tiene muchas cosas desactualizadas a la
   vez, y leerlas por REST (el carrito, el catálogo y las órdenes, una petición cada uno) cuesta
   menos y deja la vista coherente de una vez, en lugar de decenas de avisos sueltos. También
   queda lejos del tope de 500 mensajes pendientes, para que el reenvío nunca cierre la conexión
@@ -266,8 +274,10 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
   último que envió la instancia: uno con una `position` menor o igual que la del último enviado de
   ese SKU y esa clase (precio o stock) se descarta: un ajuste viejo no pisa una reserva posterior.
   Si el viejo llega primero, o a una instancia recién arrancada, se envía y el siguiente aviso (o
-  releer por REST) lo corrige. Los eventos de una orden llegan todos
-  y el panel los ordena por `position`. Al reanudar recibe el estado de lo que cambió (el último
+  releer por REST) lo corrige. El catálogo además recuerda la `position` del último precio de cada
+  producto y descarta uno anterior, aunque se haya reconectado a otra instancia: un precio cambia
+  rara vez, así que el siguiente aviso podría tardar días en corregirlo. Los eventos de una orden
+  llegan todos y el panel los ordena por `position`. Al reanudar recibe el estado de lo que cambió (el último
   aviso de cada tipo por SKU y todos los eventos de cada orden), no cada aviso intermedio.
 - Una reentrega o un nuevo anuncio de un evento que la instancia ya repartió no se entrega de
   nuevo, mientras siga en su historial (los últimos 10 000; se vacía con cada corte de RabbitMQ).

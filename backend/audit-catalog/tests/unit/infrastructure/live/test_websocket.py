@@ -426,6 +426,28 @@ def test_a_cart_receives_the_price_and_stock_notices_of_its_skus_only(server):
         assert ask(other, {"type": "ping"})["type"] == "pong"
 
 
+def test_the_catalog_receives_price_changes_with_both_prices(server):
+    with server.connect() as catalog:
+        ask(catalog, {"type": "subscribe", "channel": "stock"})
+        raised = price("TSH-001")
+        server.feed.events.put(raised)
+        message = catalog.receive_json()
+        assert (message["type"], message["channel"], message["order_id"]) == (
+            "event",
+            "stock",
+            None,
+        )
+        assert message["event"]["event_type"] == "ProductPriceChanged"
+        assert message["event"]["position"] == raised.position
+        assert message["event"]["payload"] == {
+            "sku": "TSH-001",
+            "old_price": "10000",
+            "old_currency": "CLP",
+            "new_price": "12000",
+            "new_currency": "CLP",
+        }
+
+
 def test_subscribing_the_cart_again_replaces_its_skus(server):
     with server.connect() as ws:
         ask(ws, {"type": "subscribe", "channel": "cart", "skus": ["TSH-001", "MUG-002"]})
@@ -635,6 +657,22 @@ def test_resume_sends_the_latest_state_of_each_product_and_every_order_event(ser
         # En el orden en que se publicaron: el último precio y el último disponible de cada SKU,
         # y todos los eventos de la orden.
         assert ids == [str(each.event_id) for each in (paid, last_price, lower, mug, dispatched)]
+
+
+def test_resume_sends_the_catalog_the_last_price_and_the_last_stock_of_each_product(server):
+    seen = stock("TSH-001", 9)
+    old_price, low = price("TSH-001", "10000", "11000"), stock("TSH-001", 3)
+    last_price, lower = price("TSH-001", "11000", "12000"), stock("TSH-001", 1)
+    mug = price("MUG-002")
+    for each in (seen, old_price, low, last_price, lower, mug):
+        server.feed.events.put(each)
+    server.feed.events.join()
+    with server.connect() as ws:
+        reply = ask(ws, resume(seen.event_id, STOCK_SUB))
+        assert (reply["complete"], reply["replayed"]) == (True, 3)
+        assert [ws.receive_json()["event"]["event_id"] for _ in range(3)] == [
+            str(each.event_id) for each in (last_price, lower, mug)
+        ]
 
 
 def test_events_that_arrive_while_resume_checks_the_order_are_sent_once_and_in_order():
