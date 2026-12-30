@@ -49,9 +49,11 @@
                   <summary>
                     Ver detalle<span class="visually-hidden"> de {{ item.label }}</span>
                   </summary>
-                  <pre tabindex="0" [attr.aria-label]="'Evento ' + item.event.event_type">{{
-                    item.json
-                  }}</pre>
+                  <pre
+                    role="group"
+                    tabindex="0"
+                    [attr.aria-label]="'Evento ' + item.event.event_type"
+                    >{{ item.json }}</pre>
                 </details>
               </div>
             </li>

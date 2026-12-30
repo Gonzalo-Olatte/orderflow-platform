@@ -639,7 +639,10 @@ Las dos rutas, con "Ver detalle", piden `orders:read_timeline`.
 - **En vivo:** cada aviso del canal de la orden vuelve a leer la línea de tiempo por REST, donde el evento ya
   está guardado. Los nuevos aparecen al final con una animación breve y se anuncian a los lectores de
   pantalla ("Nuevo evento: Pago aprobado"). Si esa lectura falla, los eventos visibles se mantienen con el
-  aviso "No pudimos actualizar la línea de tiempo: puede faltar lo último" y "Reintentar".
+  aviso "No pudimos actualizar la línea de tiempo: puede faltar lo último" y "Reintentar". Si el canal se
+  cierra, lo dice ("Los eventos nuevos de esta orden no llegan en vivo") y ofrece "Volver a conectar".
+  Mientras la orden tiene un pago en curso, su resumen se relee cada 5 s: un pago que no se cobra no emite
+  eventos.
 - **404:** `images.empty_timeline` y "Aún no hay eventos de esta orden. Si la acabas de crear, aparecerán en unos segundos" (la
   auditoría no distingue una orden inexistente de una cuyos eventos no llegan). La suscripción en
   vivo a esa orden responde `order_not_found` por el mismo motivo: el panel la reintenta a los 1, 2

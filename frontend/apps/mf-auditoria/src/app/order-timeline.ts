@@ -23,8 +23,11 @@ import {
 } from '@orderflow/api';
 import { Live } from '@orderflow/live';
 import { Badge, Icon, ProductPhoto, StateMessage, statusView } from '@orderflow/ui';
-import { catchError, EMPTY, Subject, switchMap } from 'rxjs';
+import { catchError, EMPTY, filter, interval, merge, Subject, switchMap } from 'rxjs';
 import { elapsed, eventView } from './order-event';
+
+/** Cada cuánto se relee una orden con un pago en curso: si el pago no se cobra, ningún evento lo avisa. */
+const POLL_MS = 5_000;
 
 /**
  * Los eventos de una orden, desde audit-catalog. orders-inventory solo aporta los nombres de los productos y
@@ -125,9 +128,12 @@ export class OrderTimeline implements OnInit {
         this.show(events);
       });
     if (this.seesOrder) {
-      this.reads
+      const paying = interval(POLL_MS).pipe(
+        filter(() => this.order()?.payment_in_progress === true),
+      );
+      merge(this.reads, paying)
         .pipe(
-          switchMap(() => this.orders.getOrder({ order_id }).pipe(catchError(() => [null]))),
+          switchMap(() => this.orders.getOrder({ order_id }).pipe(catchError(() => EMPTY))),
           takeUntilDestroyed(this.destroyed),
         )
         .subscribe((order) => {
@@ -145,7 +151,6 @@ export class OrderTimeline implements OnInit {
         this.liveStopped.set(stopped);
         if (!stopped) this.reads.next();
       });
-    this.products.load();
     this.start();
   }
 
@@ -159,6 +164,7 @@ export class OrderTimeline implements OnInit {
   private start(): void {
     this.error.set(null);
     this.liveStopped.set(false);
+    this.products.load();
     this.reads.next();
     this.follows.next();
   }

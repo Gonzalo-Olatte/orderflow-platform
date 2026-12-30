@@ -39,12 +39,12 @@ export class OrderSearch {
 
   constructor() {
     if (!this.seesOrders) return;
-    this.products.load();
     this.load();
   }
 
   protected load(): void {
     this.failure.set(null);
+    this.products.load();
     this.orders.listOrders({ limit: RECENT }).subscribe({
       next: ({ orders }) => {
         this.recent.set(orders);

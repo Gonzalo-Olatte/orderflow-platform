@@ -188,6 +188,28 @@ describe('línea de tiempo de una orden', () => {
     expect(page.texts('.arrived h2')).toEqual(['Pago aprobado']);
   });
 
+  it('relee la orden mientras se paga: soltar un pago no emite eventos', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const page = await setup(PAGE);
+      await page.reply(ORDER_URL, { ...ORDER, payment_in_progress: true });
+      const paying = page.text('aside of-badge');
+
+      vi.advanceTimersByTime(5_000);
+      await page.fail(ORDER_URL, 503);
+      expect(page.text('aside of-badge')).toBe(paying);
+
+      vi.advanceTimersByTime(5_000);
+      await page.reply(ORDER_URL, { ...ORDER, payment_in_progress: false });
+      expect(page.text('aside of-badge')).not.toBe(paying);
+
+      vi.advanceTimersByTime(5_000);
+      expect(page.pending(ORDER_URL)).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('un aviso durante una lectura la reemplaza', async () => {
     const page = await setup(PAGE);
     const first = page.take(TIMELINE);
@@ -234,6 +256,7 @@ describe('línea de tiempo de una orden', () => {
 
   it('si los eventos no llegan, "Reintentar" vuelve a leer y a suscribirse', async () => {
     const page = await setup(PAGE);
+    await page.fail('https://orders.test/products', 0);
     await page.fail(TIMELINE, 404);
     await page.live({ type: 'unavailable', code: 'order_not_found' });
     expect(page.pending(TIMELINE)).toEqual([]);
@@ -243,6 +266,8 @@ describe('línea de tiempo de una orden', () => {
     expect(page.follow).toHaveBeenCalledTimes(2);
     expect(document.activeElement?.localName).toBe('of-order-timeline');
     await page.reply(TIMELINE, { events: [CREATED] });
+    await page.reply('https://orders.test/products', [{ sku: 'BOT', name: 'Botas' }]);
+    expect(page.text('li .body > p')).toContain('1 × Botas');
     expect(page.texts('li')).toHaveLength(1);
   });
 

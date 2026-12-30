@@ -618,6 +618,7 @@ test('se busca una orden y su línea de tiempo recibe un evento en vivo', async 
   await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
     socket.onMessage((data) => {
       const message = JSON.parse(String(data)) as { type: string; channel?: string };
+      if (message.type === 'ping') socket.send(JSON.stringify({ type: 'pong' }));
       if (message.type !== 'subscribe' || message.channel !== 'order') return;
       // Sin confirmarla: así lo único que hace releer es el evento.
       notify = () => {
