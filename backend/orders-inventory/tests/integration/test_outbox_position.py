@@ -122,3 +122,29 @@ def test_a_stock_adjustment_that_waited_for_the_product_gets_a_later_position(sh
     first, second = adjustments[-2:]
     assert first[0] < second[0]
     assert second[1] == first[1] + 5
+
+
+def test_a_reservation_that_waited_for_the_product_gets_a_later_position(shop):
+    """Una compra espera el ajuste de bodega que tiene el producto: su evento queda después y su
+    disponible parte del que dejó el ajuste. Al cancelarla, la liberación queda al final."""
+    results: list[OrderView] = []
+    buyer = threading.Thread(target=lambda: results.append(place(shop, ("MUG-002", 1))))
+
+    with SqlAlchemyUnitOfWork(shop) as uow:
+        product = uow.products.get_for_update(Sku("MUG-002"))
+        assert product is not None
+        product.increase_stock(Quantity(4))
+        buyer.start()
+        wait_until_blocked(shop)
+        uow.commit()
+    buyer.join(timeout=10)
+    cancel_order(
+        SqlAlchemyUnitOfWork(shop), CancelOrder(order_id=results[0].order_id, reason="CUSTOMER")
+    )
+
+    # ``read_outbox`` devuelve las filas ordenadas por ``position``.
+    assert [
+        (row["event_type"], row["payload"]["available"])
+        for row in read_outbox(shop)
+        if row["aggregate_id"] == "MUG-002"
+    ] == [("StockAdjusted", 5), ("StockReserved", 4), ("StockReleased", 5)]

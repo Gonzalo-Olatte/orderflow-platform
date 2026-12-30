@@ -271,8 +271,8 @@ function Show-Error([scriptblock]$call) {
    descuenta lo ya reservado.
 3. Si alguna línea no tiene stock, lanza `InsufficientStockError` (409 en la API de la 2.7) y no
    reserva nada. Si todas alcanzan, la orden nace en `PENDING_PAYMENT` con
-   `pay_until = ahora + payment_window`, reserva el stock y deja `OrderCreated` en el outbox, todo
-   en el mismo commit.
+   `pay_until = ahora + payment_window`, reserva el stock y deja en el outbox un `StockReserved`
+   por producto y `OrderCreated`, todo en el mismo commit.
 
 La `OrderPolicy` sale de las políticas del tenant (`TenantPolicies.order_policy`, ver
 [Tenant y sus políticas](#tenant-y-sus-políticas)). Las pruebas de integración
@@ -312,7 +312,8 @@ responde con la orden de la otra petición, como en un reintento.
    Dos cancelaciones simultáneas de la misma orden se serializan en la fila de la orden: la
    segunda ya la ve cancelada y no libera nada.
 2. Desde `PENDING_PAYMENT` o `AWAITING_DISPATCH` la orden pasa a `CANCELLED`, libera su reserva y
-   deja `OrderCancelled` en el outbox; si estaba pagada, también `RefundRequested`.
+   deja en el outbox un `StockReleased` por producto y `OrderCancelled`; si estaba pagada, también
+   `RefundRequested`.
 3. En cualquier otro estado, también si ya estaba cancelada, lanza `InvalidOrderTransitionError`
    (409 en la 2.7) sin cambios. Una orden inexistente lanza `OrderNotFoundError` y un motivo
    distinto de `CUSTOMER`/`STORE`, `InvalidOrderError`.
@@ -356,10 +357,10 @@ uv run --env-file ../../.env orders-inventory-expirer      # lo mismo, desde est
 ```
 
 Cada pasada toma las órdenes `PENDING_PAYMENT` con `pay_until` cumplido (`FOR UPDATE SKIP LOCKED`),
-las cancela con motivo `PAYMENT_EXPIRED`, libera su reserva y deja `OrderCancelled` en el outbox,
-todo en una transacción. Se pueden correr varios procesos a la vez: ninguno repite una orden. Si
-PostgreSQL no responde registra `orders.expiration.database_unavailable` y reintenta en la pasada
-siguiente.
+las cancela con motivo `PAYMENT_EXPIRED`, libera su reserva y deja en el outbox un `StockReleased`
+por producto y `OrderCancelled`, todo en una transacción. Se pueden correr varios procesos a la vez:
+ninguno repite una orden. Si PostgreSQL no responde registra
+`orders.expiration.database_unavailable` y reintenta en la pasada siguiente.
 
 | Variable                            | Por defecto | Uso                                             |
 |-------------------------------------|-------------|-------------------------------------------------|
@@ -751,6 +752,21 @@ function Show-Events($id) {
    ```
 
 Eventos publicados: `OrderCreated`, `OrderPaid`, `OrderCancelled`, `OrderDispatched`,
-`OrderDelivered`, `OrderDeliveryFailed`, `OrderRetracted`, `OrderReturned`, `RefundRequested` y
-`StockAdjusted` (cada cambio de existencias: ingreso, retiro, despacho y reingreso por devolución). audit-catalog aparta en
-`.dead` los tipos que no conoce: su consumidor se despliega antes que el relay.
+`OrderDelivered`, `OrderDeliveryFailed`, `OrderRetracted`, `OrderReturned`, `RefundRequested`,
+`ProductPriceChanged` y los tres de stock:
+
+| Evento | Cuándo | Qué cambia |
+|---|---|---|
+| `StockAdjusted` | Ingreso, retiro, despacho de una orden y reingreso por devolución | Las existencias en bodega (`change`) |
+| `StockReserved` | Una orden se crea o se compra un carrito | Lo reservado sube en `quantity` |
+| `StockReleased` | Una orden se cancela, su pago se rechaza o vence | Lo reservado baja en `quantity` |
+
+Los tres traen cómo quedó el producto (`on_hand`, `reserved` y `available`), uno por producto de la
+orden, y salen en el mismo commit que el cambio. `source_order_id` es la orden que movió el stock
+(`null` en un ingreso o retiro manual). El `correlation_id` no basta para saberlo: en los jobs de
+vencimiento y conciliación es el de la pasada completa, que puede cancelar varias órdenes.
+
+El consumidor de audit-catalog aparta en `.dead` los tipos que no conoce y su API no los reparte en
+vivo: **los dos se despliegan antes que la API y los procesos de este servicio**. Una API anterior de
+audit-catalog tampoco quita `source_order_id` de los `StockAdjusted`: enviaría a cualquiera la orden
+de cada despacho y devolución.

@@ -8,6 +8,7 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import IntegrityError
 
 from orders_inventory.domain.errors import InsufficientStockError
+from orders_inventory.domain.order import OrderId
 from orders_inventory.domain.value_objects import Quantity
 from orders_inventory.infrastructure.persistence.models import metadata
 from orders_inventory.infrastructure.persistence.tracking import PersistenceUsageError
@@ -57,7 +58,7 @@ def test_two_buyers_of_the_last_unit_only_one_reserves(stocked):
                 if hold:
                     first_locked.set()
                     threading.Event().wait(0.3)  # el otro comprador queda esperando el bloqueo
-                product.reserve(Quantity(1))
+                product.reserve(Quantity(1), OrderId.new())
                 uow.commit()
             outcomes[name] = "reservó"
         except InsufficientStockError:
@@ -85,7 +86,7 @@ def test_an_unchanged_read_never_overwrites_another_transaction(stocked):
         with SqlAlchemyUnitOfWork(stocked) as writer:
             product = writer.products.get_for_update(TSHIRT)
             assert product is not None
-            product.reserve(Quantity(1))
+            product.reserve(Quantity(1), OrderId.new())
             writer.commit()
         reader.commit()
 

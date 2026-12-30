@@ -367,7 +367,7 @@ se mantiene.
   bodega menos de lo reservado), la API responde 409 `InsufficientStockError`: el diálogo queda
   abierto con el mensaje de esta pantalla en §8 y el campo marcado. La vista previa ya advierte antes
   de enviar cuando el cambio supera lo disponible.
-- **En vivo:** un `StockAdjusted`, una reserva o una liberación actualizan la tarjeta sin recargar; el
+- **En vivo:** un `StockAdjusted`, un `StockReserved` o un `StockReleased` actualizan la tarjeta sin recargar; el
   dato cambiado se resalta con `accent` durante 2 s. Un `ProductPriceChanged` actualiza el precio de
   la misma forma.
 - **Vacío:** "Todavía no hay productos en el catálogo" con `images.empty_catalog`.
@@ -416,8 +416,11 @@ se mantiene.
   vuelve a enviar la lista al agregar o quitar productos (`unsubscribe` al vaciarlo o comprarlo).
   `price_changed` muestra el aviso sin recargar y `stock_changed` avisa "Quedan N unidades; pediste
   M" (o "Queda 1 unidad", o el texto de "Sin stock" si llega a 0) si `available` ya no alcanza para
-  la cantidad del carrito. Las reservas de otras órdenes no generan aviso (solo los ajustes de
-  bodega y los despachos): el 409 del checkout sigue siendo necesario.
+  la cantidad del carrito; si alcanza, no muestra nada. También llega cuando otra persona compra o
+  libera unidades, y con la compra propia. Por eso, antes de mostrar que no alcanza, el panel relee
+  `GET /carts/{id}`: si el carrito ya se compró, muestra "Este carrito ya se compró" con enlace a la
+  orden, también en una segunda pestaña. Es solo un aviso: el 409 del checkout sigue siendo
+  necesario.
 - **Vacío:** "Tu carrito está vacío" con `images.empty_cart` y enlace al catálogo.
 
 ### 5.3 Órdenes: lista (`/ordenes`)

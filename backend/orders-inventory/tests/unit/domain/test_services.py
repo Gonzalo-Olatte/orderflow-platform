@@ -20,7 +20,12 @@ from orders_inventory.domain.errors import (
     InvalidStockOperationError,
     ProductNotFoundError,
 )
-from orders_inventory.domain.events import StockAdjusted
+from orders_inventory.domain.events import (
+    DomainEvent,
+    StockAdjusted,
+    StockReleased,
+    StockReserved,
+)
 from orders_inventory.domain.order import CancelReason, Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.services import (
@@ -83,15 +88,20 @@ def stock(products: dict[Sku, Product]) -> dict[str, tuple[int, int]]:
     }
 
 
+def pull_events(products: dict[Sku, Product]) -> list[DomainEvent]:
+    return [event for product in products.values() for event in product.pull_events()]
+
+
 def placed(status: OrderStatus, products: dict[Sku, Product]) -> Order:
-    """Orden de 4 camisetas y 2 tazas llevada hasta ``status`` con el stock correspondiente."""
+    """Orden de 4 camisetas y 2 tazas llevada hasta ``status`` con el stock correspondiente y
+    sin eventos de producto pendientes."""
     order = place(products, (TSHIRT, 4), (MUG, 2))
+    pull_events(products)
     if status is OrderStatus.IN_DISPATCH:
         advance(order, OrderStatus.AWAITING_DISPATCH)
         dispatch_order(order, products, SHIPMENT, POLICY)
         order.pull_events()
-        for product in products.values():
-            product.pull_events()
+        pull_events(products)
         return order
     return advance(order, status)
 
@@ -105,6 +115,12 @@ class TestPlaceOrder:
         assert order.pay_until == PAY_UNTIL
         assert order.total == Money.of("47.48", "USD")
         assert stock(products) == {"TSH-001": (10, 2), "MUG-002": (5, 1)}
+        tshirts, mugs = pull_events(products)
+        assert isinstance(tshirts, StockReserved)
+        assert (tshirts.sku, tshirts.quantity, tshirts.available) == ("TSH-001", 2, 8)
+        assert isinstance(mugs, StockReserved)
+        assert (mugs.sku, mugs.quantity, mugs.available) == ("MUG-002", 1, 4)
+        assert tshirts.source_order_id == mugs.source_order_id == str(order.id)
 
         products[TSHIRT].change_price(Money.of("25", "USD"))
         assert order.lines[0].unit_price == Money.of("19.99", "USD")
@@ -126,6 +142,7 @@ class TestPlaceOrder:
         ):
             place(products, (TSHIRT, 2), (MUG, 2))
         assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (1, 0)}
+        assert pull_events(products) == []
 
     def test_never_oversells_across_orders(self):
         products = catalog(tshirt_on_hand=3)
@@ -175,7 +192,12 @@ class TestReleasingServices:
         release(order, products)
         assert order.status is OrderStatus.CANCELLED
         assert stock(products) == {"TSH-001": (10, 0), "MUG-002": (5, 0)}
-        assert all(product.pull_events() == [] for product in products.values())
+        tshirts, mugs = pull_events(products)
+        assert isinstance(tshirts, StockReleased)
+        assert (tshirts.sku, tshirts.quantity, tshirts.available) == ("TSH-001", 4, 10)
+        assert isinstance(mugs, StockReleased)
+        assert (mugs.sku, mugs.quantity, mugs.available) == ("MUG-002", 2, 5)
+        assert tshirts.source_order_id == mugs.source_order_id == str(order.id)
 
     @pytest.mark.parametrize("reason", [CancelReason.CUSTOMER, CancelReason.STORE])
     def test_cancel_reason_reaches_the_order(self, reason):
@@ -225,7 +247,7 @@ class TestReleasingServices:
     def test_inconsistent_reservation_leaves_everything_untouched(self, release):
         products = catalog()
         order = placed(OrderStatus.PENDING_PAYMENT, products)
-        products[MUG].release(Quantity(1))
+        products[MUG].release(Quantity(1), OrderId.new())
         with raises_exactly(
             InvalidStockOperationError, "No se pueden liberar 2 unidades: reservadas 1"
         ):
@@ -245,6 +267,7 @@ class TestDispatchOrder:
         (tshirt_event,) = products[TSHIRT].pull_events()
         assert isinstance(tshirt_event, StockAdjusted)
         assert (tshirt_event.change, tshirt_event.on_hand, tshirt_event.available) == (-4, 6, 6)
+        assert tshirt_event.source_order_id == str(order.id)
 
     def test_unpaid_order_cannot_be_dispatched(self):
         products = catalog()
@@ -273,14 +296,15 @@ class TestDispatchOrder:
     def test_inconsistent_reservation_leaves_everything_untouched(self):
         products = catalog()
         order = placed(OrderStatus.AWAITING_DISPATCH, products)
-        products[MUG].release(Quantity(1))
+        products[MUG].release(Quantity(1), OrderId.new())
+        pull_events(products)
         with raises_exactly(
             InvalidStockOperationError, "No se pueden despachar 2 unidades: reservadas 1"
         ):
             dispatch_order(order, products, SHIPMENT, POLICY)
         assert order.status is OrderStatus.AWAITING_DISPATCH
         assert stock(products) == {"TSH-001": (10, 4), "MUG-002": (5, 1)}
-        assert all(product.pull_events() == [] for product in products.values())
+        assert pull_events(products) == []
 
 
 class TestReceiveReturn:
@@ -296,6 +320,7 @@ class TestReceiveReturn:
         (mug_event,) = products[MUG].pull_events()
         assert isinstance(mug_event, StockAdjusted)
         assert (mug_event.change, mug_event.on_hand) == (2, 5)
+        assert mug_event.source_order_id == str(order.id)
 
     @pytest.mark.parametrize("status", [OrderStatus.DELIVERED, OrderStatus.RETURNED])
     def test_a_return_nobody_expects_changes_no_stock(self, status):

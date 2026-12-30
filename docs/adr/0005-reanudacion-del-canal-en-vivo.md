@@ -64,7 +64,7 @@ las instancias, el mismo `event_id` sirve en cualquiera de ellas.
   el reloj del navegador con la hora del servidor (la primera versión, con `server_time` en
   `pong`) dependía de la hora del equipo y había que recalcularlo al recargar; con
   `seconds_left`, recargar o volver a la pestaña es releer un número.
-- Un `StockAdjusted` se entrega por dos canales (stock y el producto del carrito). El cliente
+- Un evento de stock se entrega por dos canales (stock y el producto del carrito). El cliente
   informa en `resume` el canal por el que recibió su último `event_id`, y la instancia reenvía
   también las entregas de ese mismo evento que venían después: un corte entre las dos no pierde
   el aviso del carrito.
@@ -94,9 +94,9 @@ las instancias, el mismo `event_id` sirve en cualquiera de ellas.
   garantía).
   Con el reparto actual (sin E/S por evento) no es esperable; si llegara a serlo, la cola puede
   enviar lo descartado a un dead-letter exchange y la instancia vaciar su historial al verlo.
-- **Avisos del carrito:** `stock_changed` refleja solo `StockAdjusted`. Las reservas y
-  liberaciones de otras órdenes no publican un evento en orders-inventory, así que no se avisan en
-  vivo; el checkout las revalida.
+- **Avisos del carrito:** `stock_changed` reflejaba solo `StockAdjusted`. Desde la 4.2.1 también
+  llegan las reservas y liberaciones de otras órdenes (ver
+  [Revisión 4.2.1](#revisión-421-las-reservas-también-avisan)).
 
 ## Revisión 3.8.1: los avisos salen después de guardar
 
@@ -136,12 +136,13 @@ audit-catalog.
 - El orden en vivo es el orden en que se guardó. Un evento que esperó un reintento por MongoDB
   caído llega después de los que siguieron. Para que eso no haga retroceder al panel, un aviso de
   producto (precio y stock) nunca retrocede respecto del último que repartió esa instancia: la API
-  descarta un aviso con una `position` menor o igual que la del último que repartió de ese tipo y
-  SKU, y no lo guarda en el historial, así que `resume` tampoco lo reenvía. Límites: la instancia
-  solo compara con lo que ella repartió. Si el aviso viejo llega antes que el nuevo, o a una
-  instancia recién arrancada, se reparte y el panel queda atrasado hasta el aviso siguiente o hasta
-  releer por REST (que no trae `position`, así que el panel no puede comparar por su cuenta). No se pierde información porque cada aviso trae
-  valores completos (el precio vigente, el disponible), no diferencias. Por SKU la `position` sí
+  descarta un aviso con una `position` menor o igual que la del último que repartió de esa clase
+  (precio o stock) y SKU, y no lo guarda en el historial, así que `resume` tampoco lo reenvía.
+  Límites: la instancia solo compara con lo que ella repartió. Si el aviso viejo llega antes que el
+  nuevo, o a una instancia recién arrancada, se reparte y el panel queda atrasado hasta el aviso
+  siguiente o hasta releer por REST (que no trae `position`, así que el panel no puede comparar por
+  su cuenta). No se pierde información porque cada aviso trae valores completos (el precio vigente,
+  el disponible), no diferencias. Por SKU la `position` sí
   sigue el orden real, a diferencia del hecho 2: orders-inventory escribe cada cambio de un
   producto con su fila bloqueada (lo fija `test_outbox_position.py`). Los eventos de una orden no
   se descartan: son su línea de tiempo, y el panel los ordena por `position`.
@@ -152,3 +153,49 @@ audit-catalog.
 - Con más de un proceso consumidor, las instancias de la API podrían ver los anuncios en órdenes
   distintos y la reanudación entre instancias dejaría de ser exacta. Hoy hay uno; escalar el
   consumidor exige revisar este ADR.
+
+## Revisión 4.2.1: las reservas también avisan
+
+**Problema.** Crear, cancelar o vencer una orden cambia lo disponible sin tocar la bodega, y
+orders-inventory no publicaba nada del producto. El catálogo quedaba desactualizado, y quien tenía
+en su carrito la última unidad se enteraba recién al pagar.
+
+**Decisión.** `Product` registra `StockReserved` y `StockReleased` al reservar y liberar, con el
+stock resultante, en la misma transacción que la orden. Como todo cambio de reserva pasa por ese
+agregado, ningún caso de uso puede olvidarlo. Se publican siempre; el panel decide cuáles muestra
+en el carrito, porque solo él conoce la cantidad que tiene.
+
+Cada evento de stock dice en `source_order_id` qué orden lo causó, también `StockAdjusted` al
+despachar o recibir una devolución; en un ajuste manual es `null`. La auditoría lo guarda, así que
+se sabe qué orden movió cada unidad aunque el job de vencimiento cancele varias en una pasada.
+**No sale por `/ws`**: el canal `stock` y el del carrito los puede abrir cualquiera, y con el id de
+una orden ajena se la puede leer o cancelar. Se revisará cuando haya inicio de sesión y permisos.
+
+Los tres eventos de stock informan lo mismo, cuánto queda, así que `LiveHub` los trata como una
+sola clase (`notice_kind`) al descartar avisos viejos y al compactar una reanudación. Con una clase
+por tipo, un ajuste atrasado pisaría el disponible que dejó una reserva posterior.
+
+**Alternativas.**
+
+- **Reutilizar `StockAdjusted` con `change: 0`.** No exigía cambios en audit-catalog, pero mezclaba
+  en la auditoría los movimientos de bodega con las compras: `change` es la diferencia de
+  existencias, y un ajuste de cero unidades no dice qué pasó.
+- **Que audit-catalog calculara el disponible desde `OrderCreated` y `OrderCancelled`.** Duplicaba
+  la regla de stock fuera de orders-inventory.
+- **Publicar solo al agotarse o cruzar un umbral.** Menos eventos, pero el catálogo muestra el
+  disponible exacto y los necesita todos.
+
+**Consecuencias.**
+
+- El consumidor y la API de audit-catalog se despliegan antes que orders-inventory. Un consumidor
+  anterior no conoce los tipos nuevos y los aparta en `.dead`; una API anterior los ignora, así que
+  no los reparte en vivo ni los guarda para `resume`. El orden también es de seguridad: esa API sí
+  conoce `StockAdjusted` y enviaría por `/ws` la orden de cada despacho y devolución. Por lo mismo,
+  no se revierte solo la API de audit-catalog.
+- Quien compra recibe también el aviso de su propia reserva. El panel relee el carrito antes de
+  mostrar que no alcanza: como la compra y la reserva se guardan en la misma transacción, distingue
+  su propia compra, también desde otra pestaña, que de todos modos no conoce su orden sin leerlo.
+  Cuesta una lectura solo cuando el disponible no alcanza.
+- Más eventos: uno por producto al reservar y otro al liberar. Una orden de un producto que vence
+  sin pago pasa de 2 a 4. Los 10 000 eventos del historial cubren menos tiempo; pasado ese límite,
+  el panel vuelve a leer por REST, como ya hacía. `LiveSettings.history` lo ajusta.

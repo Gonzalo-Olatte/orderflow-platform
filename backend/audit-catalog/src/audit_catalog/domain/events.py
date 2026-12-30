@@ -33,7 +33,12 @@ ORDER_EVENTS = frozenset(
         "RefundRequested",
     }
 )
-PRODUCT_EVENTS = frozenset({"StockAdjusted", "ProductPriceChanged"})
+STOCK_EVENTS = frozenset({"StockAdjusted", "StockReserved", "StockReleased"})
+"""Los de ``PRODUCT_EVENTS`` que cambian el stock; todos traen el ``available`` resultante."""
+PRODUCT_EVENTS = STOCK_EVENTS | {"ProductPriceChanged"}
+STOCK_SOURCE_ORDER = "source_order_id"
+"""En el ``payload`` de los ``STOCK_EVENTS``, la orden que movió el stock (``None`` si fue un ajuste
+manual). Se audita, pero no sale por la conexión en vivo."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

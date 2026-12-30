@@ -77,7 +77,14 @@ def test_the_order_and_its_reservation_are_saved_together(shop):
     assert saved is not None
     assert saved.status is OrderStatus.PENDING_PAYMENT
     assert saved.pay_until == NOW + timedelta(minutes=20)
-    assert [row["event_type"] for row in read_outbox(shop)] == ["OrderCreated"]
+    *reservations, created = read_outbox(shop)
+    assert created["event_type"] == "OrderCreated"
+    assert {row["event_type"] for row in reservations} == {"StockReserved"}
+    assert {row["aggregate_id"]: row["payload"]["available"] for row in reservations} == {
+        "MUG-002": 0,
+        "TSH-001": 7,
+    }
+    assert {row["payload"]["source_order_id"] for row in reservations} == {view.order_id}
 
 
 def test_insufficient_stock_leaves_no_partial_changes(shop):
@@ -193,7 +200,7 @@ def test_a_repeated_request_returns_the_same_order_from_postgres(shop):
     assert again.replayed
     assert stock(shop)["MUG-002"] == (1, 1)
     assert (count(shop, ORDERS), count(shop, IDEMPOTENCY_KEYS)) == (1, 1)
-    assert [row["event_type"] for row in read_outbox(shop)] == ["OrderCreated"]
+    assert [row["event_type"] for row in read_outbox(shop)] == ["StockReserved", "OrderCreated"]
 
 
 def test_a_repeated_request_reads_the_order_as_it_is_now(shop):
@@ -237,4 +244,4 @@ def test_simultaneous_requests_with_the_same_key_create_one_order(shop):
     assert all(view == views[0] for view in views)  # la misma respuesta completa
     assert stock(shop)["MUG-002"] == (1, 1)
     assert (count(shop, ORDERS), count(shop, IDEMPOTENCY_KEYS)) == (1, 1)
-    assert [row["event_type"] for row in read_outbox(shop)] == ["OrderCreated"]
+    assert [row["event_type"] for row in read_outbox(shop)] == ["StockReserved", "OrderCreated"]

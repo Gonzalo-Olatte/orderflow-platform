@@ -55,8 +55,10 @@ def test_create_read_and_cancel_an_order(clean_engine):
     assert api(clean_engine).get(f"/orders/{order_id}").json()["status"] == "CANCELLED"
     assert again.status_code == 409
     assert client.get("/products/TSH-001").json()["reserved"] == 0
-    assert [row["event_type"] for row in read_outbox(clean_engine)][-2:] == [
+    assert [row["event_type"] for row in read_outbox(clean_engine)][-4:] == [
+        "StockReserved",
         "OrderCreated",
+        "StockReleased",
         "OrderCancelled",
     ]
 

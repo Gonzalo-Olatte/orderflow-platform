@@ -81,7 +81,14 @@ class TestCreateProduct:
         assert events(store) == [
             (
                 "StockAdjusted",
-                {"sku": "MUG-002", "change": 10, "on_hand": 10, "reserved": 0, "available": 10},
+                {
+                    "sku": "MUG-002",
+                    "change": 10,
+                    "on_hand": 10,
+                    "reserved": 0,
+                    "available": 10,
+                    "source_order_id": None,
+                },
             )
         ]
 
@@ -142,7 +149,14 @@ class TestAdjustStock:
         assert events(store) == [
             (
                 "StockAdjusted",
-                {"sku": "TSH-001", "change": 3, "on_hand": 8, "reserved": 1, "available": 7},
+                {
+                    "sku": "TSH-001",
+                    "change": 3,
+                    "on_hand": 8,
+                    "reserved": 1,
+                    "available": 7,
+                    "source_order_id": None,
+                },
             )
         ]
 
@@ -154,7 +168,14 @@ class TestAdjustStock:
         assert events(store) == [
             (
                 "StockAdjusted",
-                {"sku": "TSH-001", "change": -4, "on_hand": 1, "reserved": 1, "available": 0},
+                {
+                    "sku": "TSH-001",
+                    "change": -4,
+                    "on_hand": 1,
+                    "reserved": 1,
+                    "available": 0,
+                    "source_order_id": None,
+                },
             )
         ]
 

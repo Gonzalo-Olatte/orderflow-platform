@@ -10,7 +10,13 @@ from orders_inventory.domain.errors import (
     InvalidQuantityError,
     InvalidStockOperationError,
 )
-from orders_inventory.domain.events import ProductPriceChanged, StockAdjusted
+from orders_inventory.domain.events import (
+    ProductPriceChanged,
+    StockAdjusted,
+    StockReleased,
+    StockReserved,
+)
+from orders_inventory.domain.order import OrderId
 from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Money, Quantity, Sku, has_control_characters
 
@@ -90,10 +96,10 @@ class Product(AggregateRoot):
 
     Toda modificación de stock pasa por este agregado para que las reglas
     (nunca negativo, no reservar más de lo disponible) se apliquen en un solo lugar.
-    Todo cambio de existencias (``on_hand``) registra un evento ``StockAdjusted``: ingreso,
-    retiro y despacho de una reserva. Las reservas y liberaciones no cambian ``on_hand`` y
-    quedan reflejadas en los eventos de la orden. Un cambio de precio registra
-    ``ProductPriceChanged``.
+    Todo cambio de stock registra un evento con el disponible resultante: ``StockAdjusted`` si
+    cambian las existencias (ingreso, retiro y despacho de una reserva), ``StockReserved`` y
+    ``StockReleased`` si solo cambia lo reservado. El evento dice qué orden lo causó; un ingreso o
+    retiro manual no tiene orden. Un cambio de precio registra ``ProductPriceChanged``.
 
     El constructor reconstruye un producto existente; ``Product.create`` da de alta uno nuevo y
     exige la moneda del tenant. Desde entonces el producto conserva siempre su moneda.
@@ -175,14 +181,16 @@ class Product(AggregateRoot):
         )
 
     def increase_stock(self, quantity: Quantity) -> None:
+        """Ingreso manual a la bodega."""
         self._stock = self._stock.increase(quantity)
-        self._record_adjustment(quantity.value)
+        self._record_adjustment(quantity.value, None)
 
     def decrease_stock(self, quantity: Quantity) -> None:
+        """Retiro manual de la bodega."""
         self._stock = self._stock.decrease(quantity)
-        self._record_adjustment(-quantity.value)
+        self._record_adjustment(-quantity.value, None)
 
-    def _record_adjustment(self, change: int) -> None:
+    def _record_adjustment(self, change: int, order_id: OrderId | None) -> None:
         self._record(
             StockAdjusted(
                 sku=self._sku.value,
@@ -190,18 +198,44 @@ class Product(AggregateRoot):
                 on_hand=self._stock.on_hand.value,
                 reserved=self._stock.reserved.value,
                 available=self._stock.available.value,
+                source_order_id=None if order_id is None else str(order_id),
             )
         )
 
-    def reserve(self, quantity: Quantity) -> None:
+    def reserve(self, quantity: Quantity, order_id: OrderId) -> None:
         self._stock = self._stock.reserve(quantity)
+        self._record(
+            StockReserved(
+                sku=self._sku.value,
+                quantity=quantity.value,
+                on_hand=self._stock.on_hand.value,
+                reserved=self._stock.reserved.value,
+                available=self._stock.available.value,
+                source_order_id=str(order_id),
+            )
+        )
 
-    def release(self, quantity: Quantity) -> None:
+    def release(self, quantity: Quantity, order_id: OrderId) -> None:
         self._stock = self._stock.release(quantity)
+        self._record(
+            StockReleased(
+                sku=self._sku.value,
+                quantity=quantity.value,
+                on_hand=self._stock.on_hand.value,
+                reserved=self._stock.reserved.value,
+                available=self._stock.available.value,
+                source_order_id=str(order_id),
+            )
+        )
 
-    def consume_reservation(self, quantity: Quantity) -> None:
+    def consume_reservation(self, quantity: Quantity, order_id: OrderId) -> None:
         self._stock = self._stock.consume(quantity)
-        self._record_adjustment(-quantity.value)
+        self._record_adjustment(-quantity.value, order_id)
+
+    def take_back(self, quantity: Quantity, order_id: OrderId) -> None:
+        """Reingresa las unidades que devolvió una orden."""
+        self._stock = self._stock.increase(quantity)
+        self._record_adjustment(quantity.value, order_id)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Product):

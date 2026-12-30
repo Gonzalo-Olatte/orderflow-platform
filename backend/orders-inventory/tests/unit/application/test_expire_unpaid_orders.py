@@ -76,6 +76,7 @@ def status(store: InMemoryStore, order_id: str) -> OrderStatus:
 def test_an_unpaid_order_past_its_deadline_is_cancelled_and_its_stock_released(uow, store):
     view = order_for(uow, item("TSH-001", 2), item("MUG-002", 1))
     assert stock(store) == {"TSH-001": (5, 3), "MUG-002": (2, 1)}
+    placed = len(store.outbox)
 
     expired = expire(store)
 
@@ -83,7 +84,25 @@ def test_an_unpaid_order_past_its_deadline_is_cancelled_and_its_stock_released(u
     assert status(store, view.order_id) is OrderStatus.CANCELLED
     assert store.orders[OrderId.parse(view.order_id)].cancel_reason is CancelReason.PAYMENT_EXPIRED
     assert stock(store) == {"TSH-001": (5, 1), "MUG-002": (2, 0)}
-    assert events(store) == ["OrderCreated", "OrderCancelled"]
+    assert events(store)[placed:] == ["StockReleased", "StockReleased", "OrderCancelled"]
+    assert [row["payload"] for row in store.outbox[placed:-1]] == [
+        {
+            "sku": "MUG-002",
+            "quantity": 1,
+            "on_hand": 2,
+            "reserved": 0,
+            "available": 2,
+            "source_order_id": view.order_id,
+        },
+        {
+            "sku": "TSH-001",
+            "quantity": 2,
+            "on_hand": 5,
+            "reserved": 1,
+            "available": 4,
+            "source_order_id": view.order_id,
+        },
+    ]
     assert store.outbox[-1]["payload"]["reason"] == "PAYMENT_EXPIRED"
 
 

@@ -8,6 +8,7 @@ from orders_inventory.domain.errors import (
     InvalidStockOperationError,
 )
 from orders_inventory.domain.events import ProductPriceChanged
+from orders_inventory.domain.order import OrderId
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
@@ -203,19 +204,19 @@ class TestProduct:
 
     def test_stock_lifecycle(self):
         product = make_product(on_hand=10)
-        product.reserve(q(4))
-        product.release(q(1))
+        product.reserve(q(4), OrderId.new())
+        product.release(q(1), OrderId.new())
         product.decrease_stock(q(2))
         product.increase_stock(q(5))
-        product.consume_reservation(q(2))
+        product.consume_reservation(q(2), OrderId.new())
         assert product.stock == Stock(on_hand=q(11), reserved=q(1))
         assert product.available == q(10)
 
     def test_never_oversells(self):
         product = make_product(on_hand=3)
-        product.reserve(q(3))
+        product.reserve(q(3), OrderId.new())
         with pytest.raises(InsufficientStockError):
-            product.reserve(q(1))
+            product.reserve(q(1), OrderId.new())
         assert product.available == q(0)
 
     def test_failed_operation_keeps_previous_state(self):

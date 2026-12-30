@@ -286,10 +286,11 @@ def test_with_rabbitmq_down_the_payment_is_registered_and_published_later(shop, 
     finally:
         down.close()
     assert order_status(shop, order_id) == "AWAITING_DISPATCH"
-    assert len(pending(shop)) == 2
+    assert len(pending(shop)) == 3
 
-    assert relay_outbox(SqlOutbox(shop), publisher) == 2
+    assert relay_outbox(SqlOutbox(shop), publisher) == 3
     assert [body["event_type"] for body in bodies(broker.received())] == [
+        "StockReserved",
         "OrderCreated",
         "OrderPaid",
     ]
