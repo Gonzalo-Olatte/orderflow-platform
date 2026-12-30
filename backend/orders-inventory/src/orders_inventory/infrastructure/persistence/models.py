@@ -346,10 +346,10 @@ class SimulatedWebpayRow(Base):
 
 
 class IdempotencyKeyRow(Base):
-    """Respuesta guardada de una creación de orden, por su ``Idempotency-Key`` (2.5).
+    """Respuesta guardada de una orden o de un ajuste de stock, por su ``Idempotency-Key``.
 
-    ``request_hash`` es el SHA-256 en hexadecimal del cuerpo: la misma clave con otro cuerpo
-    se detecta comparándolo.
+    ``request_hash`` es el SHA-256 en hexadecimal de los datos: la misma clave con otros datos
+    se detecta comparándolo. ``order_id`` queda en ``NULL`` en un ajuste de stock.
     """
 
     __tablename__ = "idempotency_keys"

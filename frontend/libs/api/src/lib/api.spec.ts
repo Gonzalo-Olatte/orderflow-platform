@@ -6,6 +6,7 @@ import {
   apiErrorInterceptor,
   AuditClient,
   generalMessage,
+  newIdempotencyKey,
   OrderOut,
   OrdersClient,
   Permissions,
@@ -127,6 +128,24 @@ describe('clientes generados', () => {
     http.expectOne('https://orders.test/products').error(new ProgressEvent('error'));
 
     await expect(products).rejects.toMatchObject({ status: 0, code: null });
+  });
+});
+
+describe('newIdempotencyKey', () => {
+  it('da una clave distinta cada vez, con el formato que acepta la API', () => {
+    const keys = Array.from({ length: 100 }, newIdempotencyKey);
+
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys.filter((key) => !/^[!-~]{1,255}$/.test(key))).toEqual([]);
+  });
+
+  it('no necesita HTTPS', () => {
+    const randomUUID = vi.spyOn(crypto, 'randomUUID');
+
+    newIdempotencyKey();
+
+    expect(randomUUID).not.toHaveBeenCalled();
+    randomUUID.mockRestore();
   });
 });
 

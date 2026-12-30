@@ -14,7 +14,7 @@ from orders_inventory.infrastructure.api.errors import (
     PriceChangedResponse,
     error_responses,
 )
-from orders_inventory.infrastructure.api.orders import REPLAYED, IdempotencyKey, answered
+from orders_inventory.infrastructure.api.idempotency import REPLAYED, IdempotencyKey, answered
 from orders_inventory.infrastructure.api.schemas import (
     CartItemIn,
     CartOut,

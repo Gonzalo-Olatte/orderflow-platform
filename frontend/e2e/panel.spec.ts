@@ -291,7 +291,7 @@ test('ajustar el stock con el teclado devuelve el foco a la tarjeta', async ({ p
   await page.route('http://localhost:8000/products/AND-CHA-001/stock-adjustments', (route) => {
     if (route.request().method() === 'POST') stock = { ...JACKET, on_hand: 15, available: 13 };
     return route.fulfill({
-      headers: { ...headers, 'Access-Control-Allow-Headers': 'content-type' },
+      headers: { ...headers, 'Access-Control-Allow-Headers': 'content-type, idempotency-key' },
       json: stock,
     });
   });
@@ -314,19 +314,25 @@ test('ajustar el stock con el teclado devuelve el foco a la tarjeta', async ({ p
   await expect(name).toBeFocused();
 });
 
-test('si se pierde la respuesta de un ajuste, otro Enter no lo repite', async ({ page }) => {
+test('si se pierde la respuesta de un ajuste, otro Enter lo repite sin aplicarlo dos veces', async ({
+  page,
+}) => {
   let stock = JACKET;
-  let sent = 0;
+  const keys: string[] = [];
   await page.route('http://localhost:8000/products', (route) =>
     route.fulfill({ headers, json: [stock] }),
   );
   await page.route('http://localhost:8000/products/AND-CHA-001/stock-adjustments', (route) => {
-    if (route.request().method() !== 'POST') {
-      return route.fulfill({
-        headers: { ...headers, 'Access-Control-Allow-Headers': 'content-type' },
-      });
+    const cors = {
+      ...headers,
+      'Access-Control-Allow-Headers': 'content-type, idempotency-key',
+      'Access-Control-Expose-Headers': 'Idempotent-Replayed',
+    };
+    if (route.request().method() !== 'POST') return route.fulfill({ headers: cors });
+    keys.push(route.request().headers()['idempotency-key'] ?? '');
+    if (keys.length > 1) {
+      return route.fulfill({ headers: { ...cors, 'Idempotent-Replayed': 'true' }, json: stock });
     }
-    sent += 1;
     stock = { ...stock, on_hand: stock.on_hand + 10, available: stock.available + 10 };
     return route.abort();
   });
@@ -337,13 +343,21 @@ test('si se pierde la respuesta de un ajuste, otro Enter no lo repite', async ({
   await units.fill('10');
   await dialog.getByRole('button', { name: 'Guardar ajuste' }).press('Enter');
 
-  await expect(units).toBeFocused();
-  await expect(dialog.getByText('Antes del ajuste había 5 en bodega.')).toBeVisible();
+  await expect(dialog.getByText('No sabemos si el ajuste se guardó.')).toBeVisible();
   await expect(dialog.getByText('En bodega hay 15.')).toBeVisible();
-  await expect(dialog.getByRole('spinbutton')).toHaveValue('');
-  await dialog.getByRole('spinbutton').press('Enter');
-  await expect(dialog.getByRole('button', { name: 'Guardar ajuste' })).toBeDisabled();
-  expect(sent).toBe(1);
+  await expect(units).toBeFocused();
+  await expect(units).toHaveValue('10');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await card(page, JACKET.name).getByRole('button', { name: 'Ajustar stock' }).click();
+  await expect(units).toHaveValue('10');
+  await units.press('Enter');
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('El ajuste ya estaba guardado y no se repitió')).toBeVisible();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).not.toBe('');
+  expect(keys[1]).toBe(keys[0]);
 });
 
 test('en una ventana angosta, los filtros siguen al botón que los abre', async ({ page }) => {

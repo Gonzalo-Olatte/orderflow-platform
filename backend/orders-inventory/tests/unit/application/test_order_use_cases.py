@@ -269,7 +269,7 @@ def test_the_same_key_with_another_body_is_refused(uow, store):
     create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
     before = stock(store)
 
-    with pytest.raises(IdempotencyKeyReusedError, match="pedido-1 ya se usó con otro cuerpo"):
+    with pytest.raises(IdempotencyKeyReusedError, match="pedido-1 ya se usó con otros datos"):
         create_order(uow, keyed("pedido-1", item("MUG-002", 2)), POLICY, clock)
 
     assert stock(store) == before

@@ -1,9 +1,7 @@
 """Rutas de las órdenes: crear (con ``Idempotency-Key``), consultar, cancelar y su ciclo de
 vida (pago, despacho, entrega, entrega fallida, retracto y devolución)."""
 
-from typing import Annotated
-
-from fastapi import APIRouter, Header, Response, status
+from fastapi import APIRouter, Response, status
 
 from orders_inventory.application.use_cases import orders
 from orders_inventory.infrastructure.api.dependencies import CurrentTenant, Gateway, Uow
@@ -13,6 +11,7 @@ from orders_inventory.infrastructure.api.errors import (
     ErrorResponse,
     error_responses,
 )
+from orders_inventory.infrastructure.api.idempotency import REPLAYED, IdempotencyKey, answered
 from orders_inventory.infrastructure.api.schemas import (
     CancellationIn,
     DeliveryFailureIn,
@@ -25,35 +24,6 @@ from orders_inventory.infrastructure.api.schemas import (
 )
 
 router = APIRouter(prefix="/orders", tags=["órdenes"])
-
-IdempotencyKey = Annotated[
-    str | None,
-    Header(
-        alias="Idempotency-Key",
-        description=(
-            "Obligatoria. Clave única del cliente (1 a 255 caracteres ASCII visibles): repetir "
-            "la petición con la misma clave y el mismo cuerpo devuelve la misma orden; con otro "
-            "cuerpo, 422. Si la primera sigue en curso, 409 con `Retry-After`."
-        ),
-        examples=["9b2f7c1e-checkout-42"],
-    ),
-]
-
-REPLAYED_HEADER = "Idempotent-Replayed"
-REPLAYED = {
-    REPLAYED_HEADER: {
-        "description": "true cuando la clave ya se había usado: la orden es la de entonces, "
-        "con su estado actual, y no se creó otra",
-        "schema": {"type": "string", "enum": ["true"]},
-    }
-}
-
-
-def answered(view: orders.OrderView, response: Response) -> orders.OrderView:
-    """Marca con ``Idempotent-Replayed`` la respuesta a una clave repetida."""
-    if view.replayed:
-        response.headers[REPLAYED_HEADER] = "true"
-    return view
 
 
 @router.post(
@@ -83,7 +53,7 @@ def create_order(
     """Crea la orden en PENDING_PAYMENT y reserva su stock (todo o nada).
 
     400 sin ``Idempotency-Key``; 404 si un SKU no existe; 409 si falta stock (nada se
-    reserva); 422 si la clave ya se usó con otro cuerpo o hay más líneas que el máximo de la
+    reserva); 422 si la clave ya se usó con otros datos o hay más líneas que el máximo de la
     tienda. Con una clave ya usada responde la misma orden con su estado actual y el encabezado
     ``Idempotent-Replayed: true``. Si la primera petición con esa clave sigue en curso, responde
     409 ``IdempotencyKeyInProgressError`` sin esperarla: hay que repetir la misma petición, con la

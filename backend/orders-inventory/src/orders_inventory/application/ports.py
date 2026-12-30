@@ -129,8 +129,9 @@ class TenantRepository(Protocol):
 class IdempotencyRecord:
     """Respuesta guardada de una petición, por su ``Idempotency-Key``.
 
-    ``request_hash`` es el SHA-256 del cuerpo de la petición: la misma clave con otro cuerpo
-    se detecta comparándolo. ``response_body`` se guarda como JSON.
+    ``request_hash`` es el SHA-256 de los datos de la petición: la misma clave con otros datos
+    se detecta comparándolo. ``response_body`` se guarda como JSON. ``order_id`` es la orden que
+    creó, si creó una.
     """
 
     key: str
@@ -151,7 +152,7 @@ class IdempotencyKeyRepository(Protocol):
         ...
 
     def add(self, record: IdempotencyRecord) -> None:
-        """Guarda la clave al confirmar, en la misma transacción que la orden que creó.
+        """Guarda la clave al confirmar, en la misma transacción que lo que hizo la petición.
 
         Si la clave ya estaba guardada, ``commit`` falla con ``DuplicateAggregateError``.
         """

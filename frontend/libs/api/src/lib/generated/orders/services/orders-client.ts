@@ -188,7 +188,14 @@ export class OrdersClient extends OrdersBaseClient {
   /**
    * Adjust Stock.
    *
-   * Suma o resta unidades en bodega; 409 si se intenta bajar de lo reservado.
+   * Suma o resta unidades en bodega, una sola vez por ``Idempotency-Key``.
+   *
+   * 400 sin la clave; 409 si se intenta bajar de lo reservado; 422 si la clave ya se usó con otra
+   * cantidad, otro producto u otra operación. Repetir el ajuste con la misma clave no vuelve a mover
+   * unidades: responde el producto con su stock actual e ``Idempotent-Replayed: true``. Un ajuste
+   * rechazado no guarda la clave. Si el primero sigue en curso, responde 409
+   * ``IdempotencyKeyInProgressError``: hay que repetir la misma petición, con la misma clave,
+   * después de los segundos de ``Retry-After``.
    *
    * This method provides access to the full `HttpResponse`, allowing access to response headers.
    * To access only the response body, use `adjustStock()` instead.
@@ -203,7 +210,14 @@ export class OrdersClient extends OrdersBaseClient {
   /**
    * Adjust Stock.
    *
-   * Suma o resta unidades en bodega; 409 si se intenta bajar de lo reservado.
+   * Suma o resta unidades en bodega, una sola vez por ``Idempotency-Key``.
+   *
+   * 400 sin la clave; 409 si se intenta bajar de lo reservado; 422 si la clave ya se usó con otra
+   * cantidad, otro producto u otra operación. Repetir el ajuste con la misma clave no vuelve a mover
+   * unidades: responde el producto con su stock actual e ``Idempotent-Replayed: true``. Un ajuste
+   * rechazado no guarda la clave. Si el primero sigue en curso, responde 409
+   * ``IdempotencyKeyInProgressError``: hay que repetir la misma petición, con la misma clave,
+   * después de los segundos de ``Retry-After``.
    *
    * This method provides access only to the response body.
    * To access the full response (for headers, for example), `adjustStock$Response()` instead.
@@ -261,7 +275,7 @@ export class OrdersClient extends OrdersBaseClient {
    * Crea la orden en PENDING_PAYMENT y reserva su stock (todo o nada).
    *
    * 400 sin ``Idempotency-Key``; 404 si un SKU no existe; 409 si falta stock (nada se
-   * reserva); 422 si la clave ya se usó con otro cuerpo o hay más líneas que el máximo de la
+   * reserva); 422 si la clave ya se usó con otros datos o hay más líneas que el máximo de la
    * tienda. Con una clave ya usada responde la misma orden con su estado actual y el encabezado
    * ``Idempotent-Replayed: true``. Si la primera petición con esa clave sigue en curso, responde
    * 409 ``IdempotencyKeyInProgressError`` sin esperarla: hay que repetir la misma petición, con la
@@ -283,7 +297,7 @@ export class OrdersClient extends OrdersBaseClient {
    * Crea la orden en PENDING_PAYMENT y reserva su stock (todo o nada).
    *
    * 400 sin ``Idempotency-Key``; 404 si un SKU no existe; 409 si falta stock (nada se
-   * reserva); 422 si la clave ya se usó con otro cuerpo o hay más líneas que el máximo de la
+   * reserva); 422 si la clave ya se usó con otros datos o hay más líneas que el máximo de la
    * tienda. Con una clave ya usada responde la misma orden con su estado actual y el encabezado
    * ``Idempotent-Replayed: true``. Si la primera petición con esa clave sigue en curso, responde
    * 409 ``IdempotencyKeyInProgressError`` sin esperarla: hay que repetir la misma petición, con la

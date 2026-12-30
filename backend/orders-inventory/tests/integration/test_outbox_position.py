@@ -99,7 +99,7 @@ def test_a_stock_adjustment_that_waited_for_the_product_gets_a_later_position(sh
     """Dos ajustes del mismo SKU a la vez: el que esperó el bloqueo queda después, con el
     disponible que dejó el primero ya sumado."""
     results: list[ProductView] = []
-    command = AdjustStock(sku="MUG-002", change=5)
+    command = AdjustStock(idempotency_key="ajuste-1", sku="MUG-002", change=5)
     adjuster = threading.Thread(
         target=lambda: results.append(adjust_stock(SqlAlchemyUnitOfWork(shop), command))
     )

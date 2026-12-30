@@ -1,10 +1,11 @@
-"""Claves de idempotencia: la misma petición repetida devuelve la misma orden.
+"""Claves de idempotencia: la misma petición repetida hace su efecto una sola vez.
 
-El cliente manda una ``Idempotency-Key`` propia en cada creación. Si repite la petición (por
-ejemplo, porque se cortó la red antes de recibir la respuesta), con la misma clave y el mismo
-cuerpo recibe la misma orden, con su estado actual, y no se crea otra. La misma clave con otro
-cuerpo es un error del cliente. Un intento que falló (por ejemplo, sin stock) no guarda nada, así
-que repetirlo con la misma clave lo vuelve a intentar.
+El cliente manda una ``Idempotency-Key`` propia en cada orden, compra de carrito o ajuste de stock.
+Si repite la petición (por ejemplo, porque se cortó la red antes de recibir la respuesta), con la
+misma clave y los mismos datos recibe la misma orden o el mismo producto, con su estado actual, y
+nada se crea ni se suma otra vez. La misma clave con otros datos, o en otra operación, es un error
+del cliente. Un intento que falló (por ejemplo, sin stock) no guarda nada, así que repetirlo con la
+misma clave lo vuelve a intentar.
 
 Si la primera petición sigue en curso (un doble clic), la repetida se rechaza de inmediato con
 ``IdempotencyKeyInProgressError``: no espera ocupando una conexión y el cliente repite después.
@@ -12,9 +13,14 @@ Si la primera petición sigue en curso (un doble clic), la repetida se rechaza d
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
+from orders_inventory.application.ports import (
+    DuplicateAggregateError,
+    IdempotencyRecord,
+    UnitOfWork,
+)
 from orders_inventory.domain.errors import DomainError
 
 MAX_KEY_LENGTH = 255
@@ -25,14 +31,14 @@ class InvalidIdempotencyKeyError(DomainError):
 
 
 class IdempotencyKeyReusedError(DomainError):
-    """La clave ya se usó con otro cuerpo; la API lo responde como 422 (2.7)."""
+    """La clave ya se usó con otros datos o en otra operación; la API responde 422."""
 
 
 class IdempotencyKeyInProgressError(DomainError):
-    """Otra petición con la misma clave sigue en curso: aún no se sabe si creará algo.
+    """Otra petición con la misma clave sigue en curso: aún no se sabe si se aplicará.
 
     Nada cambió y repetir la petición es seguro. Los datos de la otra todavía no están guardados,
-    así que no se comparan: si eran distintos y la otra creó la orden, lo dirá el reintento
+    así que no se comparan: si eran distintos y la otra se aplicó, lo dirá el reintento
     (``IdempotencyKeyReusedError``).
     """
 
@@ -53,7 +59,41 @@ def validated_key(key: str) -> str:
 
 
 def request_hash(body: Mapping[str, Any]) -> str:
-    """SHA-256 de la forma canónica del cuerpo: el orden de los campos y los espacios no
-    importan, el orden de las listas sí (otro orden de las líneas es otro cuerpo)."""
+    """SHA-256 de la forma canónica de los datos: el orden de los campos y los espacios no
+    importan, el orden de las listas sí (otro orden de las líneas son otros datos)."""
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def run_once[View](
+    uow: UnitOfWork,
+    key: str,
+    body_hash: str,
+    perform: Callable[[], tuple[View, IdempotencyRecord]],
+    replay: Callable[[IdempotencyRecord], View],
+) -> View:
+    """Ejecuta ``perform`` y guarda su clave en la misma transacción; si ya se usó, ``replay``.
+
+    ``perform`` hace los cambios sin confirmarlos y devuelve la respuesta con el registro que se
+    guarda. ``replay`` arma la respuesta de una petición repetida, sin cambiar nada. ``key`` y
+    ``body_hash`` llegan ya validados.
+    """
+    with uow:
+        stored = uow.idempotency_keys.claim(key)
+        if stored is None:
+            view, record = perform()
+            uow.idempotency_keys.add(record)
+            try:
+                uow.commit()
+            except DuplicateAggregateError:
+                # Respaldo de la clave primaria: otra petición guardó la clave primero.
+                stored = uow.idempotency_keys.claim(key)
+                if stored is None:
+                    raise
+            else:
+                return view
+        if stored.request_hash != body_hash:
+            raise IdempotencyKeyReusedError(
+                f"La clave de idempotencia {key} ya se usó con otros datos"
+            )
+        return replay(stored)

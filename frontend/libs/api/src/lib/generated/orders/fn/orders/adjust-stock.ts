@@ -12,6 +12,11 @@ import { StockAdjustmentIn } from '../../models/stock-adjustment-in';
 
 export interface AdjustStock$Params {
   sku: string;
+
+/**
+ * Obligatoria. Clave única del cliente (1 a 255 caracteres ASCII visibles), una por operación: repetir la petición con la misma clave y los mismos datos no repite su efecto; con otros datos o en otra operación, 422. Si la primera sigue en curso, 409 con `Retry-After`.
+ */
+  'Idempotency-Key': string;
       body: StockAdjustmentIn
 }
 
@@ -19,6 +24,7 @@ export function adjustStock(http: HttpClient, rootUrl: string, params: AdjustSto
   const rb = new RequestBuilder(rootUrl, adjustStock.PATH, 'post');
   if (params) {
     rb.path('sku', params.sku, {});
+    rb.header('Idempotency-Key', params['Idempotency-Key'], {});
     rb.body(params.body, 'application/json');
   }
 

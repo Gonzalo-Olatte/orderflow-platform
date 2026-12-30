@@ -50,7 +50,7 @@ uv run --env-file ../../.env orders-inventory-seed    # make seed: productos de 
 | `payments`         | Cada confirmación de pago recibida; `payment_ref` única evita aplicarla dos veces. |
 | `payment_transactions` | Transacciones creadas en la pasarela y la referencia de su pago registrado. |
 | `simulated_webpay_transactions` | Estado de la pasarela simulada; la tienda no la lee.             |
-| `idempotency_keys` | `Idempotency-Key` única, SHA-256 del cuerpo y respuesta guardada.             |
+| `idempotency_keys` | `Idempotency-Key` única, SHA-256 de los datos y respuesta guardada.           |
 | `outbox`           | Eventos de dominio por publicar, en orden (`position`), con `correlation_id`. |
 
 Importes en `NUMERIC(19, 4)` con su moneda, instantes en `TIMESTAMPTZ` y estados como texto con
@@ -280,19 +280,20 @@ La `OrderPolicy` sale de las políticas del tenant (`TenantPolicies.order_policy
 de seis por la última unidad solo uno la reserva, y ocho órdenes con los mismos SKU en orden
 inverso terminan todas sin interbloquearse.
 
-## Idempotency-Key (sin órdenes duplicadas)
+## Idempotency-Key (sin órdenes ni ajustes duplicados)
 
-Cada creación lleva una clave del cliente (`CreateOrder.idempotency_key`; la API de la 2.7 la
-toma del header `Idempotency-Key`). Debe tener de 1 a 255 caracteres ASCII visibles, sin espacios;
-si no, `InvalidIdempotencyKeyError`.
+Crear una orden, comprar un carrito y ajustar el stock llevan una clave del cliente, que la API toma
+del header `Idempotency-Key`; sin ella, 400. El [ajuste de stock](#ajustar-el-stock-una-sola-vez) sigue
+las mismas reglas, con el producto en lugar de la orden. La clave debe tener de 1 a 255 caracteres
+ASCII visibles, sin espacios; si no, `InvalidIdempotencyKeyError`.
 
 - **Misma clave y mismo cuerpo:** devuelve la misma orden con su estado actual (pendiente con el
   tiempo que le queda, pagada, cancelada…) y el header `Idempotent-Replayed: true`, sin bloquear
   productos ni crear otra orden. Sirve para reintentar sin miedo cuando se cortó la red, y el
   cliente nunca ve como pendiente una orden que ya no lo está. Responde 201 como la primera vez: el
   header distingue el reintento de una orden nueva.
-- **Misma clave con otro cuerpo:** `IdempotencyKeyReusedError` (422 en la 2.7) y nada cambia. El
-  cuerpo se compara por su SHA-256 canónico: el orden de los campos no importa, el de las líneas sí.
+- **Misma clave con otros datos, o en otra operación:** `IdempotencyKeyReusedError` (422) y nada cambia.
+  Los datos se comparan por su SHA-256 canónico: el orden de los campos no importa, el de las líneas sí.
 - **La primera petición sigue en curso** (un doble clic): `IdempotencyKeyInProgressError`, 409
   inmediato con `Retry-After: 1`. No espera a la primera ni cambia nada; el cliente repite la misma
   petición con la misma clave. Como toda petición, necesita una conexión libre del pool. Vale
@@ -306,7 +307,37 @@ mismo commit que la orden, su reserva y `OrderCreated`. Antes de bloquear produc
 responde con su orden; si no lo está y otra petición tiene el bloqueo, la rechaza de inmediato en vez
 de dejarla esperando con una conexión ocupada o compitiendo por el stock. La clave primaria de la tabla es el respaldo final:
 si aun así llegara un duplicado, el commit falla con `DuplicateAggregateError` y el caso de uso
-responde con la orden de la otra petición, como en un reintento.
+responde con la orden de la otra petición, como en un reintento. Las tres operaciones comparten este
+recorrido en `run_once` (`application/idempotency.py`).
+
+### Ajustar el stock una sola vez
+
+`POST /products/{sku}/stock-adjustments` suma o resta unidades: repetirlo a ciegas después de perder la
+respuesta las contaría dos veces. Con la clave, el mismo ajuste se aplica una sola vez. Con 5 unidades y
+un ajuste de +10:
+
+| Situación                                                    | Queda en bodega           |
+| ------------------------------------------------------------ | ------------------------- |
+| Se guardó, se perdió la respuesta y se repite                | 15                        |
+| Lo mismo, con 3 unidades despachadas antes de repetir        | 12                        |
+| Dos ajustes de +10 a propósito                               | 25, porque son dos claves |
+
+- Repetir no mueve unidades ni publica otro `StockAdjusted`. Responde 200 con el **stock actual**, que
+  puede haber cambiado desde el ajuste, e `Idempotent-Replayed: true`.
+- La clave, el stock y el evento se guardan en la misma transacción. Un ajuste rechazado (por ejemplo,
+  retirar más de lo disponible) no guarda la clave: repetirlo se evalúa de nuevo.
+- La clave distingue envíos, no entregas: si dos personas registran la misma entrega, son dos ajustes.
+
+```powershell
+$url = "http://localhost:8000/products/TSH-001/stock-adjustments"
+$key = @{ "Idempotency-Key" = [guid]::NewGuid().ToString() }
+1..2 | ForEach-Object {
+    $reply = Invoke-WebRequest $url -Method Post -ContentType "application/json" -Headers $key -Body '{"change": 10}' -UseBasicParsing
+    "$(($reply.Content | ConvertFrom-Json).on_hand) en bodega, repetido: $($reply.Headers['Idempotent-Replayed'])"
+}
+```
+
+Las dos líneas muestran la misma cantidad y la segunda dice `repetido: true`.
 
 ## Cancelar una orden
 

@@ -18,18 +18,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from orders_inventory.application.idempotency import request_hash, validated_key
-from orders_inventory.application.ports import (
-    DuplicateAggregateError,
-    IdempotencyRecord,
-    UnitOfWork,
-)
+from orders_inventory.application.idempotency import request_hash, run_once, validated_key
+from orders_inventory.application.ports import IdempotencyRecord, UnitOfWork
 from orders_inventory.application.use_case_logging import logged_use_case
 from orders_inventory.application.use_cases.orders import (
     ORDER_CREATED,
     Clock,
     OrderView,
-    replay,
+    replayed_order,
     utc_now,
 )
 from orders_inventory.domain import services
@@ -260,24 +256,13 @@ def checkout_cart(
     key = validated_key(command.idempotency_key)
     cart_id = CartId.parse(command.cart_id)
     body_hash = request_hash(command.body())  # con los datos ya validados
-    with uow:
-        stored = uow.idempotency_keys.claim(key)
-        if stored is not None:
-            return replay(uow, stored, body_hash)
+
+    def buy() -> tuple[OrderView, IdempotencyRecord]:
         cart = _locked_cart(uow, cart_id)
         products = uow.products.get_many_for_update(item.sku for item in cart.items)
         order = services.checkout_cart(cart, OrderId.new(), products, clock(), policy)
-        view = OrderView.of(order)
         uow.orders.add(order)
-        uow.idempotency_keys.add(
-            IdempotencyRecord(key, body_hash, ORDER_CREATED, view.to_json(), view.order_id)
-        )
-        try:
-            uow.commit()
-        except DuplicateAggregateError:
-            # Respaldo de la clave primaria: otra petición guardó la clave primero.
-            stored = uow.idempotency_keys.claim(key)
-            if stored is None:
-                raise
-            return replay(uow, stored, body_hash)
-    return view
+        view = OrderView.of(order)
+        return view, IdempotencyRecord(key, body_hash, ORDER_CREATED, view.to_json(), view.order_id)
+
+    return run_once(uow, key, body_hash, buy, lambda stored: replayed_order(uow, stored))

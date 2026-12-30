@@ -72,7 +72,7 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
 RETRY_AFTER_HEADER = "Retry-After"
 RETRY_AFTER_SECONDS: dict[type[DomainError], int] = {IdempotencyKeyInProgressError: 1}
 """Errores que se resuelven solos al repetir la misma petición, y cuánto esperar antes. Crear una
-orden toma milisegundos; un segundo es el mínimo útil que admite la cabecera."""
+orden o ajustar el stock toma milisegundos; un segundo es el mínimo útil que admite la cabecera."""
 
 RETRY_AFTER: dict[str, dict[str, object]] = {
     RETRY_AFTER_HEADER: {

@@ -114,8 +114,9 @@ def stock_changes(engine: Engine, *changes: int) -> None:
         CreateProduct(sku="TSH-001", name="Polera", price="9990", currency="CLP", initial_stock=10),
         Tenant("CLP"),
     )
-    for change in changes:
-        adjust_stock(SqlAlchemyUnitOfWork(engine), AdjustStock(sku="TSH-001", change=change))
+    for number, change in enumerate(changes):
+        command = AdjustStock(idempotency_key=f"ajuste-{number}", sku="TSH-001", change=change)
+        adjust_stock(SqlAlchemyUnitOfWork(engine), command)
 
 
 def outbox_rows(engine: Engine) -> list[dict[str, Any]]:
