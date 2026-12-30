@@ -5,6 +5,9 @@ ejemplo, porque se cortó la red antes de recibir la respuesta), con la misma cl
 cuerpo recibe la misma orden, con su estado actual, y no se crea otra. La misma clave con otro
 cuerpo es un error del cliente. Un intento que falló (por ejemplo, sin stock) no guarda nada, así
 que repetirlo con la misma clave lo vuelve a intentar.
+
+Si la primera petición sigue en curso (un doble clic), la repetida se rechaza de inmediato con
+``IdempotencyKeyInProgressError``: no espera ocupando una conexión y el cliente repite después.
 """
 
 import hashlib
@@ -23,6 +26,15 @@ class InvalidIdempotencyKeyError(DomainError):
 
 class IdempotencyKeyReusedError(DomainError):
     """La clave ya se usó con otro cuerpo; la API lo responde como 422 (2.7)."""
+
+
+class IdempotencyKeyInProgressError(DomainError):
+    """Otra petición con la misma clave sigue en curso: aún no se sabe si creará algo.
+
+    Nada cambió y repetir la petición es seguro. Los datos de la otra todavía no están guardados,
+    así que no se comparan: si eran distintos, lo dirá el reintento
+    (``IdempotencyKeyReusedError``).
+    """
 
 
 def validated_key(key: str) -> str:

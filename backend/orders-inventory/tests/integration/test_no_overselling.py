@@ -22,8 +22,9 @@ import urllib.request
 import uuid
 from collections import Counter
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from sqlalchemy import Engine, func, select, text
 
 from orders_inventory.infrastructure.persistence.models import metadata
 from tests.integration.locks import hold_product, wait_for_product_queue
+from tests.integration.replies import IN_PROGRESS
 
 PROCESSES = 2
 REQUESTS = 40
@@ -143,6 +145,10 @@ def all_at_once(bases: list[str], keys: list[str], quantity: int = 1) -> list[Re
         return list(executor.map(send, range(len(keys)), keys))
 
 
+def buy_one(base: str, key: str) -> Reply:
+    return call(base, "POST", "/orders", {"items": [{"sku": SKU, "quantity": 1}]}, key)
+
+
 def compete(engine: Engine, bases: list[str], quantity: int = 1) -> list[Reply]:
     """REQUESTS órdenes que se disputan el producto desde ambos procesos a la vez.
 
@@ -217,9 +223,22 @@ def test_the_stock_never_goes_negative_with_multi_unit_orders(api_processes, cle
 def test_the_same_key_on_both_processes_creates_one_order(api_processes, clean_engine):
     create_stock(api_processes)
 
-    replies = all_at_once(api_processes, ["checkout-2-9"] * 12)
+    # El producto retenido deja en curso a la petición que tomó la clave; las otras once, de los dos
+    # procesos, tienen que responder mientras tanto.
+    with ThreadPoolExecutor(max_workers=12) as executor:
+        with hold_product(clean_engine, SKU):
+            futures = [
+                executor.submit(buy_one, api_processes[number % PROCESSES], "checkout-2-9")
+                for number in range(12)
+            ]
+            refused = list(islice(as_completed(futures, timeout=QUEUE_SECONDS), 11))
+            wait_for_product_queue(clean_engine, lambda queue: queue.total() == 1, QUEUE_SECONDS)
+        replies = [future.result() for future in futures]
 
-    assert {reply.status for reply in replies} == {201}
-    assert len({reply.body["order_id"] for reply in replies}) == 1
+    assert {(f.result().status, f.result().body["error"]) for f in refused} == {(409, IN_PROGRESS)}
+    (created,) = [reply for reply in replies if reply.status == 201]
+    for base in api_processes:
+        again = buy_one(base, "checkout-2-9")
+        assert (again.status, again.body["order_id"]) == (201, created.body["order_id"])
     assert count(clean_engine, select(func.count()).select_from(ORDERS)) == 1
     assert call(api_processes[1], "GET", f"/products/{SKU}").body["reserved"] == 1

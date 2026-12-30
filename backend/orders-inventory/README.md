@@ -293,13 +293,17 @@ si no, `InvalidIdempotencyKeyError`.
   header distingue el reintento de una orden nueva.
 - **Misma clave con otro cuerpo:** `IdempotencyKeyReusedError` (422 en la 2.7) y nada cambia. El
   cuerpo se compara por su SHA-256 canónico: el orden de los campos no importa, el de las líneas sí.
+- **La primera petición sigue en curso** (un doble clic): `IdempotencyKeyInProgressError`, 409
+  inmediato con `Retry-After: 1`. No espera en la base ni cambia nada; el cliente repite la misma
+  petición con la misma clave. Vale también si el cuerpo es otro, porque el de la primera aún no
+  está guardado: el reintento recibe el 422.
 - **Un intento que falló** (por ejemplo, sin stock) no guarda la clave: repetirlo lo vuelve a intentar.
 
 La clave se guarda en `idempotency_keys` con el hash, el estado (201) y la respuesta en JSONB, en el
 mismo commit que la orden, su reserva y `OrderCreated`. Antes de bloquear productos,
-`claim(key)` toma `pg_advisory_xact_lock` sobre la clave: los reintentos simultáneos de la misma
-petición esperan al primero y luego leen su respuesta (con READ COMMITTED cada sentencia ve lo ya
-confirmado), en vez de competir por el stock. La clave primaria de la tabla es el respaldo final:
+`claim(key)` intenta `pg_try_advisory_xact_lock` sobre la clave y después la lee. Si está guardada,
+responde con su orden; si no lo está y otra petición tiene el bloqueo, la rechaza de inmediato en vez
+de dejarla esperando con una conexión ocupada o compitiendo por el stock. La clave primaria de la tabla es el respaldo final:
 si aun así llegara un duplicado, el commit falla con `DuplicateAggregateError` y el caso de uso
 responde con la orden de la otra petición, como en un reintento.
 

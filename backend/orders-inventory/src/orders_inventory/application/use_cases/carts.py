@@ -5,7 +5,8 @@ del mismo carrito se aplican de a uno y ninguno pisa al otro. El precio que se g
 agregar un producto nuevo, o al aceptar un cambio, es el precio actual del catálogo.
 
 ``checkout_cart`` compra el carrito como ``create_order``: exige una ``Idempotency-Key`` que se
-toma antes que nada (un reintento con la misma clave devuelve la misma orden), bloquea el
+toma antes que nada (un reintento con la misma clave devuelve la misma orden; si la primera
+petición sigue en curso, se rechaza sin esperarla), bloquea el
 carrito y después sus productos en una sola consulta ordenada por SKU, y valida precio y stock
 con las filas ya bloqueadas. Si algún precio cambió desde que el cliente lo vio, no se crea la
 orden ni se reserva nada (``CartPriceChangedError``): el cliente acepta el precio nuevo y

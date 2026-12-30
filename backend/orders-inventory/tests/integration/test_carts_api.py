@@ -12,6 +12,7 @@ from orders_inventory.application.use_cases.orders import utc_now
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.integration.replies import the_only_order
 from tests.integration.test_sql_unit_of_work import read_outbox
 
 TSHIRT = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
@@ -88,10 +89,9 @@ def test_the_same_key_sent_at_once_returns_one_order(clean_engine):
     client = shop(clean_engine)
     cart_id = filled_cart(client)
 
-    responses = checkout_together(client, cart_id, ["compra-42"] * BUYERS)
+    order_id = the_only_order(checkout_together(client, cart_id, ["compra-42"] * BUYERS))
 
-    assert [response.status_code for response in responses] == [201] * BUYERS
-    assert len({response.json()["order_id"] for response in responses}) == 1
+    assert client.get(f"/carts/{cart_id}").json()["order_id"] == order_id
     assert order_events(clean_engine) == ["OrderCreated"]
     assert reserved(client) == {"TSH-001": 2, "MUG-002": 1}
 

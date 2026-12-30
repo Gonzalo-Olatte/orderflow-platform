@@ -9,6 +9,7 @@ from orders_inventory.application.use_cases import orders
 from orders_inventory.infrastructure.api.dependencies import CurrentTenant, Gateway, Uow
 from orders_inventory.infrastructure.api.errors import (
     GATEWAY_UNAVAILABLE,
+    RETRY_AFTER,
     ErrorResponse,
     error_responses,
 )
@@ -32,7 +33,7 @@ IdempotencyKey = Annotated[
         description=(
             "Obligatoria. Clave única del cliente (1 a 255 caracteres ASCII visibles): repetir "
             "la petición con la misma clave y el mismo cuerpo devuelve la misma orden; con otro "
-            "cuerpo, 422."
+            "cuerpo, 422. Si la primera sigue en curso, 409 con `Retry-After`."
         ),
         examples=["9b2f7c1e-checkout-42"],
     ),
@@ -59,7 +60,18 @@ def answered(view: orders.OrderView, response: Response) -> orders.OrderView:
     "",
     status_code=orders.ORDER_CREATED,
     response_model=OrderOut,
-    responses={**error_responses(400, 404, 409, 422, 503), 201: {"headers": REPLAYED}},
+    responses={
+        **error_responses(400, 404, 422, 503),
+        201: {"headers": REPLAYED},
+        409: {
+            "model": ErrorResponse,
+            "description": (
+                "Falta stock (InsufficientStockError) u otra petición con la misma clave sigue en "
+                "curso (IdempotencyKeyInProgressError, con Retry-After); nada cambia"
+            ),
+            "headers": RETRY_AFTER,
+        },
+    },
 )
 def create_order(
     body: OrderIn,
@@ -72,8 +84,10 @@ def create_order(
 
     400 sin ``Idempotency-Key``; 404 si un SKU no existe; 409 si falta stock (nada se
     reserva); 422 si la clave ya se usó con otro cuerpo o hay más líneas que el máximo de la
-    tienda. Con una clave ya usada responde la
-    misma orden con su estado actual y el encabezado ``Idempotent-Replayed: true``.
+    tienda. Con una clave ya usada responde la misma orden con su estado actual y el encabezado
+    ``Idempotent-Replayed: true``. Si la primera petición con esa clave sigue en curso, responde
+    409 ``IdempotencyKeyInProgressError`` sin esperarla: hay que repetir la misma petición, con la
+    misma clave, después de los segundos de ``Retry-After``.
     """
     command = orders.CreateOrder(
         idempotency_key=idempotency_key or "",

@@ -19,7 +19,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
-from orders_inventory.application.idempotency import InvalidIdempotencyKeyError
+from orders_inventory.application.idempotency import (
+    IdempotencyKeyInProgressError,
+    InvalidIdempotencyKeyError,
+)
 from orders_inventory.application.ports import (
     PaymentGatewayUnavailableError,
     PaymentNotCompletedError,
@@ -49,6 +52,7 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     OrderNotFoundError: 404,
     CartNotFoundError: 404,
     TenantNotFoundError: 404,
+    IdempotencyKeyInProgressError: 409,
     InsufficientStockError: 409,
     InvalidStockOperationError: 409,
     InvalidOrderTransitionError: 409,
@@ -65,6 +69,18 @@ STATUS_BY_ERROR: dict[type[DomainError], int] = {
     DomainError: 422,
 }
 
+RETRY_AFTER_HEADER = "Retry-After"
+RETRY_AFTER_SECONDS: dict[type[DomainError], int] = {IdempotencyKeyInProgressError: 1}
+"""Errores que se resuelven solos al repetir la misma petición, y cuánto esperar antes. Crear una
+orden toma milisegundos; un segundo es el mínimo útil que admite la cabecera."""
+
+RETRY_AFTER: dict[str, dict[str, object]] = {
+    RETRY_AFTER_HEADER: {
+        "description": "Segundos que conviene esperar antes de repetir la misma petición con la "
+        "misma clave. Solo viene con `IdempotencyKeyInProgressError`",
+        "schema": {"type": "integer", "minimum": 1},
+    }
+}
 
 BODY_ERRORS = {
     "400": "El cuerpo no es JSON legible",
@@ -137,7 +153,9 @@ def domain_error_handler(_: Request, error: Exception) -> JSONResponse:
             for change in error.changes
         ]
         body = PriceChangedResponse(**body.model_dump(), changes=changes)
-    return JSONResponse(status_code=status_for(error), content=body.model_dump())
+    wait = RETRY_AFTER_SECONDS.get(type(error))
+    headers = None if wait is None else {RETRY_AFTER_HEADER: str(wait)}
+    return JSONResponse(status_code=status_for(error), content=body.model_dump(), headers=headers)
 
 
 def validation_error_handler(_: Request, error: Exception) -> JSONResponse:

@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from orders_inventory.application.correlation import bind_request_id, unbind_request_id
+from orders_inventory.application.idempotency import IdempotencyKeyInProgressError
 from orders_inventory.application.ports import (
     DuplicateAggregateError,
     IdempotencyRecord,
@@ -432,6 +433,26 @@ class UnitOfWorkContract:
             assert uow.idempotency_keys.claim("pedido-1") == key_record("pedido-1")
         with new_uow() as uow:
             assert uow.products.get(MUG) is None
+
+    def test_a_key_in_progress_is_refused_until_the_other_ends(self, new_uow: NewUow):
+        with new_uow() as first:
+            assert first.idempotency_keys.claim("pedido-1") is None
+            assert first.idempotency_keys.claim("pedido-1") is None  # la propia no estorba
+            with new_uow() as second:
+                with pytest.raises(IdempotencyKeyInProgressError, match="pedido-1 sigue en curso"):
+                    second.idempotency_keys.claim("pedido-1")
+                assert second.idempotency_keys.claim("pedido-2") is None
+        with new_uow() as again:  # la primera terminó sin guardar nada
+            assert again.idempotency_keys.claim("pedido-1") is None
+
+    def test_a_stored_key_is_read_by_several_at_once(self, new_uow: NewUow):
+        with new_uow() as uow:
+            uow.idempotency_keys.claim("pedido-1")
+            uow.idempotency_keys.add(key_record("pedido-1"))
+            uow.commit()
+            with new_uow() as first, new_uow() as second:
+                assert first.idempotency_keys.claim("pedido-1") == key_record("pedido-1")
+                assert second.idempotency_keys.claim("pedido-1") == key_record("pedido-1")
 
     # Pagos
 

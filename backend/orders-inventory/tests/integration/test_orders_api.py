@@ -9,6 +9,7 @@ from sqlalchemy import Engine
 
 from orders_inventory.infrastructure.api.app import create_app
 from orders_inventory.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from tests.integration.replies import the_only_order
 from tests.integration.test_sql_unit_of_work import read_outbox
 
 TSHIRT = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
@@ -75,8 +76,7 @@ def test_the_last_units_are_not_oversold_over_http(clean_engine):
 def test_the_same_key_sent_at_once_creates_a_single_order(clean_engine):
     client = with_stock(clean_engine, 5)
 
-    responses = post_together(client, ["checkout-42"] * 6)
+    order_id = the_only_order(post_together(client, ["checkout-42"] * 6))
 
-    assert {response.status_code for response in responses} == {201}
-    assert len({response.json()["order_id"] for response in responses}) == 1
+    assert client.get(f"/orders/{order_id}").status_code == 200
     assert client.get("/products/TSH-001").json()["reserved"] == 1

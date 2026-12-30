@@ -14,6 +14,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Select, Table, delete, func, insert, select, update
 
+from orders_inventory.application.idempotency import IdempotencyKeyInProgressError
 from orders_inventory.application.ports import (
     IdempotencyRecord,
     PaymentRecord,
@@ -294,14 +295,17 @@ class SqlTenantRepository:
 
 
 class SqlIdempotencyKeyRepository:
-    """Claves de idempotencia, serializadas con un bloqueo de asesoría por clave.
+    """Claves de idempotencia: una sola petición en curso por clave, sin que las demás esperen.
 
-    ``claim`` toma ``pg_advisory_xact_lock`` sobre un hash de la clave antes de leerla: una
-    segunda petición con la misma clave espera ahí hasta que la primera termine y, como cada
-    sentencia de READ COMMITTED (el aislamiento por defecto) ve lo ya confirmado, luego lee la
-    respuesta guardada en vez de volver a bloquear productos. El bloqueo se libera solo al
-    terminar la transacción. Dos claves distintas con el mismo hash solo se esperan entre sí;
-    la clave primaria de ``idempotency_keys`` sigue siendo la garantía final.
+    ``claim`` intenta ``pg_try_advisory_xact_lock`` sobre un hash de ``idempotency:<clave>`` (el
+    prefijo separa este espacio del de los pagos) y después lee la clave. El orden importa: el
+    bloqueo se libera cuando la transacción ya terminó y cada sentencia de READ COMMITTED (el
+    aislamiento por defecto) ve lo ya confirmado, así que quien lo obtiene ve la orden de la
+    petición anterior, si la creó. Sin bloqueo y sin nada guardado, otra petición sigue en curso.
+    Si hay algo guardado se devuelve aunque falte el bloqueo: quien lo tiene es otro reintento.
+
+    El hash es de 64 bits: que dos claves distintas coincidan es casi imposible, y bastaría con
+    reintentar. La clave primaria de ``idempotency_keys`` sigue siendo la garantía final.
     """
 
     def __init__(self, connection: Connection) -> None:
@@ -309,9 +313,16 @@ class SqlIdempotencyKeyRepository:
         self._added: dict[str, IdempotencyRecord] = {}
 
     def claim(self, key: str) -> IdempotencyRecord | None:
-        self._connection.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+        lock_key = func.hashtextextended(f"idempotency:{key}", 0)
+        taken = self._connection.scalar(select(func.pg_try_advisory_xact_lock(lock_key)))
         row = _one(self._connection, select(IDEMPOTENCY_KEYS).where(IDEMPOTENCY_KEYS.c.key == key))
-        return None if row is None else idempotency_record_from_row(row)
+        if row is not None:
+            return idempotency_record_from_row(row)
+        if not taken:
+            raise IdempotencyKeyInProgressError(
+                f"Otra petición con la clave de idempotencia {key} sigue en curso"
+            )
+        return None
 
     def add(self, record: IdempotencyRecord) -> None:
         if record.key in self._added:
@@ -329,7 +340,7 @@ class SqlIdempotencyKeyRepository:
 
 
 class SqlPaymentRepository:
-    """Confirmaciones de pago, serializadas por referencia como las claves de idempotencia.
+    """Confirmaciones de pago, serializadas por referencia.
 
     ``claim`` toma ``pg_advisory_xact_lock`` sobre un hash de ``payment:<referencia>`` (el
     prefijo separa este espacio del de las claves de idempotencia) antes de leerla: una

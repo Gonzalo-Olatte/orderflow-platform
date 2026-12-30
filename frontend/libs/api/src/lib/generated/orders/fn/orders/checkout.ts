@@ -13,7 +13,7 @@ export interface Checkout$Params {
   cart_id: string;
 
 /**
- * Obligatoria. Clave única del cliente (1 a 255 caracteres ASCII visibles): repetir la petición con la misma clave y el mismo cuerpo devuelve la misma orden; con otro cuerpo, 422.
+ * Obligatoria. Clave única del cliente (1 a 255 caracteres ASCII visibles): repetir la petición con la misma clave y el mismo cuerpo devuelve la misma orden; con otro cuerpo, 422. Si la primera sigue en curso, 409 con `Retry-After`.
  */
   'Idempotency-Key': string;
 }

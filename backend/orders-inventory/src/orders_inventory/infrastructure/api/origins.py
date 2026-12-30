@@ -19,7 +19,7 @@ from starlette.middleware.cors import CORSMiddleware
 ALLOWED_ORIGINS = "ALLOWED_ORIGINS"
 METHODS = ("GET", "POST", "PUT", "DELETE")
 REQUEST_HEADERS = ("Idempotency-Key", "X-Request-ID")
-RESPONSE_HEADERS = ("Idempotent-Replayed", "X-Request-ID")
+RESPONSE_HEADERS = ("Idempotent-Replayed", "Retry-After", "X-Request-ID")
 
 _ORIGIN = re.compile(r"https?://(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::[1-9][0-9]{0,4})?")
 _DEFAULT_PORT = re.compile(r"http://.*:80|https://.*:443")

@@ -89,6 +89,16 @@ def test_the_same_key_with_another_body_is_422(client, store):
     assert len(store.orders) == 1
 
 
+def test_a_key_in_progress_is_409_with_retry_after(client, store):
+    store.keys_in_progress.add("checkout-42")
+
+    response = client.post("/orders", json=TWO_SHIRTS, headers={"Idempotency-Key": "checkout-42"})
+
+    assert (response.status_code, response.headers["Retry-After"]) == (409, "1")
+    assert response.json()["error"] == "IdempotencyKeyInProgressError"
+    assert (store.orders, stock(client)) == ({}, (5, 0))
+
+
 def test_insufficient_stock_is_409_without_changes(client, store):
     response = client.post(
         "/orders",
@@ -98,6 +108,7 @@ def test_insufficient_stock_is_409_without_changes(client, store):
 
     assert response.status_code == 409
     assert response.json()["error"] == "InsufficientStockError"
+    assert "Retry-After" not in response.headers
     assert (store.orders, store.idempotency_keys, stock(client)) == ({}, {}, (5, 0))
 
 
@@ -170,6 +181,9 @@ def test_openapi_documents_the_order_routes(client):
     assert "Idempotent-Replayed" in create["responses"]["201"]["headers"]
     checkout = spec["paths"]["/carts/{cart_id}/checkout"]["post"]
     for operation in (create, checkout):
+        conflict = operation["responses"]["409"]
+        assert "IdempotencyKeyInProgressError" in conflict["description"]
+        assert conflict["headers"]["Retry-After"]["schema"] == {"type": "integer", "minimum": 1}
         header = next(p for p in operation["parameters"] if p["in"] == "header")
         assert header["name"] == "Idempotency-Key"
         assert header["required"] is True
