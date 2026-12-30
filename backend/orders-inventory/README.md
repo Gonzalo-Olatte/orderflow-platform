@@ -767,4 +767,6 @@ orden, y salen en el mismo commit que el cambio. `source_order_id` es la orden q
 vencimiento y conciliación es el de la pasada completa, que puede cancelar varias órdenes.
 
 El consumidor de audit-catalog aparta en `.dead` los tipos que no conoce y su API no los reparte en
-vivo: **los dos se despliegan antes que la API y los procesos de este servicio**.
+vivo: **los dos se despliegan antes que la API y los procesos de este servicio**. Una API anterior de
+audit-catalog tampoco quita `source_order_id` de los `StockAdjusted`: enviaría a cualquiera la orden
+de cada despacho y devolución.

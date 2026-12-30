@@ -189,7 +189,9 @@ por tipo, un ajuste atrasado pisaría el disponible que dejó una reserva poster
 
 - El consumidor y la API de audit-catalog se despliegan antes que orders-inventory. Un consumidor
   anterior no conoce los tipos nuevos y los aparta en `.dead`; una API anterior los ignora, así que
-  no los reparte en vivo ni los guarda para `resume`.
+  no los reparte en vivo ni los guarda para `resume`. El orden también es de seguridad: esa API sí
+  conoce `StockAdjusted` y enviaría por `/ws` la orden de cada despacho y devolución. Por lo mismo,
+  no se revierte solo la API de audit-catalog.
 - Quien compra recibe también el aviso de su propia reserva. El panel relee el carrito antes de
   mostrar que no alcanza: como la compra y la reserva se guardan en la misma transacción, distingue
   su propia compra, también desde otra pestaña, que de todos modos no conoce su orden sin leerlo.
