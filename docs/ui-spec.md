@@ -283,14 +283,14 @@ modo en la cuenta de cada persona (los dos últimos dependen del inicio de sesi�
 ## 4. Estructura común
 
 - **Barra superior** en el color de la tienda, fija al desplazarse en pantallas de 600 px o más:
-  - Primera línea: logo y nombre de la tienda con su moneda, búsqueda por SKU, producto u orden (llega
-    con la 4.2.4), "Mi cuenta" y, a su lado, el carrito.
+  - Primera línea: logo y nombre de la tienda con su moneda, búsqueda por producto o SKU (la de órdenes
+    llega con su detalle, 4.3.4), "Mi cuenta" y, a su lado, el carrito.
   - Segunda línea: las secciones (Catálogo y stock, Órdenes, Auditoría) y el indicador de conexión en
     vivo (§6).
 - **Mi cuenta:** "Mis datos", con el modo de pantalla. Las órdenes activas y pasadas se suman con la
   4.3.4, y editar los datos, con el inicio de sesión.
 - **Filtros:** a la derecha de la lista; en ventanas angostas se abren con un botón.
-- **Indicadores** arriba de cada lista: el catálogo muestra unidades disponibles, reservadas,
+- **Indicadores** arriba de cada lista: el catálogo muestra unidades libres, apartadas,
   productos con pocas unidades y sin stock.
 - **Contenido:** ancho máximo 1480 px; en pantallas de menos de 760 px las tablas pasan a tarjetas
   apiladas.
@@ -335,25 +335,38 @@ ocurre al administrador de plataforma, el panel muestra "Tu cuenta no tiene vist
 
 ### 5.1 Catálogo y stock (`/catalogo`)
 
-Arriba, cuatro indicadores calculados con los productos: unidades disponibles (sobre el total en
-bodega), reservadas, productos con pocas unidades (umbral del tenant) y productos sin stock.
+Arriba, el resumen de la bodega, calculado con los productos: unidades libres, apartadas en órdenes,
+productos con pocas unidades (umbral del tenant) y productos sin stock. "Reponer primero" muestra el
+producto más urgente: uno agotado o, si no hay, uno con pocas unidades. El resumen se oculta durante una
+búsqueda.
 
 | Botón o dato | Permiso |
 |---|---|
 | Ver la vista | `catalog:read` |
-| Indicadores, barra de stock, unidades en bodega y reservadas | `stock:read`; sin él cada producto dice solo "N disponibles" o "Sin stock", y la vista no se suscribe al canal `stock` |
+| Resumen, unidades en bodega y apartadas | `stock:read`; sin él cada producto dice solo "N disponibles" o "Sin stock", y la vista no se suscribe al canal `stock` |
 | Agregar al carrito | `carts:use_own` |
 | Ajustar stock | `stock:adjust` |
 
-Una tarjeta por producto, ordenadas por SKU:
+Una tarjeta por producto, ordenadas por SKU. Toda la tarjeta abre la ficha:
 
 | Parte | Dato |
 |---|---|
-| Producto | Foto (`image` de audit-catalog, con su `alt`), `name` y debajo `sku`. Sin foto, o si no carga, la imagen genérica del panel |
-| Precio | `price` con formato de la moneda del tenant |
-| Stock | Barra con lo disponible y lo reservado sobre lo que hay en bodega, y debajo "`available` disponibles · `reserved` reservadas · `on_hand` en bodega". `available` va en negrita: rojo si es 0, ámbar si es igual o menor al umbral del tenant. `reserved` son órdenes pendientes de pago o pagadas por despachar |
-| Atributos | etiquetas `nombre: valor` de audit-catalog (hasta 3; si hay más, 2 y "+N"); al abrir el producto se ven todos |
-| Acciones | "Agregar" (con cantidad) y "Ajustar stock" |
+| Producto | Foto (`image` de audit-catalog, con su `alt`), `name` y `sku` como código de barras. Sin foto, o si no carga, la imagen genérica del panel |
+| Precio | `price` con el formato de la tienda |
+| Estado | Insignia con color, ícono y texto: "Con stock", "Pocas unidades" (`available` igual o menor al umbral del tenant) o "Sin stock" (`available` es 0) |
+| Stock | `available` en grande y al lado "libres, N apartadas". `reserved` son órdenes pendientes de pago o pagadas por despachar |
+| Atributos | etiquetas `nombre: valor` de audit-catalog (hasta 3; si hay más, 2 y "+N"), sin `categoria`, `marca` ni `descripcion` |
+| Acciones | "Ajustar stock", y "Agregar" cuando exista el carrito (4.9.3) |
+
+- **Ficha:** diálogo con la foto grande, `descripcion`, categoría, marca, todos los atributos, lo
+  disponible, lo apartado y lo que hay en bodega.
+- **Búsqueda:** se escribe en la barra superior y queda en la dirección (`/catalogo?q=…`). Encuentra los
+  productos que tienen todas las palabras en el nombre o el SKU, sin distinguir mayúsculas ni tildes.
+- **Filtros:** disponibilidad (todos, disponibles, pocas unidades, sin stock), categoría, marca y rango de
+  precio. Se aplican en el navegador sobre los productos cargados. Categoría y marca salen de los
+  atributos `categoria` y `marca`; si ningún producto los tiene, ese filtro no aparece. Dentro de un
+  grupo se suman; entre grupos se combinan.
+- **"Primero lo que falta":** pone los agotados, después los que tienen pocas unidades y luego el resto.
 
 Las dos APIs se combinan así: `/products` (sin paginar) da los productos; los atributos se piden a
 `/catalog/products` página a página (`limit=100`, `next_after`) y se unen por `sku`. Un producto sin
@@ -363,15 +376,22 @@ se mantiene.
 
 - **Ajustar stock:** diálogo con el stock actual, un campo de cambio positivo o negativo (no se
   acepta 0) y la vista previa "En bodega pasará de 12 a 9". Llama a
-  `POST /products/{sku}/stock-adjustments`. Si se intenta retirar más de lo disponible (dejar en
-  bodega menos de lo reservado), la API responde 409 `InsufficientStockError`: el diálogo queda
-  abierto con el mensaje de esta pantalla en §8 y el campo marcado. La vista previa ya advierte antes
-  de enviar cuando el cambio supera lo disponible.
-- **En vivo:** un `StockAdjusted`, un `StockReserved` o un `StockReleased` actualizan la tarjeta sin recargar; el
-  dato cambiado se resalta con `accent` durante 2 s. Un `ProductPriceChanged` actualiza el precio de
-  la misma forma.
+  `POST /products/{sku}/stock-adjustments` y después vuelve a leer el stock. Si se intenta retirar más
+  de lo disponible (dejar en bodega menos de lo apartado), la API responde 409
+  `InsufficientStockError`: el diálogo queda abierto con el mensaje de esta pantalla en §8 y el campo
+  marcado. La vista previa ya advierte antes de enviar cuando el cambio supera lo disponible. Un ajuste
+  no lleva clave de idempotencia: si no se conoce el resultado, el panel no lo repite y pide revisar la
+  bodega (§8).
+- **En vivo:** un `StockAdjusted`, un `StockReserved` o un `StockReleased` actualizan la tarjeta sin
+  recargar ni volver a leer; la cantidad se resalta con `accent` durante 2 s. Un aviso que llega durante
+  una lectura por REST prevalece sobre esa lectura, que puede ser anterior. Un `ProductPriceChanged`
+  actualiza el precio de la misma forma (4.2.3).
+- **Foto que no cargó:** se vuelve a pedir cuando se lee de nuevo audit-catalog (al reconectar o con
+  "Reintentar"), no con cada aviso de stock, para que la imagen no parpadee.
+- **Falla al actualizar:** si ya había productos, se mantienen con el aviso "los datos pueden ser antiguos"
+  y "Reintentar".
 - **Vacío:** "Todavía no hay productos en el catálogo" con `images.empty_catalog`.
-- **Agregar al carrito:** botón en cada tarjeta; al pulsarlo pide la cantidad (1 por defecto, hasta
+- **Agregar al carrito** (4.9.3): botón en cada tarjeta; al pulsarlo pide la cantidad (1 por defecto, hasta
   `available`). Deshabilitado si `available` es 0 ("Sin stock").
 
 ### 5.2 Carrito (`/carrito`)
@@ -633,8 +653,9 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | 404 | `ProductNotFoundError`, `OrderNotFoundError`, `CartNotFoundError` | Detalles | "No encontramos {producto/orden/carrito}" con enlace a la lista |
 | 404 | (timeline) | Auditoría | Ver §5.6 |
 | 409 | `InsufficientStockError` | Crear orden, comprar | `detail` + relectura de stock y botón "Usar N" (§5.4, §5.2) |
-| 409 | `InsufficientStockError` | Ajustar stock | "No puedes retirar más unidades de las disponibles; el resto está reservado por órdenes" |
+| 409 | `InsufficientStockError` | Ajustar stock | "No puedes retirar más unidades de las disponibles; el resto está apartado en órdenes" |
 | 409 | `InvalidStockOperationError` | Ajustar stock | "No se pudo aplicar el ajuste" y recarga del producto |
+| sin respuesta, 500 | — | Ajustar stock | "No sabemos si el ajuste se guardó. Revisa las unidades en bodega antes de repetirlo" y recarga del stock |
 | 409 | `InvalidCartStateError` | Carrito | "Este carrito ya se compró" (§5.2) |
 | 422 | `InvalidCartError` | Comprar | "Tu carrito está vacío" |
 | 409 | `CartPriceChangedError` | Comprar | Ver §5.2; usa `changes` |

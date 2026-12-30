@@ -15,6 +15,47 @@ const openFromNav = (page: Page, link: string) =>
 // El panel se prueba solo: las dos APIs y la conexión en vivo las responde la prueba.
 const headers = { 'Access-Control-Allow-Origin': '*' };
 
+const product = (sku: string, name: string, price: string, on_hand: number, reserved: number) => ({
+  sku,
+  name,
+  price,
+  currency: 'CLP',
+  on_hand,
+  reserved,
+  available: on_hand - reserved,
+});
+const JACKET = product('AND-CHA-001', 'Chaqueta cortaviento', '89990.00', 5, 2);
+const PRODUCTS = [
+  JACKET,
+  product('AND-BOT-014', 'Botas de trekking', '129990.00', 32, 1),
+  product('AND-MOC-207', 'Mochila de montaña', '54990.00', 4, 4),
+  product('LMT-009', 'Supercalifragilisticoespialidoso edición limitada', '1234567890.00', 9, 0),
+];
+const DETAILS = {
+  products: [
+    {
+      sku: JACKET.sku,
+      image: { url: '/assets/products/jacket.webp', alt: 'Chaqueta azul y naranja con capucha' },
+      attributes: {
+        categoria: 'Ropa',
+        descripcion: 'Corta el viento y la lluvia ligera.',
+        marca: 'Ruta Sur',
+        material: 'Impermeable',
+        talla: 'M',
+      },
+    },
+    {
+      sku: 'AND-BOT-014',
+      image: { url: '/assets/products/boots.webp', alt: 'Botas de cuero sobre una roca' },
+      attributes: { categoria: 'Calzado', marca: 'Nevado', talla: 42 },
+    },
+  ],
+  next_after: null,
+};
+
+const card = (page: Page, name: string) =>
+  page.locator('of-product-card').filter({ has: page.getByRole('heading', { name }) });
+
 async function useBrand(page: Page, brand: object) {
   await page.route('http://localhost:8001/tenants/default/brand', (route) =>
     route.fulfill({
@@ -26,6 +67,10 @@ async function useBrand(page: Page, brand: object) {
         icons: {
           logo: '/assets/brand/orderflow-logo.svg',
           favicon: '/assets/brand/orderflow-favicon.png',
+        },
+        images: {
+          empty_catalog: '/assets/brand/empty-catalog.svg',
+          error: '/assets/brand/error.svg',
         },
         ...brand,
       },
@@ -40,6 +85,12 @@ test.beforeEach(async ({ page }) => {
       headers,
       json: { currency: 'CLP', policies: { locale: 'es-CL', timezone: 'America/Santiago' } },
     }),
+  );
+  await page.route('http://localhost:8000/products', (route) =>
+    route.fulfill({ headers, json: PRODUCTS }),
+  );
+  await page.route('http://localhost:8001/catalog/products?*', (route) =>
+    route.fulfill({ headers, json: DETAILS }),
   );
   await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
     socket.onMessage(() => {
@@ -119,6 +170,8 @@ for (const width of [320, 390, 600, 768, 1366, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/');
     await expect(page.getByRole('img', { name: /Logo de Supercali/ })).toBeVisible();
+    await expect(card(page, 'Supercali')).toBeVisible();
+    await expect(page.getByRole('searchbox')).toBeInViewport({ ratio: 1 });
     await page.getByRole('button', { name: 'Mi cuenta' }).click();
     await expect(page.getByRole('heading', { name: 'Mis datos' })).toBeInViewport({ ratio: 1 });
     const account = await page.getByRole('button', { name: 'Mi cuenta' }).boundingBox();
@@ -180,6 +233,7 @@ for (const scheme of ['light', 'dark']) {
         await page.goto(path);
         await expect(page.getByRole('img', { name: 'Logo de Tienda Puerto' })).toBeVisible();
         await expect(heading(page)).toBeVisible();
+        if (path === '/catalogo') await expect(card(page, JACKET.name)).toBeVisible();
         await page.getByRole('button', { name: 'Mi cuenta' }).click();
         await expect(page.locator('html')).toHaveAttribute('data-scheme', scheme);
         await expect(page.getByRole('heading', { name: 'Mis datos' })).toBeVisible();
@@ -193,6 +247,103 @@ for (const scheme of ['light', 'dark']) {
       await expect(live).toHaveCSS('filter', 'none');
     });
   }
+}
+
+test('el catálogo se busca desde la barra, se filtra y muestra la ficha', async ({ page }) => {
+  await page.goto('/ordenes');
+  const search = page.getByRole('searchbox', { name: 'Buscar producto o SKU' });
+  await search.fill('CHAQUETA');
+  await search.press('Enter');
+
+  await expect(page).toHaveURL(/\/catalogo\?q=CHAQUETA$/);
+  await expect(page.locator('of-product-card')).toHaveCount(1);
+  await search.fill('');
+  await expect(page.locator('of-product-card')).toHaveCount(4);
+
+  await page.getByRole('checkbox', { name: 'Calzado' }).check();
+  await expect(page.locator('of-product-card h2')).toHaveText(['Botas de trekking']);
+  await page.getByRole('button', { name: 'Quitar filtros' }).click();
+
+  // Toda la tarjeta abre la ficha, no solo el nombre.
+  await card(page, JACKET.name).click({ position: { x: 60, y: 60 } });
+  const sheet = page.getByRole('dialog', { name: JACKET.name });
+  await expect(sheet.getByText('Corta el viento y la lluvia ligera.')).toBeVisible();
+  await expect(sheet.getByRole('img')).toHaveJSProperty('complete', true);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+});
+
+test('ajustar el stock con el teclado devuelve el foco a la tarjeta', async ({ page }) => {
+  let stock = JACKET;
+  await page.route('http://localhost:8000/products', (route) =>
+    route.fulfill({ headers, json: [stock] }),
+  );
+  await page.route('http://localhost:8000/products/AND-CHA-001/stock-adjustments', (route) => {
+    if (route.request().method() === 'POST') stock = { ...JACKET, on_hand: 15, available: 13 };
+    return route.fulfill({
+      headers: { ...headers, 'Access-Control-Allow-Headers': 'content-type' },
+      json: stock,
+    });
+  });
+  await page.goto('/');
+  const name = card(page, JACKET.name).getByRole('button', { name: JACKET.name });
+  await name.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog').getByRole('button', { name: 'Ajustar stock' }).press('Enter');
+
+  const dialog = page.getByRole('dialog', { name: 'Ajustar stock de Chaqueta cortaviento' });
+  await dialog.getByRole('spinbutton').fill('10');
+  await expect(dialog.getByText('En bodega pasará de 5 a 15.')).toBeVisible();
+  await page.keyboard.press('Enter');
+
+  await expect(dialog).toBeHidden();
+  await expect(card(page, JACKET.name).locator('.count')).toHaveText(
+    /^\s*13\s+libres, 2 apartadas/,
+  );
+  await expect(page.getByText('Stock ajustado: Chaqueta cortaviento')).toBeVisible();
+  await expect(name).toBeFocused();
+});
+
+test('un cambio de stock en vivo llega a la tarjeta sin recargar', async ({ page }) => {
+  await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(String(data)) as { type: string; id?: string };
+      if (message.type !== 'subscribe') return;
+      socket.send(JSON.stringify({ type: 'subscribed', id: message.id }));
+      const event = {
+        event_id: 'e1',
+        event_type: 'StockReserved',
+        event_version: 1,
+        aggregate_id: JACKET.sku,
+        position: 1,
+        occurred_at: '2026-12-30T12:00:00Z',
+        correlation_id: null,
+        payload: { quantity: 3, on_hand: 5, reserved: 5, available: 0 },
+      };
+      socket.send(JSON.stringify({ type: 'event', channel: 'stock', order_id: null, event }));
+    });
+  });
+  await page.goto('/');
+
+  await expect(card(page, JACKET.name).getByText('Sin stock')).toBeVisible();
+  await expect(card(page, JACKET.name).locator('.count')).toHaveText(/^\s*0\s+libres, 5 apartadas/);
+});
+
+for (const [state, stub, message] of [
+  ['vacío', { json: [] }, 'Todavía no hay productos en el catálogo'],
+  ['con error', { status: 500, json: {} }, /^No pudimos completar la operación/],
+] as const) {
+  test(`el catálogo ${state} lo dice con su ilustración`, async ({ page }) => {
+    await page.route('http://localhost:8000/products', (route) =>
+      route.fulfill({ headers, ...stub }),
+    );
+    await page.goto('/');
+
+    await expect(heading(page)).toHaveText('Catálogo y stock');
+    await expect(page.getByRole('main').getByText(message)).toBeVisible();
+    await expect(page.locator('of-state-message img')).toHaveJSProperty('naturalWidth', 200);
+    expect(await page.evaluate(lowContrast)).toEqual([]);
+  });
 }
 
 test('Angular y las librerías se cargan una sola vez, desde el shell', async ({ page }) => {

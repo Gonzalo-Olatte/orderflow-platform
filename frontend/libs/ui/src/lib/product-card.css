@@ -52,6 +52,11 @@ h2,
   text-align: left;
 }
 
+/* Un filtro haría de este botón el contenedor de su ::after, que dejaría de cubrir la tarjeta. */
+.open:hover {
+  filter: none;
+}
+
 .open::after {
   position: absolute;
   inset: 0;
@@ -89,6 +94,17 @@ of-barcode {
 .count strong {
   font-size: 64px;
   line-height: 0.9;
+  border-radius: 1px;
+  transition:
+    background 0.3s,
+    color 0.3s,
+    box-shadow 0.3s;
+}
+
+:host(.changed) .count strong {
+  background: var(--accent);
+  box-shadow: 0 0 0 5px var(--accent);
+  color: var(--card);
 }
 
 .actions {

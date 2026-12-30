@@ -1,0 +1,156 @@
+@if (items() === null && data.failure(); as failure) {
+  <of-state-message
+    [heading]="heading"
+    [message]="failure"
+    [image]="store.brand()?.images.error ?? '/assets/brand/error.svg'"
+    actionLabel="Reintentar"
+    (action)="data.load()"
+  />
+} @else if (items()?.length === 0) {
+  <of-state-message
+    [heading]="heading"
+    message="Todavía no hay productos en el catálogo"
+    [image]="store.brand()?.images.empty_catalog ?? '/assets/brand/empty-catalog.svg'"
+    actionLabel="Actualizar"
+    (action)="data.load()"
+  />
+} @else {
+  <div class="page">
+    <h1>{{ heading }}</h1>
+    @if (items() === null) {
+      <div class="grid" role="status" aria-label="Cargando los productos">
+        @for (box of [1, 2, 3, 4]; track box) {
+          <div class="card skeleton"></div>
+        }
+      </div>
+    } @else {
+      @if (seesStock && !query()) {
+        <section class="card manifest" aria-label="Resumen de la bodega">
+          <div>
+            <span>Unidades libres</span><strong class="figure">{{ summary().available }}</strong>
+          </div>
+          <div>
+            <span>Apartadas en órdenes</span>
+            <strong class="figure">{{ summary().reserved }}</strong>
+          </div>
+          <div>
+            <span>Pocas unidades</span><strong class="figure">{{ summary().low }}</strong>
+          </div>
+          <div>
+            <span>Sin stock</span><strong class="figure">{{ summary().out }}</strong>
+          </div>
+          @if (summary().first; as first) {
+            <div class="first">
+              <span>Reponer primero</span>
+              <b>{{ first.name }}</b>
+              @if (permissions.can('stock:adjust')) {
+                <button type="button" class="primary" (click)="adjust(first.sku)">
+                  Ajustar stock
+                </button>
+              }
+            </div>
+          }
+        </section>
+      }
+      @if (data.failure(); as failure) {
+        <div class="notice bad" role="status">
+          <span
+            >No pudimos actualizar el catálogo: los datos pueden ser antiguos. {{ failure }}</span
+          >
+          <button type="button" (click)="data.load()">Reintentar</button>
+        </div>
+      }
+      @if (data.detailsFailed()) {
+        <div class="notice warn" role="status">
+          <span>
+            Las fotos y los atributos no están disponibles o pueden ser antiguos. El precio y el
+            stock están al día.
+          </span>
+          <button type="button" (click)="data.load()">Reintentar</button>
+        </div>
+      }
+      @if (data.liveStopped()) {
+        <div class="notice warn" role="status">
+          <span>Los cambios de stock no llegan en vivo.</span>
+          <button type="button" (click)="data.follow()">Volver a conectar</button>
+        </div>
+      }
+      <div class="row results">
+        <p role="status">
+          <b>{{ shown().length }}</b> de {{ all().length }} productos
+          @if (query()) {
+            para "{{ query() }}"
+          }
+        </p>
+        @if (query()) {
+          <button type="button" class="outline" (click)="clearSearch()">Quitar búsqueda</button>
+        }
+        @if (filterCount() > 0) {
+          <button type="button" class="outline" (click)="clearFilters()">Quitar filtros</button>
+        }
+        <button
+          type="button"
+          class="outline"
+          [attr.aria-pressed]="urgentFirst()"
+          (click)="urgentFirst.set(!urgentFirst())"
+        >
+          <of-icon [name]="urgentFirst() ? 'check' : 'alert'" [size]="18" />
+          Primero lo que falta
+        </button>
+        <button
+          type="button"
+          class="outline toggle"
+          [attr.aria-expanded]="filtersOpen()"
+          (click)="filtersOpen.set(!filtersOpen())"
+        >
+          <of-icon name="adjust" [size]="18" />
+          Filtros{{ filterCount() > 0 ? ' · ' + filterCount() : '' }}
+        </button>
+      </div>
+      <div class="shop">
+        <div class="grid">
+          @for (item of shown(); track item.sku) {
+            @let level = levels[item.level];
+            <of-product-card
+              [name]="item.name"
+              [sku]="item.sku"
+              [price]="store.money(item.price, item.currency)"
+              [available]="item.available"
+              [availableNote]="note(item)"
+              [status]="level.status"
+              [tone]="item.level"
+              [icon]="level.icon"
+              [image]="item.image"
+              [tags]="tags(item)"
+              [changed]="data.changed().has(item.sku)"
+              (opened)="open(item.sku)"
+            >
+              @if (permissions.can('stock:adjust')) {
+                <button type="button" class="adjust" (click)="adjust(item.sku)">
+                  Ajustar stock
+                </button>
+              }
+            </of-product-card>
+          } @empty {
+            <p>Ningún producto coincide.</p>
+          }
+        </div>
+        <of-catalog-filters [class.open]="filtersOpen()" [items]="all()" [(filters)]="filters" />
+      </div>
+    }
+  </div>
+}
+<!-- Siempre presente: un lector de pantalla solo anuncia lo que cambia dentro de una zona que ya conoce. -->
+<p class="visually-hidden" aria-live="polite">{{ data.announcement() }}</p>
+<!-- La ficha va antes que el ajuste: al pasar de una al otro se cierra primero y devuelve el foco a su tarjeta. -->
+@if (opened(); as item) {
+  <of-product-sheet
+    [item]="item"
+    [hasDetails]="data.details() !== null"
+    (adjust)="adjust(item.sku)"
+    (closed)="open(null)"
+  />
+}
+@if (adjusting(); as item) {
+  <of-adjust-stock [item]="item" (closed)="adjust(null)" />
+}

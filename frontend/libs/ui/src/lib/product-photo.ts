@@ -1,4 +1,4 @@
-import { Component, computed, input, signal } from '@angular/core';
+import { Component, computed, input, linkedSignal } from '@angular/core';
 import { Icon } from './icon';
 
 /** Imagen de un producto, tal como la entrega audit-catalog. */
@@ -13,6 +13,10 @@ export const GENERIC_IMAGE = '/assets/products/generic.webp';
 /**
  * Foto de un producto; ocupa todo el espacio de su contenedor. Sin foto, o si no carga, muestra la
  * imagen genérica; si tampoco esa carga, un ícono.
+ *
+ * Una foto que falló se vuelve a pedir cuando llega otro objeto `image`, aunque traiga la misma
+ * dirección. Por eso la vista entrega uno nuevo solo cuando vuelve a leer audit-catalog, y conserva el
+ * que tiene al aplicar un cambio de stock: así la imagen no parpadea con cada aviso en vivo.
  */
 @Component({
   selector: 'of-product-photo',
@@ -47,7 +51,10 @@ export const GENERIC_IMAGE = '/assets/products/generic.webp';
 export class ProductPhoto {
   readonly name = input.required<string>();
   readonly image = input<ProductImage | null>(null);
-  private readonly failed = signal<readonly string[]>([]);
+  private readonly failed = linkedSignal<ProductImage | null, readonly string[]>({
+    source: this.image,
+    computation: () => [],
+  });
   protected readonly visible = computed(() =>
     [this.image(), { url: GENERIC_IMAGE, alt: `${this.name()}, sin foto` }].find(
       (photo) => photo && !this.failed().includes(photo.url),

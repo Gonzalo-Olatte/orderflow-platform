@@ -259,6 +259,37 @@ describe('barra superior', () => {
     expect(document.activeElement).toBe(toggle);
   });
 
+  it('busca en el catálogo desde cualquier vista, con la búsqueda en la dirección', async () => {
+    const panel = setup();
+    await panel.open('/ordenes');
+    const input = panel.element.querySelector<HTMLInputElement>('[role="search"] input');
+    if (!input) throw new Error('No hay búsqueda');
+    const router = TestBed.inject(Router);
+    const go = async (text: string, event: 'submit' | 'input', url: string) => {
+      input.value = text;
+      const target = event === 'submit' ? input.form : input;
+      const sent = new Event(event, { cancelable: true });
+      target?.dispatchEvent(sent);
+      expect(sent.defaultPrevented).toBe(event === 'submit');
+      await panel.settle(MANIFEST, () => {
+        expect(router.url).toBe(url);
+      });
+    };
+
+    await go('', 'input', '/ordenes');
+    await go('bota', 'input', '/ordenes');
+    await go(' botas ', 'submit', '/catalogo?q=botas');
+    expect(panel.heading()).toBe('mf-catalogo');
+    expect(input.value).toBe('botas');
+
+    await go('bota', 'input', '/catalogo?q=botas');
+    await go('', 'input', '/catalogo');
+
+    await go('termo', 'submit', '/catalogo?q=termo');
+    await panel.back('/catalogo');
+    expect(input.value).toBe('');
+  });
+
   it('sin permisos no muestra las secciones ni el carrito', async () => {
     const panel = setup();
     vi.spyOn(TestBed.inject(Permissions), 'can').mockReturnValue(false);
@@ -267,6 +298,7 @@ describe('barra superior', () => {
 
     expect(panel.element.querySelectorAll('nav a')).toHaveLength(0);
     expect(panel.element.querySelector('a[href="/carrito"]')).toBeNull();
+    expect(panel.element.querySelector('[role="search"]')).toBeNull();
   });
 
   it('dice el estado real de la conexión en vivo y la hora del último cambio', async () => {

@@ -11,6 +11,20 @@
         <b>OrderFlow</b>
       }
     </a>
+    @if (permissions.can('catalog:read')) {
+      <form role="search" (submit)="search($event, text.value)">
+        <of-icon name="search" [size]="18" />
+        <input
+          #text
+          type="search"
+          enterkeyhint="search"
+          aria-label="Buscar producto o SKU"
+          placeholder="Buscar producto o SKU"
+          [value]="query()"
+          (input)="erase(text.value)"
+        />
+      </form>
+    }
     <div class="account">
       <button
         type="button"

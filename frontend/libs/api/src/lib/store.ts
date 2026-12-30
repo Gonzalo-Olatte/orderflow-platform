@@ -1,4 +1,4 @@
-import { DOCUMENT, inject, Injectable, signal } from '@angular/core';
+import { computed, DOCUMENT, inject, Injectable, signal } from '@angular/core';
 import { catchError, firstValueFrom, of } from 'rxjs';
 import type { BrandOut } from './generated/audit/models';
 import { AuditClient } from './generated/audit/services';
@@ -20,6 +20,9 @@ export class Store {
   /** `null` hasta leerla, o si la API no respondió: el panel sigue con los colores de OrderFlow. */
   readonly brand = this.currentBrand.asReadonly();
   readonly tenant = this.currentTenant.asReadonly();
+
+  /** Con cuántas unidades o menos un producto tiene "pocas unidades". */
+  readonly lowStock = computed(() => this.tenant()?.policies.low_stock_threshold ?? 5);
 
   async load(): Promise<void> {
     const tenant_id = DEFAULT_TENANT;
@@ -43,6 +46,14 @@ export class Store {
     const { style } = this.document.documentElement;
     style.setProperty('--brand', brand.colors.primary);
     style.setProperty('--on-brand', brand.colors.on_primary);
+  }
+
+  /** Monto con el formato de la tienda, por ejemplo $10.000. */
+  money(amount: string, currency: string): string {
+    return new Intl.NumberFormat(this.tenant()?.policies.locale ?? 'es-CL', {
+      style: 'currency',
+      currency,
+    }).format(Number(amount));
   }
 
   /** Hora de un instante UTC en la zona de la tienda, por ejemplo 16:05. */

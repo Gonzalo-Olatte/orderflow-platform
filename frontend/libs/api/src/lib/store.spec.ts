@@ -35,7 +35,7 @@ describe('Store', () => {
     });
     http.expectOne(TENANT).flush({
       currency: 'EUR',
-      policies: { locale: 'es-ES', timezone: 'Europe/Madrid' },
+      policies: { locale: 'es-ES', timezone: 'Europe/Madrid', low_stock_threshold: 8 },
     });
     await loaded;
 
@@ -44,6 +44,8 @@ describe('Store', () => {
     expect(style.getPropertyValue('--brand')).toBe('#F2B705');
     expect(style.getPropertyValue('--on-brand')).toBe('#1A1A1A');
     expect(store.time(NOON_UTC)).toBe('13:05');
+    expect(store.money('10000.50', 'EUR')).toMatch(/^10\.000,50\s€$/);
+    expect(store.lowStock()).toBe(8);
   });
 
   it('aplica la marca aunque orders-inventory todavía no responda', async () => {
@@ -75,6 +77,8 @@ describe('Store', () => {
     expect(store.tenant()).toBeNull();
     expect(style.getPropertyValue('--brand')).toBe('');
     expect(store.time(NOON_UTC)).toBe('09:05');
+    expect(store.money('10000.00', 'CLP')).toBe('$10.000');
+    expect(store.lowStock()).toBe(5);
     expect(logged).toHaveBeenCalledTimes(2);
   });
 });

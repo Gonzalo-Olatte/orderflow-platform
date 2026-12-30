@@ -12,7 +12,7 @@ import { ProductImage, ProductPhoto } from './product-photo';
 @Component({
   selector: 'of-product-card',
   imports: [Badge, Barcode, ProductPhoto],
-  host: { class: 'card' },
+  host: { class: 'card', '[class.changed]': 'changed()' },
   template: `
     <div class="photo">
       <of-product-photo [name]="name()" [image]="image()" />
@@ -32,7 +32,7 @@ import { ProductImage, ProductPhoto } from './product-photo';
       </ul>
       <of-barcode [value]="sku()" />
       <p class="count cut">
-        <strong class="figure">{{ available() }}</strong>
+        <strong class="figure">{{ available() }}</strong>&ngsp;
         <span class="muted small">{{ availableNote() }}</span>
       </p>
       <div class="actions"><ng-content /></div>
@@ -54,5 +54,7 @@ export class ProductCard {
   /** Sin imagen se muestra la genérica. */
   readonly image = input<ProductImage | null>(null);
   readonly tags = input<readonly string[]>([]);
+  /** Resalta la cantidad, porque acaba de cambiar. */
+  readonly changed = input(false);
   readonly opened = output();
 }

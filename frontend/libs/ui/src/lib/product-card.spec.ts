@@ -17,6 +17,7 @@ const BOOTS = { url: '/fotos/botas.webp', alt: 'Botas de cuero sobre una roca' }
       [available]="29"
       [tags]="['Cuero', '42']"
       [image]="image()"
+      [changed]="changed()"
       (opened)="opened()"
     >
       <button type="button" class="add">Agregar al carrito</button>
@@ -25,6 +26,7 @@ const BOOTS = { url: '/fotos/botas.webp', alt: 'Botas de cuero sobre una roca' }
 })
 class Host {
   readonly image = signal<ProductImage | null>(null);
+  readonly changed = signal(false);
   readonly opened = vi.fn();
 }
 
@@ -89,6 +91,30 @@ describe('ProductCard', () => {
     fixture.detectChanges();
 
     expect(shownImage(element)).toEqual(other);
+  });
+
+  it('la misma foto se vuelve a pedir solo cuando la vista entrega otro objeto', () => {
+    const { fixture, element } = render(BOOTS);
+    failImage(fixture);
+
+    fixture.componentInstance.image.set(BOOTS);
+    fixture.detectChanges();
+    expect(shownImage(element)?.url).toBe('/assets/products/generic.webp');
+
+    fixture.componentInstance.image.set({ ...BOOTS });
+    fixture.detectChanges();
+    expect(shownImage(element)).toEqual(BOOTS);
+  });
+
+  it('se resalta mientras la vista dice que acaba de cambiar', () => {
+    const { fixture, element } = render(null);
+    const card = element.querySelector('of-product-card');
+    expect(card?.classList).not.toContain('changed');
+
+    fixture.componentInstance.changed.set(true);
+    fixture.detectChanges();
+
+    expect(card?.classList).toContain('changed');
   });
 
   it('el nombre abre el producto; los botones de la vista hacen solo lo suyo', () => {
