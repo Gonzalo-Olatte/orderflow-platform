@@ -1,0 +1,123 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 20px;
+}
+
+/* El resumen es la cabecera de una guía de despacho. */
+.manifest {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 50%), 1fr));
+  gap: 2px;
+  overflow: hidden;
+  border: 2px solid var(--line);
+  background: var(--line);
+}
+
+.manifest > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: var(--card);
+}
+
+.manifest span {
+  font-weight: 600;
+}
+
+.manifest strong {
+  font-size: 84px;
+  line-height: 0.95;
+}
+
+.manifest .first {
+  gap: 8px;
+  background: var(--warn-bg);
+}
+
+.manifest .first b {
+  font-family: var(--display);
+  font-size: 28px;
+  line-height: 1;
+}
+
+.results p {
+  margin-right: auto;
+}
+
+.outline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1.5px solid var(--line);
+  background: var(--card);
+}
+
+.outline[aria-pressed='true'] {
+  background: var(--text);
+  color: var(--card);
+}
+
+.toggle {
+  display: none;
+}
+
+/* La zona de los avisos siempre existe: vacía no ocupa lugar. */
+.notices {
+  display: contents;
+}
+
+/* Los productos a la izquierda y los filtros a la derecha, siempre a la vista. */
+.shop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  align-items: start;
+  gap: 20px;
+}
+
+.adjust {
+  flex: 1;
+}
+
+@media (width < 1100px) {
+  .shop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .toggle {
+    display: flex;
+  }
+
+  .manifest {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .manifest .first {
+    flex-flow: row wrap;
+    grid-column: 1 / -1;
+    align-items: center;
+  }
+
+  .manifest .first b {
+    flex: 1;
+  }
+
+  .manifest strong {
+    font-size: 60px;
+  }
+}
+
+@media (width < 600px) {
+  .grid {
+    gap: 12px;
+  }
+
+  .manifest {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .manifest strong {
+    font-size: 48px;
+  }
+}

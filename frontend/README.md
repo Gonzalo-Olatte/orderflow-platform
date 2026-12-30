@@ -16,8 +16,8 @@ pantalla y por qué se eligió esta arquitectura está en [`docs/ui-spec.md`](..
 | `libs/api`          | Cliente generado de las dos APIs, `ApiError` y permisos (`@orderflow/api`) |        |
 | `libs/live`         | Conexión en vivo (`@orderflow/live`)                                       |        |
 
-Las cuatro vistas todavía muestran un mensaje de "en construcción": esta es la base sobre la que se
-construyen.
+El catálogo ya está construido. El carrito, las órdenes y la auditoría todavía muestran un mensaje de
+"en construcción".
 
 ## Instalar Node
 
@@ -133,7 +133,8 @@ Dos archivos se sirven junto al shell y se pueden reemplazar sin recompilar nada
 
 Las dos APIs deben tener el origen del shell en `ALLOWED_ORIGINS` (`.env`, con
 `http://localhost:4200` en `.env.example`); si no, el navegador bloquea las peticiones y la conexión en
-vivo. Los remotos no hacen falta: su código corre dentro de la página del shell.
+vivo. Los remotos no hacen falta: su código corre dentro de la página del shell. Solo
+para abrir el catálogo sin el shell hay que agregar `http://localhost:4201`.
 
 ## Reglas
 

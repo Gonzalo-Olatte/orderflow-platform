@@ -1,0 +1,61 @@
+<h2>Filtros</h2>
+<fieldset>
+  <legend>Disponibilidad</legend>
+  @for (option of availabilities(); track option.id) {
+    <label>
+      <input
+        type="radio"
+        name="availability"
+        [checked]="filters().availability === option.id"
+        (change)="set({ availability: option.id })"
+      />
+      {{ option.label }} <span class="muted small">{{ option.count }}</span>
+    </label>
+  }
+</fieldset>
+@for (facet of facets(); track facet.id) {
+  <fieldset>
+    <legend>{{ facet.label }}</legend>
+    @for (option of facet.options; track option.name) {
+      <label>
+        <input
+          type="checkbox"
+          [checked]="filters()[facet.id].includes(option.name)"
+          (change)="toggle(facet.id, option.name)"
+        />
+        {{ option.name }} <span class="muted small">{{ option.count }}</span>
+      </label>
+    }
+  </fieldset>
+}
+<fieldset>
+  <legend>Precio</legend>
+  <div class="range">
+    <input
+      #min
+      type="text"
+      inputmode="decimal"
+      autocomplete="off"
+      placeholder="Desde"
+      aria-label="Precio desde"
+      [value]="filters().minPrice.text"
+      [attr.aria-invalid]="
+        filters().minPrice.text.trim() !== '' && filters().minPrice.amount === null
+      "
+      (input)="set({ minPrice: price(min.value) })"
+    />
+    <input
+      #max
+      type="text"
+      inputmode="decimal"
+      autocomplete="off"
+      placeholder="Hasta"
+      aria-label="Precio hasta"
+      [value]="filters().maxPrice.text"
+      [attr.aria-invalid]="
+        filters().maxPrice.text.trim() !== '' && filters().maxPrice.amount === null
+      "
+      (input)="set({ maxPrice: price(max.value) })"
+    />
+  </div>
+</fieldset>

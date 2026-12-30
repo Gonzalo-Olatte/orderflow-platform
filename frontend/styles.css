@@ -153,6 +153,16 @@ button:disabled {
   background: var(--card);
 }
 
+/* Solo para lectores de pantalla. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Línea de corte: separa el talón, lo que se arranca de la guía. */
 .cut {
   border-top: 3px dashed var(--track);

@@ -73,6 +73,42 @@ small {
   font-weight: 400;
 }
 
+form {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 640px;
+  margin-right: auto;
+  padding: 0 14px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--muted);
+}
+
+form:focus-within {
+  outline: 3px solid var(--on-field);
+  outline-offset: 2px;
+}
+
+form input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+form input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 .tool {
   position: relative;
   display: flex;
@@ -236,6 +272,23 @@ main {
 @keyframes appear {
   from {
     visibility: hidden;
+  }
+}
+
+/* La búsqueda pasa a su propia línea. */
+@media (width < 900px) {
+  .bar {
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    flex: 1;
+  }
+
+  form {
+    flex: 1 0 100%;
+    order: 1;
+    max-width: none;
   }
 }
 

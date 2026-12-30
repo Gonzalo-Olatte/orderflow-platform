@@ -1,4 +1,4 @@
-import { DOCUMENT, inject, Injectable, signal } from '@angular/core';
+import { computed, DOCUMENT, inject, Injectable, signal } from '@angular/core';
 import { catchError, firstValueFrom, of } from 'rxjs';
 import type { BrandOut } from './generated/audit/models';
 import { AuditClient } from './generated/audit/services';
@@ -20,6 +20,11 @@ export class Store {
   /** `null` hasta leerla, o si la API no respondió: el panel sigue con los colores de OrderFlow. */
   readonly brand = this.currentBrand.asReadonly();
   readonly tenant = this.currentTenant.asReadonly();
+
+  /** Con cuántas unidades o menos un producto tiene "pocas unidades". */
+  readonly lowStock = computed(() => this.tenant()?.policies.low_stock_threshold ?? 5);
+
+  private readonly locale = computed(() => this.tenant()?.policies.locale ?? 'es-CL');
 
   async load(): Promise<void> {
     const tenant_id = DEFAULT_TENANT;
@@ -45,14 +50,31 @@ export class Store {
     style.setProperty('--on-brand', brand.colors.on_primary);
   }
 
+  /** Monto con el formato de la tienda, por ejemplo $10.000. */
+  money(amount: string, currency: string): string {
+    return new Intl.NumberFormat(this.locale(), {
+      style: 'currency',
+      currency,
+    }).format(Number(amount));
+  }
+
+  /**
+   * El monto que alguien escribió con el formato de la tienda: en es-CL, 89.990 es ochenta y nueve
+   * mil. `null` si está vacío o no es un número.
+   */
+  amount(text: string): number | null {
+    const decimal = new Intl.NumberFormat(this.locale()).format(0.5).replace(/\d/g, '');
+    const plain = text.replace(/[\s\p{Sc}.,'’]/gu, (mark) => (mark === decimal ? '.' : ''));
+    return /^(\d+\.?\d*|\.\d+)$/.test(plain) ? Number(plain) : null;
+  }
+
   /** Hora de un instante UTC en la zona de la tienda, por ejemplo 16:05. */
   time(instant: string): string {
-    const policies = this.tenant()?.policies;
-    return new Intl.DateTimeFormat(policies?.locale ?? 'es-CL', {
+    return new Intl.DateTimeFormat(this.locale(), {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-      timeZone: policies?.timezone ?? 'America/Santiago',
+      timeZone: this.tenant()?.policies.timezone ?? 'America/Santiago',
     }).format(new Date(instant));
   }
 }

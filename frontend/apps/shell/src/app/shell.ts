@@ -1,5 +1,12 @@
 import { Component, computed, DOCUMENT, effect, inject, signal } from '@angular/core';
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import {
+  ActivatedRoute,
+  Router,
+  RouterLink,
+  RouterLinkActive,
+  RouterOutlet,
+} from '@angular/router';
 import { Permission, Permissions, Store } from '@orderflow/api';
 import { Live, LIVE_STATE_LABELS } from '@orderflow/live';
 import { Icon, Scheme, SchemeSwitch, ToastOutlet } from '@orderflow/ui';
@@ -23,6 +30,9 @@ export class Shell {
   protected readonly live = inject(Live);
   protected readonly permissions = inject(Permissions);
 
+  private readonly params = toSignal(inject(ActivatedRoute).queryParamMap);
+  /** Lo que busca el catálogo; está en la dirección para poder compartirlo y volver atrás. */
+  protected readonly query = computed(() => this.params()?.get('q') ?? '');
   protected readonly menu = signal(false);
   protected readonly loading = computed(() => this.router.currentNavigation() !== null);
   protected readonly links = computed(() =>
@@ -52,6 +62,20 @@ export class Shell {
     this.menu.set(false);
     const account = (event.target as Element).closest('.account');
     (account?.firstElementChild as HTMLElement | undefined)?.focus();
+  }
+
+  protected search(event: Event, text: string): void {
+    event.preventDefault();
+    this.find(text.trim());
+  }
+
+  /** Borrar el texto quita la búsqueda sin tener que enviarla. */
+  protected erase(text: string): void {
+    if (text === '' && this.query() !== '') this.find('');
+  }
+
+  private find(text: string): void {
+    void this.router.navigate(['/catalogo'], { queryParams: text ? { q: text } : {} });
   }
 
   protected closeMenu(event: Event): void {

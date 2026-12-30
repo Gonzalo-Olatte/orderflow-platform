@@ -19,6 +19,27 @@ describe('StateMessage', () => {
     expect(element.querySelector('button')).toBeNull();
   });
 
+  it('la ilustración es un adorno: si no carga, desaparece, y otra se vuelve a intentar', () => {
+    const fixture = TestBed.createComponent(StateMessage);
+    fixture.componentRef.setInput('heading', 'Carrito');
+    fixture.componentRef.setInput('message', 'Tu carrito está vacío');
+    const element = fixture.nativeElement as HTMLElement;
+    const show = (image: string) => {
+      fixture.componentRef.setInput('image', image);
+      fixture.detectChanges();
+      return element.querySelector('img');
+    };
+
+    const image = show('/vacio.svg');
+    expect(image?.getAttribute('src')).toBe('/vacio.svg');
+    expect(image?.alt).toBe('');
+    image?.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(element.querySelector('img')).toBeNull();
+
+    expect(show('/otra.svg')?.getAttribute('src')).toBe('/otra.svg');
+  });
+
   it('avisa cuando se pulsa la acción', () => {
     const { component, element } = render('Reintentar');
     const pressed = vi.fn();

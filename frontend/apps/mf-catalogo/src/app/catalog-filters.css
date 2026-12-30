@@ -1,0 +1,92 @@
+:host {
+  position: sticky;
+  order: 1;
+  top: 146px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: calc(100vh - 166px);
+  padding: 18px;
+  overflow: auto;
+  border: 2px solid var(--line);
+}
+
+h2 {
+  font-family: var(--display);
+  font-size: 28px;
+  line-height: 1;
+}
+
+fieldset {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0 -18px;
+  padding: 12px 18px 0;
+  border: 0;
+  border-top: 3px dashed var(--track);
+}
+
+legend {
+  float: left;
+  padding: 0;
+  font-weight: 700;
+}
+
+label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+label input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+label span {
+  margin-left: auto;
+}
+
+.range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.range input {
+  min-width: 0;
+  height: 44px;
+  padding: 0 10px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--text);
+}
+
+/* En ventanas angostas se abren con un botón, sobre los productos. */
+@media (width < 1100px) {
+  :host {
+    position: static;
+    order: 0;
+    display: none;
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+    gap: 14px 36px;
+    max-height: none;
+  }
+
+  :host(.open) {
+    display: grid;
+  }
+
+  h2 {
+    grid-column: 1 / -1;
+  }
+}
