@@ -10,6 +10,7 @@ import {
 import { Dialog, Toasts } from '@orderflow/ui';
 import { firstValueFrom } from 'rxjs';
 import { OrderData, Problem } from './order-data';
+import { shortNumber } from './order-view';
 
 /**
  * La pasarela simulada: crea la transacción, envía la elección del cliente y la confirma. "Reintentar" usa
@@ -20,6 +21,7 @@ import { OrderData, Problem } from './order-data';
   imports: [Dialog],
   template: `
     <of-dialog heading="Pasarela de pago de prueba" (closed)="closed.emit()">
+      <span class="muted small">Orden {{ number(order()) }}</span>
       @if (transaction(); as transaction) {
         <p>
           Monto a pagar
@@ -76,6 +78,7 @@ export class PaymentDialog implements OnInit {
   private readonly toasts = inject(Toasts);
   protected readonly store = inject(Store);
   protected readonly data = inject(OrderData);
+  protected readonly number = shortNumber;
   private open = true;
 
   readonly order = input.required<OrderOut>();

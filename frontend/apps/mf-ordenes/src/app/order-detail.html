@@ -72,7 +72,7 @@
         <b class="tone">{{ note(order, store) }}</b>
         @if (data.secondsLeft(); as left) {
           <span class="small" aria-hidden="true">Quedan {{ remaining(left) }}</span>
-        } @else if (data.secondsLeft() === 0 && !order.payment_in_progress) {
+        } @else if (data.secondsLeft() === 0) {
           <span class="small">Venciendo…</span>
         }
       </span>
@@ -99,7 +99,8 @@
         <button
           type="button"
           [class.primary]="$first && action !== 'cancel' && action !== 'retract'"
-          (click)="dialog.set(action)"
+          [attr.aria-disabled]="data.busy()"
+          (click)="start(action)"
         >
           {{ labels[action].label }}
         </button>

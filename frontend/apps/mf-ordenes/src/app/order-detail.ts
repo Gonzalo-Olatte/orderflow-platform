@@ -98,19 +98,18 @@ export class OrderDetail implements OnInit {
       if (wasOpen && !open) this.keepFocus();
       wasOpen = open;
     });
+    effect(() => {
+      if (this.chosen()) this.approach();
+    });
   }
 
   ngOnInit(): void {
     this.data.start(this.orderId(), this.known());
-    if (!this.chosen()) return;
-    // En una ventana angosta el detalle queda sobre la lista: si su título no se ve, se acerca.
-    afterNextRender(
-      () => {
-        const host = this.host.nativeElement;
-        (host.querySelector('h2') ?? host).scrollIntoView({ block: 'nearest' });
-      },
-      { injector: this.injector },
-    );
+  }
+
+  /** De a una: con otra acción en camino, sus resultados se cruzarían. */
+  protected start(action: Action): void {
+    if (!this.data.busy()) this.dialog.set(action);
   }
 
   protected async copy(text: string, what: string): Promise<void> {
@@ -121,6 +120,17 @@ export class OrderDetail implements OnInit {
       // El navegador solo permite copiar en HTTPS o localhost, y con permiso.
       this.toasts.show('Tu navegador no permite copiar. Selecciona el texto');
     }
+  }
+
+  /** En una ventana angosta el detalle queda sobre la lista: si su título no se ve, se acerca. */
+  private approach(): void {
+    afterNextRender(
+      () => {
+        const host = this.host.nativeElement;
+        (host.querySelector('h2') ?? host).scrollIntoView({ block: 'nearest' });
+      },
+      { injector: this.injector },
+    );
   }
 
   /** El botón que abrió el diálogo puede ya no estar: el foco pasa al número de la orden. */

@@ -18,7 +18,7 @@ const LINKS: readonly { path: string; label: string; any: readonly Permission[] 
 ];
 
 /** Un número de orden completo, con guiones o sin ellos. */
-const ORDER_NUMBER = /^[\da-f]{8}(-?[\da-f]{4}){3}-?[\da-f]{12}$/i;
+const ORDER_NUMBER = /^([\da-f]{8})-?([\da-f]{4})-?([\da-f]{4})-?([\da-f]{4})-?([\da-f]{12})$/;
 
 @Component({
   selector: 'of-root',
@@ -72,7 +72,9 @@ export class Shell {
   protected search(event: Event, text: string): void {
     event.preventDefault();
     const wanted = text.trim();
-    if (ORDER_NUMBER.test(wanted)) void this.router.navigate(['/ordenes', wanted]);
+    const number = ORDER_NUMBER.exec(wanted.toLowerCase())?.slice(1).join('-');
+    const seesOrders = this.links().some(({ path }) => path === '/ordenes');
+    if (number && seesOrders) void this.router.navigate(['/ordenes', number]);
     else this.find(wanted);
   }
 

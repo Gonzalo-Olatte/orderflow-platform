@@ -3,7 +3,7 @@ import { OrderOut, OrdersClient, Permissions, Store } from '@orderflow/api';
 import { Dialog, Toasts } from '@orderflow/ui';
 import { firstValueFrom, Observable } from 'rxjs';
 import { OrderData } from './order-data';
-import { Action, ACTIONS, backInStock, statusView, unitsOf } from './order-view';
+import { Action, ACTIONS, backInStock, shortNumber, statusView, unitsOf } from './order-view';
 
 /** Lo que confirma este diálogo: todo menos el pago. */
 export type Confirmation = Exclude<Action, 'pay'>;
@@ -24,6 +24,7 @@ const SUBMIT: Readonly<Record<Confirmation, string>> = {
   imports: [Dialog],
   template: `
     <of-dialog [heading]="heading()" (closed)="closed.emit()">
+      <span class="muted small">Orden {{ number(order()) }}</span>
       <form (submit)="confirm($event)">
         @switch (action()) {
           @case ('cancel') {
@@ -69,7 +70,7 @@ const SUBMIT: Readonly<Record<Confirmation, string>> = {
             </label>
           }
           @case ('deliver') {
-            <p>Desde hoy corre el plazo de retracto del cliente.</p>
+            <p>El plazo de retracto del cliente corre desde mañana.</p>
           }
           @case ('fail') {
             <p>Úsalo solo si el courier ya no hará más intentos.</p>
@@ -143,6 +144,7 @@ export class OrderDialog {
   readonly action = input.required<Confirmation>();
   readonly closed = output();
 
+  protected readonly number = shortNumber;
   protected readonly heading = computed(() => ACTIONS[this.action()].label);
   protected readonly submit = computed(() => SUBMIT[this.action()]);
   protected readonly units = computed(() => unitsOf(this.order()));

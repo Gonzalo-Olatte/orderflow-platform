@@ -6,7 +6,8 @@ import { OrderOut, Permission, Permissions, provideApi, Store } from '@orderflow
 import { EventUpdate, Live } from '@orderflow/live';
 import { Toasts } from '@orderflow/ui';
 import { Subject } from 'rxjs';
-import { FOLLOW_AGAIN_MS, POLL_MS } from './order-data';
+import { POLL_MS } from './order-data';
+import { ACTIONS } from './order-view';
 import { routes } from './routes';
 
 /** 12:00 en Chile. */
@@ -64,6 +65,12 @@ const CANCELLED: Partial<OrderOut> = {
   seconds_left: null,
 };
 
+const FAILED: Partial<OrderOut> = {
+  ...SENT,
+  status: 'DELIVERY_FAILED',
+  delivery_failure_reason: 'REFUSED',
+};
+
 let showModal: PropertyDescriptor | undefined;
 const scrollIntoView = vi.fn();
 
@@ -98,6 +105,8 @@ afterEach(() => {
 interface Options {
   readonly url?: string;
   readonly without?: readonly Permission[];
+  /** Los únicos permisos que tiene, en vez de todos. */
+  readonly only?: readonly Permission[];
 }
 
 interface Failure {
@@ -106,7 +115,7 @@ interface Failure {
   readonly detail?: string;
 }
 
-async function setup({ url = '/ordenes', without = [] }: Options = {}) {
+async function setup({ url = '/ordenes', without = [], only }: Options = {}) {
   const channels: Subject<EventUpdate>[] = [];
   const follow = vi.fn((_id: string) => {
     const channel = new Subject<EventUpdate>();
@@ -124,8 +133,8 @@ async function setup({ url = '/ordenes', without = [] }: Options = {}) {
       { provide: Live, useValue: { order: follow } },
     ],
   });
-  vi.spyOn(TestBed.inject(Permissions), 'can').mockImplementation(
-    (permission) => !without.includes(permission),
+  vi.spyOn(TestBed.inject(Permissions), 'can').mockImplementation((permission) =>
+    only ? only.includes(permission) : !without.includes(permission),
   );
   const http = TestBed.inject(HttpTestingController);
   const harness = await RouterTestingHarness.create();
@@ -353,6 +362,77 @@ describe('lista de órdenes', () => {
     expect(page.text('.pages [role=status]')).toBe('Página 2');
   });
 
+  it('si falla la lista, la orden elegida se puede ver y pagar igual', async () => {
+    const page = await setup({ url: `/ordenes/${idOf(1)}` });
+    await page.read(order(1));
+    await page.click('Pagar');
+    await page.fail('GET', ORDERS, { status: 0 });
+
+    expect(page.text('.notices span')).toBe(
+      'No pudimos leer las demás órdenes. No hay conexión con el servidor',
+    );
+    expect(page.element.querySelector('.list .skeleton')).toBeNull();
+    expect(page.text('#order-number')).toBe('11111111');
+    expect(page.element.querySelector('dialog')).not.toBeNull();
+  });
+
+  it('un cambio durante la lectura de la lista no se pierde', async () => {
+    const page = await setup();
+    await page.show(order(1));
+    await page.click('Actualizar');
+    await page.live({ type: 'event' });
+    await page.read(order(1, CANCELLED));
+    await page.list([order(1)]);
+    expect(page.texts('.order of-badge')).toEqual(['Cancelada']);
+
+    await page.click('Actualizar');
+    await page.list([order(1, PAID)]);
+    expect(page.texts('.order of-badge')).toEqual(['Pagada, por despachar']);
+  });
+
+  it('al actualizar no cambia de orden mientras siga en la página', async () => {
+    const page = await setup();
+    await page.show(order(1));
+    await page.click('Cancelar');
+    await page.click('Actualizar');
+    await page.list([order(2), order(1)]);
+    expect(page.text('#order-number')).toBe('11111111');
+    expect(page.text('dialog .small')).toBe('Orden 11111111');
+
+    await page.click('Actualizar');
+    await page.list([order(2)]);
+    expect(page.text('#order-number')).toBe('22222222');
+  });
+
+  it('entre un filtro y otro no dice que no hay órdenes ni cambia de página', async () => {
+    const page = await setup({ url: '/ordenes?estado=CANCELLED' });
+    await page.list([], '?status=CANCELLED');
+    await page.click('Todas');
+    expect(page.element.querySelector('.empty')).toBeNull();
+    expect(page.element.querySelector('.list .skeleton')).not.toBeNull();
+    await page.fail('GET', ORDERS, { status: 500 });
+    expect(page.element.querySelector('.list .skeleton, .empty')).toBeNull();
+
+    await page.click('Reintentar');
+    await page.list([order(1)], '', 'c1');
+    await page.click('Cancelada');
+    await page.fail('GET', `${ORDERS}?status=CANCELLED`, { status: 500 });
+    expect(page.button('Siguiente').getAttribute('aria-disabled')).toBe('true');
+    await page.click('Siguiente');
+    expect(page.pending('GET', `${ORDERS}?status=CANCELLED&after=c1`)).toEqual([]);
+  });
+
+  it('elegir la orden que ya se mostraba también la acerca', async () => {
+    const page = await setup();
+    await page.show(order(1));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    page.element.querySelector<HTMLElement>('.order')?.click();
+    await page.settle();
+
+    expect(page.url()).toBe(`/ordenes/${idOf(1)}`);
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  });
+
   it('usa las ilustraciones de la tienda', async () => {
     const page = await setup();
     void TestBed.inject(Store).load();
@@ -412,13 +492,27 @@ describe('detalle de la orden', () => {
     expect(page.actions()).toEqual([...actions, 'Ver auditoría']);
   });
 
-  it('sin permisos no ofrece acciones', async () => {
-    const page = await setup({
-      without: ['orders:pay_own', 'orders:cancel', 'orders:cancel_own', 'orders:read_timeline'],
-    });
-    await page.show(order(1));
+  it.each<[string, Permission, Partial<OrderOut>]>([
+    ['Pagar', 'orders:pay_own', {}],
+    ['Cancelar', 'orders:cancel', PAID],
+    ['Cancelar', 'orders:cancel_own', PAID],
+    ['Despachar', 'orders:dispatch', PAID],
+    ['Marcar entregada', 'orders:deliver', SENT],
+    ['Registrar entrega fallida', 'orders:fail_delivery', SENT],
+    ['Registrar pérdida', 'orders:fail_delivery', FAILED],
+    ['Recibir devolución', 'orders:receive_return', FAILED],
+    ['Retracto', 'orders:retract_own', DELIVERED],
+    ['Ver auditoría', 'orders:read_timeline', CANCELLED],
+  ])('%s: basta %s, y sin permiso no aparece', async (label, permission, change) => {
+    const allowed = await setup({ only: [permission] });
+    await allowed.show(order(1, change));
+    expect(allowed.actions()).toEqual([label]);
+    TestBed.resetTestingModule();
 
-    expect(page.actions()).toEqual([]);
+    const same = Object.values(ACTIONS).find((action) => action.label === label)?.any;
+    const denied = await setup({ without: same ?? [permission] });
+    await denied.show(order(1, change));
+    expect(denied.actions()).not.toContain(label);
   });
 
   it('cuenta lo que queda para pagar y al vencer vuelve a leer', async () => {
@@ -445,9 +539,10 @@ describe('detalle de la orden', () => {
 
   it('mientras se confirma un pago relee la orden cada pocos segundos', async () => {
     const page = await setup();
-    await page.show(order(1, { payment_in_progress: true, seconds_left: 0 }));
+    await page.show(order(1, { payment_in_progress: true, seconds_left: 50 }));
     expect(page.text('.stamp')).toBe('Confirmando pago');
     expect(page.element.querySelector('.sum .small')).toBeNull();
+    expect(page.text('[aria-live=polite]')).toBe('');
 
     await page.settle(POLL_MS);
     // Con una lectura en curso no pide otra.
@@ -486,21 +581,13 @@ describe('detalle de la orden', () => {
     expect(page.toasts()).toEqual(['Orden 11111111: En despacho']);
   });
 
-  it('si el servidor aún no conoce la orden insiste, y después deja volver a conectar', async () => {
+  it('si los cambios no llegan en vivo lo dice y deja volver a conectar', async () => {
     const page = await setup();
     await page.show(order(1));
-    const unavailable = { type: 'unavailable', code: 'order_not_found' };
-
-    for (const [index, wait] of FOLLOW_AGAIN_MS.entries()) {
-      await page.live(unavailable);
-      await page.settle(wait);
-      expect(page.follow).toHaveBeenCalledTimes(index + 2);
-    }
-    expect(page.find('Volver a conectar')).toBeUndefined();
-    await page.live(unavailable);
+    await page.live({ type: 'unavailable', code: 'order_not_found' });
     await page.click('Volver a conectar');
 
-    expect(page.follow).toHaveBeenCalledTimes(FOLLOW_AGAIN_MS.length + 2);
+    expect(page.follow).toHaveBeenCalledTimes(2);
     expect(page.find('Volver a conectar')).toBeUndefined();
     await page.live({ type: 'reload' });
     await page.read(order(1));
@@ -551,11 +638,6 @@ describe('detalle de la orden', () => {
 });
 
 describe('acciones', () => {
-  const FAILED: Partial<OrderOut> = {
-    ...SENT,
-    status: 'DELIVERY_FAILED',
-    delivery_failure_reason: 'REFUSED',
-  };
   const LOST = { ...FAILED, delivery_failure_reason: 'LOST' };
   const RETURNED = { ...FAILED, status: 'RETURNED' };
 
@@ -581,7 +663,7 @@ describe('acciones', () => {
     [
       'Marcar entregada',
       SENT,
-      'Desde hoy corre el plazo de retracto del cliente.',
+      'El plazo de retracto del cliente corre desde mañana.',
       'deliver',
       null,
       DELIVERED,
@@ -759,10 +841,7 @@ describe('acciones', () => {
       { status: 422, error: 'InvalidRequestError', detail: 'interno' },
       'Revisa los datos ingresados',
     ],
-    [
-      { status: 422, error: 'InvalidDispatchError', detail: 'Falta el courier' },
-      'Falta el courier',
-    ],
+    [{ status: 422, error: 'InvalidOrderError', detail: 'Falta el courier' }, 'Falta el courier'],
     [{ status: 422 }, 'No pudimos completar la operación. Intenta de nuevo en unos segundos.'],
   ])('un error deja el diálogo abierto y lo explica: %j', async (failure, message) => {
     const page = await setup();
@@ -820,6 +899,8 @@ describe('pago', () => {
     expires_at: '',
   };
   const REJECTED: Partial<OrderOut> = { ...CANCELLED, cancel_reason: 'PAYMENT_REJECTED' };
+  const UNKNOWN =
+    'No sabemos si el pago anterior se completó. Revisa la orden antes de volver a pagar';
   const NOT_ANYMORE = { status: 409, error: 'InvalidOrderTransitionError' };
 
   async function open() {
@@ -858,7 +939,7 @@ describe('pago', () => {
 
   it('"Reintentar" repite el mismo paso, con la misma transacción', async () => {
     const page = await open();
-    await page.fail('POST', START, { status: 502, error: 'PaymentGatewayUnavailableError' });
+    await page.fail('POST', START, { status: 503, error: 'PaymentGatewayUnavailableError' });
     expect(page.text('dialog [role=alert]')).toBe(
       'La pasarela no responde. Intenta de nuevo en unos segundos',
     );
@@ -882,7 +963,7 @@ describe('pago', () => {
     const page = await begun();
     await page.click('Aprobar pago');
     await page.reply('POST', ANSWER, {});
-    await page.fail('POST', CONFIRM, { status: 409, error: 'PaymentMismatchError' });
+    await page.fail('POST', CONFIRM, { status: 502, error: 'PaymentMismatchError' });
 
     expect(page.text('dialog [role=alert]')).toContain('no vuelvas a pagar');
     expect(page.find('Reintentar')).toBeUndefined();
@@ -892,11 +973,18 @@ describe('pago', () => {
     [
       'venció',
       { ...CANCELLED, cancel_reason: 'PAYMENT_EXPIRED' },
-      'Se acabó el tiempo para pagar.',
+      'Se acabó el tiempo para pagar. No se te cobró nada',
     ],
-    ['está por vencer', { seconds_left: 0 }, 'Se acabó el tiempo para pagar.'],
-    ['la cancelaron', CANCELLED, 'La orden ya no se puede pagar.'],
-    ['no se sabe', null, 'La orden ya no se puede pagar.'],
+    ['está por vencer', { seconds_left: 0 }, 'Se acabó el tiempo para pagar. No se te cobró nada'],
+    ['la cancelaron', CANCELLED, 'La orden ya no se puede pagar. No se te cobró nada'],
+    ['ya se pagó', PAID, 'Esta orden ya tenía un pago registrado'],
+    [
+      'se pagó y se canceló',
+      { ...CANCELLED, payment_ref: 'WP-1' },
+      'Esta orden ya tenía un pago registrado',
+    ],
+    ['otro pago está en curso', { payment_in_progress: true }, UNKNOWN],
+    ['no se sabe', null, UNKNOWN],
   ])('si ya no se puede pagar dice por qué: %s', async (_, now, message) => {
     const page = await open();
     await page.fail('POST', START, NOT_ANYMORE);
@@ -904,7 +992,17 @@ describe('pago', () => {
     else await page.fail('GET', `${ORDERS}/${idOf(1)}`, { status: 0 });
 
     expect(page.element.querySelector('dialog')).toBeNull();
-    expect(page.toasts()).toEqual([`${message} No se te cobró nada`]);
+    expect(page.toasts()).toEqual([message]);
+  });
+
+  it('con un pago en camino no se abre otra acción', async () => {
+    const page = await begun();
+    await page.click('Aprobar pago');
+    await page.click('Volver');
+    expect(page.button('Pagar').getAttribute('aria-disabled')).toBe('true');
+    await page.click('Pagar');
+    expect(page.element.querySelector('dialog')).toBeNull();
+    expect(page.pending('POST', START)).toEqual([]);
   });
 
   it('si se cierra antes de elegir, un problema no interrumpe', async () => {

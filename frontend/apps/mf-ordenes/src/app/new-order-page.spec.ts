@@ -16,7 +16,11 @@ function product(sku: string, name: string, price: string, available: number): P
 const TENT = product('CAR', 'Carpa', '100000.00', 5);
 const MUG = product('TAZ', 'Tazón', '10000.00', 1);
 const HAT = product('GOR', 'Gorro', '5000.00', 0);
-const ORDER = { order_id: 'o-1', pay_until: '2026-12-30T15:20:00Z' } as OrderOut;
+const ORDER = {
+  order_id: 'o-1',
+  status: 'PENDING_PAYMENT',
+  pay_until: '2026-12-30T15:20:00Z',
+} as OrderOut;
 
 @Component({ template: 'Detalle' })
 class Detail {}
@@ -152,6 +156,19 @@ it('arma la orden, la crea y avisa hasta cuándo pagarla', async () => {
 
   expect(page.toasts()).toEqual(['Orden creada. Págala antes de las 12:20']);
   expect(TestBed.inject(Router).url).toBe('/ordenes/o-1');
+});
+
+it('si la orden ya estaba creada y cambió, no pide pagarla', async () => {
+  const page = await setup();
+  await page.load();
+  await page.click('Agregar Carpa');
+  await page.click('Crear orden');
+  page.http
+    .expectOne(ORDERS)
+    .flush({ ...ORDER, status: 'CANCELLED' }, { status: 201, statusText: 'Created' });
+  await page.settle();
+
+  expect(page.toasts()).toEqual(['La orden ya estaba creada: Cancelada']);
 });
 
 it.each(['', '0', '1.5'])('con la cantidad "%s" no se puede crear', async (quantity) => {

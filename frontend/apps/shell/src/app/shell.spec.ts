@@ -290,10 +290,17 @@ describe('barra superior', () => {
     expect(input.value).toBe('');
   });
 
-  it.each(['7f3a1b2c-0000-4000-8000-00000000000A', '7f3a1b2c0000400080000000000000Aa'])(
-    'buscar el número de orden %s la abre',
-    async (number) => {
+  it.each([
+    ['7F3a1b2c-0000-4000-8000-0000000000aA', true, '/ordenes/7f3a1b2c-0000-4000-8000-0000000000aa'],
+    ['7f3a1b2c0000400080000000000000Aa', true, '/ordenes/7f3a1b2c-0000-4000-8000-0000000000aa'],
+    ['7f3a1b2c0000400080000000000000aa', false, '/catalogo?q=7f3a1b2c0000400080000000000000aa'],
+  ])(
+    'buscar el número de orden %s la abre si puede ver órdenes: %s',
+    async (number, allowed, url) => {
       const panel = setup();
+      vi.spyOn(TestBed.inject(Permissions), 'can').mockImplementation(
+        (permission) => allowed || permission === 'catalog:read',
+      );
       await panel.open('/catalogo');
       const input = panel.element.querySelector<HTMLInputElement>('[role="search"] input');
       if (!input) throw new Error('No hay búsqueda');
@@ -301,7 +308,7 @@ describe('barra superior', () => {
       input.value = ` ${number} `;
       input.form?.dispatchEvent(new Event('submit', { cancelable: true }));
       await panel.settle(MANIFEST, () => {
-        expect(TestBed.inject(Router).url).toBe(`/ordenes/${number}`);
+        expect(TestBed.inject(Router).url).toBe(url);
       });
     },
   );

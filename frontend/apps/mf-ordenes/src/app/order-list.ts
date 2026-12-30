@@ -23,6 +23,10 @@ export class OrderList {
   private readonly client = inject(OrdersClient);
   private readonly reads = new Subject<Query>();
   private query: Query = { statuses: [], path: [] };
+  /** La lectura que está a la vista. */
+  private shown: Query | null = null;
+  /** Lo que cambió durante la lectura en curso, que pudo empezar antes del cambio. */
+  private readonly changed = new Map<string, OrderOut>();
 
   private readonly page = signal<OrderPageOut | null>(null);
   private readonly currentPath = signal<readonly string[]>([]);
@@ -36,7 +40,9 @@ export class OrderList {
   readonly hasNext = computed(() => (this.page()?.next_after ?? null) !== null);
   readonly failure = this.currentFailure.asReadonly();
   readonly loading = this.reading.asReadonly();
-  /** La primera orden de la página al leerla: es la que se muestra si no se eligió otra. */
+  /** Pasar de página parte de la que está a la vista: hay que esperar a que sea la pedida. */
+  readonly settled = computed(() => !this.loading() && this.failure() === null);
+  /** La orden que se muestra si no se eligió otra: la primera, y la misma al volver a leer la página. */
   readonly first = this.firstOrder.asReadonly();
 
   constructor() {
@@ -61,9 +67,16 @@ export class OrderList {
       )
       .subscribe((page) => {
         this.reading.set(false);
-        this.page.set(page);
+        const orders = page.orders.map((order) => this.changed.get(order.order_id) ?? order);
+        this.page.set({ ...page, orders });
         this.currentPath.set(this.query.path);
-        this.firstOrder.set(page.orders[0]?.order_id ?? null);
+        const again = this.shown === this.query;
+        this.shown = this.query;
+        this.firstOrder.update((current) =>
+          again && orders.some(({ order_id }) => order_id === current)
+            ? current
+            : (orders[0]?.order_id ?? null),
+        );
       });
   }
 
@@ -74,12 +87,11 @@ export class OrderList {
 
   next(): void {
     const after = this.page()?.next_after;
-    if (after && !this.loading())
-      this.read({ ...this.query, path: [...this.currentPath(), after] });
+    if (after && this.settled()) this.read({ ...this.query, path: [...this.currentPath(), after] });
   }
 
   previous(): void {
-    if (this.pageNumber() > 1 && !this.loading())
+    if (this.pageNumber() > 1 && this.settled())
       this.read({ ...this.query, path: this.currentPath().slice(0, -1) });
   }
 
@@ -90,6 +102,7 @@ export class OrderList {
 
   /** Pone al día una orden que cambió. Sigue en la lista aunque ya no pase el filtro, hasta releerla. */
   update(order: OrderOut): void {
+    this.changed.set(order.order_id, order);
     this.page.update(
       (page) =>
         page && {
@@ -101,6 +114,7 @@ export class OrderList {
 
   private read(query: Query): void {
     this.query = query;
+    this.changed.clear();
     this.reading.set(true);
     this.currentFailure.set(null);
     this.reads.next(query);

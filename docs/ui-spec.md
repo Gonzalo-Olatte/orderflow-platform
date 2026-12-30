@@ -290,7 +290,8 @@ modo en la cuenta de cada persona (los dos últimos dependen del inicio de sesi�
 - **Mi cuenta:** "Órdenes activas" y "Órdenes pasadas", que abren la lista con ese filtro y piden
   `orders:read_own`, y "Mis datos", con el modo de pantalla. Editar los datos se suma con el inicio de
   sesión.
-- **Filtros:** a la derecha de la lista; en ventanas angostas se abren con un botón.
+- **Filtros:** en el catálogo, a la derecha de la lista; en ventanas angostas se abren con un botón. En
+  órdenes son pocos y van sobre la lista, siempre a la vista.
 - **Indicadores** arriba de cada lista: el catálogo muestra unidades libres, apartadas,
   productos con pocas unidades y sin stock.
 - **Contenido:** ancho máximo 1480 px; en pantallas de menos de 760 px las tablas pasan a tarjetas
@@ -507,7 +508,8 @@ Toda la vista, con "Agregar" y "Crear orden", pide `orders:create_own`.
   ("Stock insuficiente para MUG-002: pedido 3, disponible 1") y el panel vuelve a leer
   `GET /products/{sku}` de cada línea para marcar en rojo las que no alcanzan y ofrecer "Usar N" con el
   disponible actual. El panel no interpreta el texto de `detail`.
-- Éxito (201): navega al detalle con el toast "Orden creada. Págala antes de las 18:40".
+- Éxito (201): navega al detalle con el toast "Orden creada. Págala antes de las 18:40". Si un reintento tardío
+  devuelve una orden que ya cambió, el toast dice "La orden ya estaba creada: Cancelada".
 
 ### 5.5 Órdenes: detalle (`/ordenes/:id`)
 
@@ -582,8 +584,12 @@ Toda la vista, con "Agregar" y "Crear orden", pide `orders:create_own`.
   de pago) actualiza la cabecera y las acciones sin recargar y muestra un toast.
 - **409 `InvalidOrderTransitionError`** (otra pestaña ya la canceló): toast "La orden cambió
   mientras la veías" y recarga del detalle.
-  Si pasó al pagar, no se cobró nada: "Se acabó el tiempo para pagar. No se te cobró nada" cuando el
-  plazo terminó y "La orden ya no se puede pagar. No se te cobró nada" en los demás casos.
+  Si pasó al pagar, el panel relee la orden y dice por qué:
+  - El plazo terminó: "Se acabó el tiempo para pagar. No se te cobró nada".
+  - Tiene `payment_ref`: "Esta orden ya tenía un pago registrado".
+  - No se pudo releer, u otro pago está en curso: "No sabemos si el pago anterior se completó. Revisa la
+    orden antes de volver a pagar".
+  - Los demás casos: "La orden ya no se puede pagar. No se te cobró nada".
 - **409 `PaymentInProgressError`** (al pagar o cancelar mientras otro pago de la orden espera la
   respuesta de la pasarela): toast "Estamos confirmando un pago de esta orden. Espera unos segundos"
   y recarga del detalle. Mientras tanto la orden no vence.

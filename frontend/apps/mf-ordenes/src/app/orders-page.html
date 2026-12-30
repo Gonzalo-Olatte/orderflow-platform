@@ -1,4 +1,4 @@
-@if (list.orders() === null && list.failure(); as failure) {
+@if (!id() && list.orders() === null && list.failure(); as failure) {
   <of-state-message
     [heading]="heading"
     [message]="failure"
@@ -49,7 +49,14 @@
     <div class="notices" role="alert">
       @if (list.failure(); as failure) {
         <div class="notice bad">
-          <span>No pudimos leer las órdenes: la lista puede ser antigua. {{ failure }}</span>
+          <span
+            >{{
+              list.orders() === null
+                ? 'No pudimos leer las demás órdenes.'
+                : 'No pudimos leer las órdenes: la lista puede ser antigua.'
+            }}
+            {{ failure }}</span
+          >
           <button type="button" (click)="list.reload()">Reintentar</button>
         </div>
       }
@@ -88,8 +95,10 @@
             <b class="amount">{{ store.money(order.total, order.currency) }}</b>
           </a>
         } @empty {
-          @if (list.orders() === null) {
+          @if (list.loading()) {
             <div class="card skeleton" role="status" aria-label="Cargando las órdenes"></div>
+          } @else if (list.failure()) {
+            <!-- El aviso de arriba ya lo dice. -->
           } @else if (filter().length > 0) {
             <p class="card empty">Ninguna orden está en ese estado.</p>
           } @else {
@@ -112,7 +121,7 @@
             <button
               type="button"
               class="outline"
-              [attr.aria-disabled]="list.pageNumber() === 1 || list.loading()"
+              [attr.aria-disabled]="list.pageNumber() === 1 || !list.settled()"
               (click)="list.previous()"
             >
               Anterior
@@ -121,7 +130,7 @@
             <button
               type="button"
               class="outline"
-              [attr.aria-disabled]="!list.hasNext() || list.loading()"
+              [attr.aria-disabled]="!list.hasNext() || !list.settled()"
               (click)="list.next()"
             >
               Siguiente

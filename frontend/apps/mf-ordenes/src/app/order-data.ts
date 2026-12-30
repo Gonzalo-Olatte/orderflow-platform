@@ -12,18 +12,18 @@ import {
   interval,
   Subject,
   switchMap,
-  timer,
 } from 'rxjs';
 import { OrderList } from './order-list';
 import { lastRetractDay, shortNumber, statusView } from './order-view';
 
 /** Cada cuánto se relee una orden que está por cambiar sola: un pago en curso o un plazo cumplido. */
 export const POLL_MS = 5_000;
-/** Una orden recién creada tarda en llegar a audit-catalog: esperas antes de volver a seguirla. */
-export const FOLLOW_AGAIN_MS = [1_000, 2_000, 4_000];
 
 const EXPIRED = 'Se acabó el tiempo para pagar. No se te cobró nada';
 const NOT_PAYABLE = 'La orden ya no se puede pagar. No se te cobró nada';
+const ALREADY_PAID = 'Esta orden ya tenía un pago registrado';
+const UNKNOWN =
+  'No sabemos si el pago anterior se completó. Revisa la orden antes de volver a pagar';
 
 /** Rechazos que cierran el diálogo: la orden cambió y se vuelve a leer. */
 const OUTDATED: Readonly<Record<string, string>> = {
@@ -49,11 +49,9 @@ export class OrderData {
   private readonly store = inject(Store);
   private readonly toasts = inject(Toasts);
   private readonly reads = new Subject<void>();
-  private readonly follows = new Subject<number>();
+  private readonly follows = new Subject<void>();
   private id = '';
   private reading = false;
-  /** Cuántas veces seguidas se volvió a pedir seguir la orden. */
-  private followed = 0;
 
   /** La orden y el momento en que se leyó, con el reloj que no depende de la hora del equipo. */
   private readonly current = signal<{ order: OrderOut; at: number } | null>(null);
@@ -63,11 +61,14 @@ export class OrderData {
   private readonly working = signal(false);
 
   readonly order = computed(() => this.current()?.order ?? null);
-  /** Lo que queda para pagar, contado desde la última lectura; `null` si la orden no espera un pago. */
+  /**
+   * Lo que queda para pagar, contado desde la última lectura; `null` si la orden no espera un pago, o si
+   * uno está en curso: mientras tanto no vence.
+   */
   readonly secondsLeft = computed(() => {
     const current = this.current();
     const left = current?.order.seconds_left ?? null;
-    if (current === null || left === null) return null;
+    if (current === null || left === null || current.order.payment_in_progress) return null;
     return Math.max(0, left - Math.floor((this.now() - current.at) / 1_000));
   });
   readonly failure = this.currentFailure.asReadonly();
@@ -103,20 +104,13 @@ export class OrderData {
 
     this.follows
       .pipe(
-        switchMap((wait) => timer(wait)),
         switchMap(() => this.live.order(this.id)),
         takeUntilDestroyed(),
       )
       .subscribe((update) => {
-        if (update.type !== 'unavailable') {
-          this.followed = 0;
-          this.stoppedLive.set(false);
-          this.load();
-          return;
-        }
-        const wait = FOLLOW_AGAIN_MS[this.followed++];
-        if (wait === undefined) this.stoppedLive.set(true);
-        else this.follows.next(wait);
+        const stopped = update.type === 'unavailable';
+        this.stoppedLive.set(stopped);
+        if (!stopped) this.load();
       });
 
     interval(1_000)
@@ -150,7 +144,7 @@ export class OrderData {
     // Sin su cuenta regresiva: se calculó al leer la lista, hace un rato.
     if (known) this.current.set({ order: { ...known, seconds_left: null }, at: 0 });
     this.load();
-    this.follows.next(0);
+    this.follows.next();
   }
 
   load(): void {
@@ -159,9 +153,8 @@ export class OrderData {
 
   /** Vuelve a pedir los cambios en vivo después de un rechazo. */
   follow(): void {
-    this.followed = 0;
     this.stoppedLive.set(false);
-    this.follows.next(0);
+    this.follows.next();
   }
 
   show(order: OrderOut): void {
@@ -193,13 +186,14 @@ export class OrderData {
     }
   }
 
-  /** Por qué no se cobró, después de un rechazo porque la orden ya no espera su pago. */
+  /** Por qué no se pudo pagar, después de un rechazo porque la orden ya no espera su pago. */
   async whyNotPayable(): Promise<string> {
     const order = await firstValueFrom(
       this.client.getOrder({ order_id: this.id }).pipe(catchError(() => [null])),
     );
-    const expired =
-      order?.status === 'PENDING_PAYMENT' || order?.cancel_reason === 'PAYMENT_EXPIRED';
+    if (order === null || order.payment_in_progress) return UNKNOWN;
+    if (order.payment_ref) return ALREADY_PAID;
+    const expired = order.status === 'PENDING_PAYMENT' || order.cancel_reason === 'PAYMENT_EXPIRED';
     return expired ? EXPIRED : NOT_PAYABLE;
   }
 
