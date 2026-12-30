@@ -15,12 +15,12 @@ import {
   OrderOut,
   Permissions,
   ProductOut,
+  Products,
   Purchases,
   Store,
 } from '@orderflow/api';
-import { BuyButton, ProductPhoto, Toasts } from '@orderflow/ui';
-import { deadline, STATUSES, statusView } from './order-view';
-import { Products } from './products';
+import { BuyButton, ProductPhoto, STATUSES, statusView, Toasts } from '@orderflow/ui';
+import { deadline } from './order-view';
 
 /** Cuántos productos muestra el buscador a la vez. */
 const RESULTS = 6;

@@ -2,7 +2,7 @@ import { computed, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ApiError, generalMessage, OrderOut, OrdersClient, Store } from '@orderflow/api';
 import { Live } from '@orderflow/live';
-import { Toasts } from '@orderflow/ui';
+import { statusView, Toasts } from '@orderflow/ui';
 import {
   catchError,
   EMPTY,
@@ -14,7 +14,7 @@ import {
   switchMap,
 } from 'rxjs';
 import { OrderList } from './order-list';
-import { lastRetractDay, shortNumber, statusView } from './order-view';
+import { lastRetractDay, shortNumber } from './order-view';
 
 /** Cada cuánto se relee una orden que está por cambiar sola: un pago en curso o un plazo cumplido. */
 export const POLL_MS = 5_000;

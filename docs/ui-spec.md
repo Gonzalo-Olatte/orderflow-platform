@@ -606,17 +606,43 @@ Toda la vista, con "Agregar" y "Crear orden", pide `orders:create_own`.
 
 Las dos rutas, con "Ver detalle", piden `orders:read_timeline`.
 
-- `/auditoria` (entrada "Auditoría" de la barra superior) muestra un buscador por número de orden y
-  las últimas órdenes vistas en esta sesión; elegir una navega a `/ordenes/:id/auditoria`.
+- `/auditoria` (entrada "Auditoría" de la barra superior) muestra un buscador por número de orden completo,
+  con guiones o sin ellos, y las 8 órdenes más recientes de la tienda (piden `orders:read` u
+  `orders:read_own`); elegir una navega a `/ordenes/:id/auditoria`. Si el texto no es un número completo, lo
+  dice bajo el campo sin salir de la vista.
 
-- Lista vertical en orden cronológico (por `position`), un evento por nodo: ícono y nombre legible,
-  fecha y hora del tenant, resumen del payload y botón "Ver detalle" que despliega el JSON completo,
-  `event_id` y `correlation_id`.
-- Nombres: `OrderCreated` "Orden creada", `OrderPaid` "Pago aprobado", `OrderDispatched`
-  "Despachada", `OrderDelivered` "Entregada", `OrderRetracted` "Retracto aceptado",
-  `OrderDeliveryFailed` "No se pudo entregar", `OrderReturned` "Devolución recibida",
-  `OrderCancelled` "Cancelada", `RefundRequested` "Reembolso solicitado".
-- **En vivo:** los eventos nuevos se agregan al final con una animación breve, sin recargar.
+- Lista vertical en el orden en que entrega audit-catalog (por `position`), un evento por nodo, en dos capas:
+  - **Para el operador:** ícono, nombre legible, cuánto pasó desde el evento anterior ("5 min después") y
+    una frase con los datos del evento.
+  - **Evento técnico:** debajo, su `event_type` y la fecha y hora con segundos, en la zona del tenant. "Ver
+    detalle" despliega el JSON completo, con `event_id` y `correlation_id`.
+- Nombres y frases:
+
+  | Evento                | Nombre                 | Frase                                                                           |
+  | --------------------- | ---------------------- | ------------------------------------------------------------------------------- |
+  | `OrderCreated`        | "Orden creada"         | "Unidades apartadas: 1 × Botas, 2 × Tazón. Total: $20.000."                     |
+  | `OrderPaid`           | "Pago aprobado"        | "La pasarela confirmó $20.000. Pago {referencia}."                              |
+  | `OrderDispatched`     | "Despachada"           | "Salió de la bodega con {courier}, seguimiento {número}."                       |
+  | `OrderDelivered`      | "Entregada"            | "Plazo de retracto: hasta el 09-01-2027, 23:59."                                |
+  | `OrderRetracted`      | "Retracto aceptado"    | "El cliente debe devolver el producto."                                         |
+  | `OrderDeliveryFailed` | "No se pudo entregar"  | El motivo (§5.5)                                                                |
+  | `OrderReturned`       | "Devolución recibida"  | "3 unidades volvieron al stock: 1 × Botas, 2 × Tazón."                          |
+  | `OrderCancelled`      | "Cancelada"            | El motivo (§5.5) y las unidades que volvieron al stock                          |
+  | `RefundRequested`     | "Reembolso solicitado" | "Hay que devolver $20.000. Motivo: …" (retracto, entrega fallida o cancelación) |
+
+  Un tipo que el panel no conoce se muestra con su `event_type` como nombre, y un evento al que le falta un
+  dato, sin frase: el JSON siempre está.
+
+- **Resumen de la orden** al lado: fotos, total, estado, tiempo entre el primer y el último evento y "Ver la
+  orden". Sale de orders-inventory: si no responde, no se muestra y la línea de tiempo se ve igual, con el
+  SKU en lugar del nombre.
+- **En vivo:** cada aviso del canal de la orden vuelve a leer la línea de tiempo por REST, donde el evento ya
+  está guardado. Los nuevos aparecen al final con una animación breve y se anuncian a los lectores de
+  pantalla ("Nuevo evento: Pago aprobado"). Si esa lectura falla, los eventos visibles se mantienen con el
+  aviso "No pudimos actualizar la línea de tiempo: puede faltar lo último" y "Reintentar". Si el canal se
+  cierra, lo dice ("Los eventos nuevos de esta orden no llegan en vivo") y ofrece "Volver a conectar".
+  Mientras la orden tiene un pago en curso, su resumen se relee cada 5 s: un pago que no se cobra no emite
+  eventos.
 - **404:** `images.empty_timeline` y "Aún no hay eventos de esta orden. Si la acabas de crear, aparecerán en unos segundos" (la
   auditoría no distingue una orden inexistente de una cuyos eventos no llegan). La suscripción en
   vivo a esa orden responde `order_not_found` por el mismo motivo: el panel la reintenta a los 1, 2

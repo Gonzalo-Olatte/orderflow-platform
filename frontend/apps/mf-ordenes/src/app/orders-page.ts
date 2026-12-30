@@ -3,17 +3,16 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   ACTIVE_ORDERS,
-  OrderOut,
   OrderStatus,
   PAST_ORDERS,
   Permissions,
+  Products,
   Store,
 } from '@orderflow/api';
-import { Badge, Icon, ProductPhoto, StateMessage } from '@orderflow/ui';
+import { Badge, Icon, ProductPhoto, StateMessage, STATUSES, statusView } from '@orderflow/ui';
 import { OrderDetail } from './order-detail';
 import { OrderList } from './order-list';
-import { noteOf, shortNumber, STATUSES, statusView } from './order-view';
-import { Products } from './products';
+import { noteOf, shortNumber } from './order-view';
 
 const ALL_STATUSES = Object.keys(STATUSES) as OrderStatus[];
 
@@ -92,12 +91,6 @@ export class OrdersPage {
 
   protected show(statuses: readonly OrderStatus[]): void {
     void this.router.navigate(['/ordenes'], { queryParams: { estado: statuses } });
-  }
-
-  /** "Botas de trekking y 2 más". */
-  protected title({ lines: [first, ...others] }: OrderOut): string {
-    const name = this.products.name(first?.sku ?? '');
-    return others.length === 0 ? name : `${name} y ${String(others.length)} más`;
   }
 }
 

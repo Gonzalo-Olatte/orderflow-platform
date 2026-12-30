@@ -11,22 +11,12 @@ import {
   OnInit,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { OrderOut, Permissions, Purchases, Store } from '@orderflow/api';
-import { Barcode, ProductPhoto, Toasts } from '@orderflow/ui';
+import { OrderOut, Permissions, Products, Purchases, Store } from '@orderflow/api';
+import { Barcode, ProductPhoto, statusView, Toasts } from '@orderflow/ui';
 import { OrderData } from './order-data';
 import { OrderDialog } from './order-dialog';
-import {
-  Action,
-  ACTIONS,
-  actionsFor,
-  noteOf,
-  remaining,
-  shortNumber,
-  statusView,
-  STEPS,
-} from './order-view';
+import { Action, ACTIONS, actionsFor, noteOf, remaining, shortNumber, STEPS } from './order-view';
 import { PaymentDialog } from './payment-dialog';
-import { Products } from './products';
 
 /** Lo que falta para pagar se anuncia solo al cruzar estos segundos, no cada uno. */
 const ANNOUNCED = [

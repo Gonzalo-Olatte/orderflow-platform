@@ -1,0 +1,57 @@
+form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  max-width: 760px;
+  padding: 20px;
+  border: 2px solid var(--line);
+}
+
+.field {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.field input {
+  width: 100%;
+}
+
+[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+
+form p {
+  flex: 1 1 100%;
+  color: var(--bad);
+  font-weight: 600;
+}
+
+form p:empty {
+  display: none;
+}
+
+.recent {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+  gap: 12px;
+}
+
+.recent a {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border: 2px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.recent of-badge {
+  margin-top: auto;
+}
+
+.empty {
+  padding: 24px;
+}

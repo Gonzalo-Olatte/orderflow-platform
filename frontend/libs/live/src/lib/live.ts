@@ -81,7 +81,7 @@ export class Live {
     });
   }
 
-  /** Los eventos de una orden. Pueden repetir los que ya trajo REST: se descartan por `event_id`. */
+  /** Los eventos de una orden. Ya están guardados: la vista puede volver a leerlos por REST. */
   order(orderId: string): Observable<EventUpdate> {
     return this.follow({ channel: 'order', orderId: canonicalOrderId(orderId) });
   }

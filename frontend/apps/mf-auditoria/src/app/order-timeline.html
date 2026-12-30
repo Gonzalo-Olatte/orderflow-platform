@@ -1,0 +1,95 @@
+@if (events() === null && failure(); as failure) {
+  <of-state-message
+    [heading]="heading()"
+    [message]="failure"
+    [image]="image()"
+    actionLabel="Reintentar"
+    (action)="retry()"
+  />
+} @else {
+  <div class="page">
+    <h1>{{ heading() }}</h1>
+    @if (failure(); as failure) {
+      <div class="notice bad" role="alert">
+        <span>No pudimos actualizar la línea de tiempo: puede faltar lo último. {{ failure }}</span>
+        <button type="button" (click)="retry()">Reintentar</button>
+      </div>
+    } @else if (events() !== null && liveStopped()) {
+      <div class="notice warn" role="status">
+        <span>Los eventos nuevos de esta orden no llegan en vivo.</span>
+        <button type="button" (click)="retry()">Volver a conectar</button>
+      </div>
+    }
+    <div class="columns">
+      <section class="card timeline" aria-label="Línea de tiempo">
+        <p class="mono muted">Orden {{ orderId() }}</p>
+        <ol>
+          @for (item of events(); track item.event.event_id) {
+            <li [class]="item.tone" [class.arrived]="item.arrived">
+              <span class="rail">
+                <span class="mark"><of-icon [name]="item.icon" [size]="22" /></span>
+              </span>
+              <div class="body">
+                <div class="between">
+                  <h2>{{ item.label }}</h2>
+                  @if (item.after) {
+                    <span class="after">{{ item.after }} después</span>
+                  }
+                </div>
+                @if (item.sentence) {
+                  <p>{{ item.sentence }}</p>
+                }
+                <p class="mono muted">
+                  {{ item.event.event_type }} ·
+                  <time [attr.datetime]="item.event.occurred_at">{{
+                    store.exact(item.event.occurred_at)
+                  }}</time>
+                </p>
+                <details>
+                  <summary>
+                    Ver detalle<span class="visually-hidden"> de {{ item.label }}</span>
+                  </summary>
+                  <pre
+                    role="group"
+                    tabindex="0"
+                    [attr.aria-label]="'Evento ' + item.event.event_type"
+                    >{{ item.json }}</pre>
+                </details>
+              </div>
+            </li>
+          }
+        </ol>
+        @if (events() === null) {
+          <div class="skeleton" role="status" aria-label="Cargando los eventos"></div>
+        }
+      </section>
+      @if (order(); as order) {
+        @let status = view(order);
+        <aside class="card" aria-label="Resumen de la orden">
+          <div class="photos">
+            @for (line of order.lines.slice(0, 2); track line.sku) {
+              <div>
+                <of-product-photo
+                  [name]="products.name(line.sku)"
+                  [image]="products.image(line.sku)"
+                />
+              </div>
+            }
+          </div>
+          <div class="summary">
+            <div class="row">
+              <strong class="figure">{{ store.money(order.total, order.currency) }}</strong>
+              <of-badge [tone]="status.tone" [icon]="status.icon">{{ status.label }}</of-badge>
+            </div>
+            <p>{{ products.title(order) }}</p>
+            @if (total(); as total) {
+              <p class="muted small">Del primer al último evento: {{ total }}</p>
+            }
+            <a class="button" [routerLink]="['/ordenes', order.order_id]">Ver la orden</a>
+          </div>
+        </aside>
+      }
+    </div>
+  </div>
+}
+<p class="visually-hidden" aria-live="polite">{{ announcement() }}</p>

@@ -120,7 +120,8 @@ cuenta como **una** suscripción, tenga los SKU que tenga.
 - Cada `event`, `price_changed` y `stock_changed` trae su `event_id`: el cliente guarda el último
   que recibió, de cualquier canal, y por cuál llegó (`order` o `stock` según el `channel` del
   `event`; `cart` en los avisos del carrito), para reanudar.
-- Un mismo evento puede llegar también por REST: el panel descarta por `event_id` lo que ya tiene.
+- Un mismo evento puede llegar también por REST: las vistas de una orden usan el aviso solo para volver a
+  leer por REST, así que no lo muestran dos veces.
 - `pong` trae `server_time`, la hora del servidor. Sirve para diagnóstico; las cuentas regresivas
   no dependen de ella (usan `seconds_left` de la API REST).
 
@@ -277,7 +278,7 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
   releer por REST) lo corrige. El catálogo además recuerda la `position` del último precio de cada
   producto y descarta uno anterior, aunque se haya reconectado a otra instancia: un precio cambia
   rara vez, así que el siguiente aviso podría tardar días en corregirlo. Los eventos de una orden
-  llegan todos y el panel los ordena por `position`. Al reanudar recibe el estado de lo que cambió (el último
+  llegan todos, y el orden lo da audit-catalog al releer la línea de tiempo. Al reanudar recibe el estado de lo que cambió (el último
   aviso de cada tipo por SKU y todos los eventos de cada orden), no cada aviso intermedio.
 - Una reentrega o un nuevo anuncio de un evento que la instancia ya repartió no se entrega de
   nuevo, mientras siga en su historial (los últimos 10 000; se vacía con cada corte de RabbitMQ).

@@ -1,9 +1,9 @@
 import { Component, computed, DestroyRef, inject, input, output, signal } from '@angular/core';
 import { OrderOut, OrdersClient, Permissions, Store } from '@orderflow/api';
-import { Dialog, Toasts } from '@orderflow/ui';
+import { backInStock, Dialog, statusView, Toasts } from '@orderflow/ui';
 import { firstValueFrom, Observable } from 'rxjs';
 import { OrderData } from './order-data';
-import { Action, ACTIONS, backInStock, shortNumber, statusView, unitsOf } from './order-view';
+import { Action, ACTIONS, shortNumber, unitsOf } from './order-view';
 
 /** Lo que confirma este diálogo: todo menos el pago. */
 export type Confirmation = Exclude<Action, 'pay'>;

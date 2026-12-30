@@ -1,0 +1,53 @@
+<div class="page">
+  <h1>Auditoría</h1>
+  <form class="card" role="search" aria-label="Auditoría" (submit)="search($event, text.value)">
+    <label class="field">
+      Número de orden
+      <input
+        #text
+        type="search"
+        enterkeyhint="search"
+        autocomplete="off"
+        placeholder="Pega el número completo"
+        aria-describedby="number-help"
+        [attr.aria-invalid]="invalid()"
+        (input)="invalid.set(false)"
+      />
+    </label>
+    <button type="submit" class="primary">Ver línea de tiempo</button>
+    <p id="number-help" class="small" role="alert">
+      @if (invalid()) {
+        Ese no es un número de orden completo. Cópialo desde el detalle de la orden.
+      }
+    </p>
+  </form>
+  @if (seesOrders) {
+    <h2>Órdenes recientes</h2>
+    @if (failure(); as failure) {
+      <div class="notice bad" role="alert">
+        <span>No pudimos leer las órdenes recientes. {{ failure }}</span>
+        <button type="button" (click)="load()">Reintentar</button>
+      </div>
+    } @else {
+      <div class="recent">
+        @for (order of recent(); track order.order_id) {
+          @let status = view(order);
+          <a class="card" [routerLink]="['/ordenes', order.order_id, 'auditoria']">
+            <span class="muted small">
+              <span class="mono" [title]="order.order_id">{{ order.order_id.slice(0, 8) }}</span>
+              · {{ store.date(order.created_at) }}, {{ store.time(order.created_at) }}
+            </span>
+            <b>{{ products.title(order) }}</b>
+            <of-badge [tone]="status.tone" [icon]="status.icon">{{ status.label }}</of-badge>
+          </a>
+        } @empty {
+          @if (recent() === null) {
+            <div class="card skeleton" role="status" aria-label="Cargando las órdenes"></div>
+          } @else {
+            <p class="card empty">Aún no hay órdenes</p>
+          }
+        }
+      </div>
+    }
+  }
+</div>
