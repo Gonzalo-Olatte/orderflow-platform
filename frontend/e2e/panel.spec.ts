@@ -381,6 +381,36 @@ test('un cambio de stock en vivo llega a la tarjeta sin recargar', async ({ page
   await expect(card(page, JACKET.name).locator('.count')).toHaveText(/^\s*0\s+libres, 5 apartadas/);
 });
 
+test('un cambio de precio en vivo llega a la tarjeta sin recargar', async ({ page }) => {
+  await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
+    socket.onMessage((data) => {
+      const message = JSON.parse(String(data)) as { type: string; id?: string };
+      if (message.type !== 'subscribe') return;
+      socket.send(JSON.stringify({ type: 'subscribed', id: message.id }));
+      const event = {
+        event_id: 'e1',
+        event_type: 'ProductPriceChanged',
+        event_version: 1,
+        aggregate_id: JACKET.sku,
+        position: 1,
+        occurred_at: '2026-12-30T12:00:00Z',
+        correlation_id: null,
+        payload: {
+          sku: JACKET.sku,
+          old_price: '89990',
+          old_currency: 'CLP',
+          new_price: '79990',
+          new_currency: 'CLP',
+        },
+      };
+      socket.send(JSON.stringify({ type: 'event', channel: 'stock', order_id: null, event }));
+    });
+  });
+  await page.goto('/');
+
+  await expect(card(page, JACKET.name).locator('.price')).toHaveText('$79.990');
+});
+
 for (const [state, stub, message] of [
   ['vacío', { json: [] }, 'Todavía no hay productos en el catálogo'],
   ['con error', { status: 500, json: {} }, /^No pudimos completar la operación/],

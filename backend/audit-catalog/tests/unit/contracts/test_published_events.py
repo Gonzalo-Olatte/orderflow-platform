@@ -49,6 +49,14 @@ def test_stock_events_are_the_ones_that_carry_the_available_units():
     assert carries_stock == STOCK_EVENTS
 
 
+def test_price_changes_carry_the_old_and_the_new_price():
+    """El catálogo y el carrito en vivo los muestran."""
+    prices = {"old_price", "old_currency", "new_price", "new_currency"}
+    assert {name for name, fields in published_events().items() if prices <= fields} == {
+        "ProductPriceChanged"
+    }
+
+
 def test_stock_events_are_the_ones_that_name_their_source_order():
     """La conexión en vivo quita ese campo: con otro nombre, el id de la orden se filtraría."""
     names_source = {

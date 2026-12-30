@@ -9,7 +9,7 @@ export interface LiveEvent {
   readonly event_id: string;
   readonly event_type: string;
   readonly event_version: number;
-  /** La orden, o el SKU en los eventos de stock. */
+  /** La orden, o el SKU en los eventos de producto. */
   readonly aggregate_id: string;
   /** Orden de publicación: los eventos de una orden se ordenan por este número. */
   readonly position: number | null;
@@ -115,7 +115,7 @@ export interface Unavailable {
   readonly code: LiveErrorCode;
 }
 
-/** Lo que recibe quien sigue una orden o el stock. */
+/** Lo que recibe quien sigue una orden, o el stock y los precios de todos los productos. */
 export type EventUpdate = EventMessage | Reload | Unavailable;
 
 /** Lo que recibe quien sigue los productos de un carrito. */

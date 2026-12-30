@@ -21,7 +21,7 @@ from audit_catalog.application.live import (
 from audit_catalog.application.ports import StoreUnavailableError
 from audit_catalog.application.use_cases.events import RecordEvent
 from audit_catalog.domain.errors import InvalidEventError, OrderTimelineNotFoundError
-from audit_catalog.domain.events import AuditEvent
+from audit_catalog.domain.events import PRODUCT_EVENTS, AuditEvent
 from tests.unit.fakes import InMemoryEventStore
 
 ORDER = "9b2f7c1e-0000-4000-8000-000000000042"
@@ -58,22 +58,16 @@ def test_order_events_go_to_the_channel_of_their_order():
     assert channels_of(event("OrderCancelled")) == (Channel(ChannelKind.ORDER, ORDER),)
 
 
-@pytest.mark.parametrize("event_type", ["StockAdjusted", "StockReserved", "StockReleased"])
-def test_stock_events_go_to_the_stock_channel_and_to_their_product(event_type):
-    assert channels_of(event(event_type, "TSH-001")) == (
+@pytest.mark.parametrize("event_type", sorted(PRODUCT_EVENTS))
+def test_product_events_go_to_the_stock_channel_and_then_to_their_product(event_type):
+    assert channels_of(event(event_type, "tsh-001")) == (
         STOCK,
         Channel(ChannelKind.PRODUCT, sku="TSH-001"),
     )
 
 
-def test_price_changes_go_only_to_their_product():
-    assert channels_of(event("ProductPriceChanged", "tsh-001")) == (
-        Channel(ChannelKind.PRODUCT, sku="TSH-001"),
-    )
-
-
 def test_a_product_event_with_an_invalid_sku_has_no_product_channel():
-    assert channels_of(event("ProductPriceChanged", "x")) == ()
+    assert channels_of(event("ProductPriceChanged", "x")) == (STOCK,)
     assert channels_of(event("StockAdjusted", "x")) == (STOCK,)
 
 
@@ -110,7 +104,7 @@ def test_an_event_without_subscribers_reaches_nobody():
     assert hub.publish(event("ProductPriceChanged", "TSH-001")) == 0
 
 
-def test_product_events_reach_only_the_carts_that_hold_the_sku():
+def test_product_events_reach_the_catalog_and_only_the_carts_that_hold_the_sku():
     hub, holder, other, stock = LiveHub(), Inbox(), Inbox(), Inbox()
     for channel in Subscription.cart(["TSH-001", "MUG-002"]).channels():
         hub.subscribe(holder, channel)
@@ -118,14 +112,14 @@ def test_product_events_reach_only_the_carts_that_hold_the_sku():
     hub.subscribe(stock, STOCK)
     price, adjusted = event("ProductPriceChanged", "TSH-001"), event("StockAdjusted", "MUG-002")
 
-    assert hub.publish(price) == 1
+    assert hub.publish(price) == 2
     assert hub.publish(adjusted) == 2
     assert holder.received == [
         (Channel.of_product("TSH-001"), price),
         (Channel.of_product("MUG-002"), adjusted),
     ]
     assert other.received == []
-    assert stock.received == [(STOCK, adjusted)]
+    assert stock.received == [(STOCK, price), (STOCK, adjusted)]
 
 
 def test_subscribing_twice_delivers_once():
@@ -293,6 +287,7 @@ def test_missed_lists_the_later_events_of_the_given_channels_in_order():
         (Channel.of_order(ORDER), paid),
         (STOCK, adjusted),
         (Channel.of_product("TSH-001"), adjusted),
+        (STOCK, price),
     ]
     assert hub.missed(price.event_id, channels) == []
 
@@ -357,17 +352,20 @@ def test_missed_includes_the_deliveries_of_the_cursor_after_the_channel_it_arriv
     # Llegó por stock y la conexión se cortó antes de la entrega al carrito: también falta esa.
     assert hub.missed(adjusted.event_id, both, received_on=ChannelKind.STOCK) == [
         (product, adjusted),
+        (STOCK, price),
         (product, price),
     ]
     # Llegó por el carrito, la última de sus entregas: solo falta lo posterior.
-    assert hub.missed(adjusted.event_id, both, received_on=ChannelKind.PRODUCT) == [
-        (product, price)
-    ]
+    later = [(STOCK, price), (product, price)]
+    assert hub.missed(adjusted.event_id, both, received_on=ChannelKind.PRODUCT) == later
     # Sin canal, como antes: lo posterior.
-    assert hub.missed(adjusted.event_id, both) == [(product, price)]
+    assert hub.missed(adjusted.event_id, both) == later
     # Un canal por el que el evento no sale, o uno no suscrito, no agrega nada.
-    assert hub.missed(adjusted.event_id, both, received_on=ChannelKind.ORDER) == [(product, price)]
-    assert hub.missed(adjusted.event_id, frozenset({STOCK}), received_on=ChannelKind.STOCK) == []
+    assert hub.missed(adjusted.event_id, both, received_on=ChannelKind.ORDER) == later
+    only_stock = frozenset({STOCK})
+    assert hub.missed(adjusted.event_id, only_stock, received_on=ChannelKind.STOCK) == later[:1]
+    # Con un cambio de precio pasa lo mismo: al carrito le llega después que al catálogo.
+    assert hub.missed(price.event_id, both, received_on=ChannelKind.STOCK) == [(product, price)]
 
 
 def test_replay_keeps_every_order_event_and_only_the_last_of_each_type_per_product():
@@ -385,7 +383,9 @@ def test_replay_keeps_every_order_event_and_only_the_last_of_each_type_per_produ
     # Una reserva o una liberación reemplaza al ajuste: las tres dicen cuánto queda disponible.
     for other in ("StockReserved", "StockReleased"):
         assert replay_key(product, event(other, "TSH-001")) == replay_key(product, adjusted)
-    assert replay_key(product, price) == (product, "ProductPriceChanged", "TSH-001")
+    # El precio es otro dato: no reemplaza al stock ni al revés, en ninguno de los dos canales.
+    for channel in (STOCK, product):
+        assert replay_key(channel, price) == (channel, "ProductPriceChanged", "TSH-001")
 
 
 def positioned(event_type: str, aggregate_id: str, position: int | None) -> AuditEvent:
@@ -405,11 +405,14 @@ def test_an_older_product_notice_is_not_delivered_nor_resumed():
     older = positioned("StockAdjusted", "TSH-001", 10)
     price = positioned("ProductPriceChanged", "TSH-001", 15)  # otro tipo: no compite
 
+    stock.received.clear()
     assert hub.publish(newer) == 2
     assert hub.publish(older) == 0
-    assert hub.publish(price) == 1
+    assert hub.publish(price) == 2
+    # Un precio más viejo que el último tampoco sale por ningún canal.
+    assert hub.publish(positioned("ProductPriceChanged", "TSH-001", 12)) == 0
     assert [e for _, e in cart.received] == [newer, price]
-    assert [e for _, e in stock.received] == [newer]
+    assert [e for _, e in stock.received] == [newer, price]
     # Tampoco entra al historial: reanudar no lo reenvía.
     resumed = hub.missed(seen.event_id, frozenset({Channel.of_product("TSH-001")}))
     assert [e for _, e in resumed] == [newer, price]

@@ -206,11 +206,14 @@ def test_every_instance_receives_every_event_and_resume_works_across_instances(
         # Un ajuste más, de ningún carrito, como marca: RabbitMQ entrega en orden, así que cuando
         # un observador lo recibe, su instancia ya leyó todo lo anterior.
         mark = stock(publisher, "MARK-001", 1)
-        # Cada instancia lee todos los eventos: los tres observadores de stock ven los ajustes.
+        # Cada instancia lee todos los eventos: los tres observadores del canal stock ven los
+        # ajustes y los cambios de precio, también los que ya recibió el cliente.
         for ws in watchers:
-            assert [event_id(message) for message in collect(ws, 3)] == [
+            assert [event_id(message) for message in collect(ws, 5)] == [
+                seen["event_id"],
                 missed[0]["event_id"],
                 missed[1]["event_id"],
+                missed[3]["event_id"],
                 mark["event_id"],
             ]
 

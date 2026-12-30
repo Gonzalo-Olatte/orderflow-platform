@@ -23,7 +23,7 @@ import { ProductImage, ProductPhoto } from './product-photo';
         <h2>
           <button type="button" class="open" (click)="opened.emit()">{{ name() }}</button>
         </h2>
-        <b class="price">{{ price() }}</b>
+        <b class="price" [class.changed]="priceChanged()">{{ price() }}</b>
       </div>
       <ul>
         @for (tag of tags(); track tag) {
@@ -56,5 +56,7 @@ export class ProductCard {
   readonly tags = input<readonly string[]>([]);
   /** Resalta la cantidad, porque acaba de cambiar. */
   readonly changed = input(false);
+  /** Resalta el precio, porque acaba de cambiar. */
+  readonly priceChanged = input(false);
   readonly opened = output();
 }

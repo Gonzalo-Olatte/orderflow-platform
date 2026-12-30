@@ -1,8 +1,8 @@
 """Actualizaciones en vivo: a qué canales pertenece cada evento, quién lo recibe y qué se perdió.
 
 Hay tres clases de canal: el de una orden (sus eventos de ``ORDER_EVENTS``), el de stock (los
-``STOCK_EVENTS`` de todos los productos) y el de un producto (sus ``STOCK_EVENTS`` y su
-``ProductPriceChanged``). Un cliente sigue los productos de su carrito con una sola suscripción,
+``PRODUCT_EVENTS``, de stock y de precio, de todos los productos: es el que sigue el catálogo) y el
+de un producto (los suyos). Un cliente sigue los productos de su carrito con una sola suscripción,
 ``Subscription.cart``, que abarca un canal por SKU.
 
 ``LiveHub`` guarda las suscripciones de las conexiones de una instancia, reparte cada evento entre
@@ -64,12 +64,12 @@ STOCK = Channel(ChannelKind.STOCK)
 
 
 def channels_of(event: AuditEvent) -> tuple[Channel, ...]:
-    """Los canales a los que va el evento: ninguno, uno o, en los de stock, el de stock y el de
-    su producto."""
+    """Los canales a los que va el evento: el de su orden o, si es de un producto, el de stock y
+    después el de ese producto."""
     if event.order_id is not None:
         return (Channel.of_order(event.order_id),)
     # Los demás eventos son de un producto (``PRODUCT_EVENTS`` del dominio).
-    channels = [STOCK] if event.event_type in STOCK_EVENTS else []
+    channels = [STOCK]
     # Un SKU que orders-inventory nunca aceptaría no tiene canal: ningún carrito lo contiene.
     with contextlib.suppress(DomainError):
         channels.append(Channel.of_product(event.aggregate_id))
@@ -302,7 +302,7 @@ class LiveHub:
         """Lo que recibió esta instancia después de ``after`` en esos canales, en orden.
 
         ``received_on`` es la clase de canal por la que el cliente recibió ``after``: un
-        evento de stock sale primero por el canal de stock y después por el de su producto, y
+        evento de producto sale primero por el canal de stock y después por el de su producto, y
         si la conexión se cortó entre las dos entregas, la segunda también se perdió.
 
         ``ResumeUnavailableError`` si no está leyendo su cola o si no conserva ``after``. El tope

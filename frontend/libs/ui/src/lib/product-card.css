@@ -94,6 +94,10 @@ of-barcode {
 .count strong {
   font-size: 64px;
   line-height: 0.9;
+}
+
+.price,
+.count strong {
   border-radius: 1px;
   transition:
     background 0.3s,
@@ -101,6 +105,7 @@ of-barcode {
     box-shadow 0.3s;
 }
 
+.price.changed,
 :host(.changed) .count strong {
   background: var(--accent);
   box-shadow: 0 0 0 5px var(--accent);
