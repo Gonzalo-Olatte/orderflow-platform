@@ -98,7 +98,8 @@ test('la barra muestra la tienda y la conexión, y recuerda el modo elegido', as
 
 test('el shell entrega la imagen genérica y las fotos de ejemplo en WebP', async ({ page }) => {
   await page.goto('/');
-  for (const name of ['generic', 'boots']) {
+  const photos = ['backpack', 'beanie', 'boots', 'flask', 'jacket', 'mug', 'sweater', 'tent'];
+  for (const name of ['generic', ...photos]) {
     const url = `/assets/products/${name}.webp`;
     const response = await page.request.get(url);
     expect(response.headers()['content-type']).toBe('image/webp');

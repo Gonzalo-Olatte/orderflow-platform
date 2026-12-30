@@ -32,14 +32,13 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from functools import partial
 from types import MappingProxyType
 
 from audit_catalog.domain.errors import (
     CatalogAttributeNotFoundError,
     InvalidCatalogProductError,
 )
-from audit_catalog.domain.rules import image_url, visible_text
+from audit_catalog.domain.rules import image_url, text, visible_text
 from audit_catalog.domain.shown import shown
 from audit_catalog.domain.tenant import TenantId
 
@@ -126,9 +125,7 @@ class ProductImage:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "url", _image_field("url", _webp_url, self.url))
-        object.__setattr__(
-            self, "alt", _image_field("alt", partial(visible_text, MAX_ALT_LENGTH), self.alt)
-        )
+        object.__setattr__(self, "alt", _image_field("alt", _alternative_text, self.alt))
 
 
 def _webp_url(raw: object) -> str:
@@ -136,6 +133,11 @@ def _webp_url(raw: object) -> str:
     if not _WEBP_PATTERN.fullmatch(url):
         raise ValueError(f"debe ser una imagen WebP y terminar en .webp: {shown(raw)}")
     return url
+
+
+def _alternative_text(raw: object) -> str:
+    """Un espacio duro, habitual al copiar de un documento o de una web, vale como uno normal."""
+    return visible_text(MAX_ALT_LENGTH, text(raw).replace("\u00a0", " "))
 
 
 def _image_field(name: str, rule: Callable[[object], str], raw: object) -> str:

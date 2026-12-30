@@ -591,9 +591,14 @@ def test_an_image_follows_the_rules_of_the_brand_images(url):
 
 
 @pytest.mark.parametrize(
-    ("raw", "alt"), [(" Botas de cuero ", "Botas de cuero"), ("x" * 200, "x" * 200)]
+    ("raw", "alt"),
+    [
+        (" Botas de cuero ", "Botas de cuero"),
+        ("Botas\u00a0de\u00a0cuero", "Botas de cuero"),
+        ("x" * 200, "x" * 200),
+    ],
 )
-def test_the_alternative_text_is_stored_trimmed(raw, alt):
+def test_the_alternative_text_is_stored_with_clean_spaces(raw, alt):
     assert ProductImage(WEBP, raw).alt == alt
 
 
