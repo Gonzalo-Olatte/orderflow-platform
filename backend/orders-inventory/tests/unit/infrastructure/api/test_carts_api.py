@@ -164,6 +164,17 @@ def test_repeating_the_checkout_returns_the_same_order(client):
     assert second.headers["Idempotent-Replayed"] == "true"
 
 
+def test_a_checkout_in_progress_is_409_with_retry_after(client, store):
+    cart_id = filled(client)
+    store.keys_in_progress.add("compra-1")
+
+    response = checkout(client, cart_id)
+
+    assert (response.status_code, response.headers["Retry-After"]) == (409, "1")
+    assert response.json()["error"] == "IdempotencyKeyInProgressError"
+    assert client.get(f"/carts/{cart_id}").json()["status"] == "ACTIVE"
+
+
 def test_checkout_requires_the_idempotency_key(client):
     response = checkout(client, filled(client), key=None)
 

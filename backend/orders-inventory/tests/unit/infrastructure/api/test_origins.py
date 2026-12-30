@@ -57,7 +57,7 @@ def test_the_configured_origin_reads_the_response(client):
     assert "Origin" in response.headers["Vary"]
     assert "access-control-allow-credentials" not in response.headers
     exposed = response.headers["access-control-expose-headers"].split(", ")
-    assert exposed == ["Idempotent-Replayed", "X-Request-ID"]
+    assert exposed == ["Idempotent-Replayed", "Retry-After", "X-Request-ID"]
 
 
 @pytest.mark.parametrize("origin", FOREIGN)

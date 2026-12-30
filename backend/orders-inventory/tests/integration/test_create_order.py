@@ -7,7 +7,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import Engine, func, select
 
-from orders_inventory.application.idempotency import IdempotencyKeyReusedError
+from orders_inventory.application.idempotency import (
+    IdempotencyKeyInProgressError,
+    IdempotencyKeyReusedError,
+)
 from orders_inventory.application.use_cases.orders import (
     CancelOrder,
     CreateOrder,
@@ -116,6 +119,8 @@ def run_together(
                 views.append(view)
         except InsufficientStockError:
             outcomes[index] = "sin stock"
+        except IdempotencyKeyInProgressError:
+            outcomes[index] = "en curso"
         except Exception as error:
             outcomes[index] = repr(error)
 
@@ -231,16 +236,17 @@ def test_the_same_key_with_another_body_changes_nothing(shop):
 
 
 def test_simultaneous_requests_with_the_same_key_create_one_order(shop):
-    """Seis reintentos simultáneos por la última taza: todos reciben la misma orden.
+    """Seis envíos simultáneos por la última taza: una orden, y nadie recibe "sin stock".
 
-    Sin serializar por clave, los que esperan el bloqueo del producto verían el stock ya
-    reservado y responderían "sin stock" a la misma petición.
+    Cada repetición recibe esa misma orden o el aviso de que la primera sigue en curso, según
+    cuándo llegue; el reparto depende del reloj y no se comprueba.
     """
     views: list[OrderView] = []
     outcomes = run_together([order(("MUG-002", 1), key="k-1") for _ in range(6)], shop, views)
 
-    assert outcomes == ["ok"] * 6
-    assert len(views) == 6
+    assert "ok" in outcomes
+    assert set(outcomes) <= {"ok", "en curso"}
+    assert len(views) == outcomes.count("ok")
     assert all(view == views[0] for view in views)  # la misma respuesta completa
     assert stock(shop)["MUG-002"] == (1, 1)
     assert (count(shop, ORDERS), count(shop, IDEMPOTENCY_KEYS)) == (1, 1)

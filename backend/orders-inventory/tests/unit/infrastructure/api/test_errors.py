@@ -3,6 +3,7 @@
 import pytest
 
 from orders_inventory.application.idempotency import (
+    IdempotencyKeyInProgressError,
     IdempotencyKeyReusedError,
     InvalidIdempotencyKeyError,
 )
@@ -30,6 +31,7 @@ from orders_inventory.infrastructure.api.errors import STATUS_BY_ERROR, status_f
         (errors.PaymentMismatchError, 502),
         (InvalidPaymentTokenError, 422),
         (errors.InvalidCartError, 422),
+        (IdempotencyKeyInProgressError, 409),
         (IdempotencyKeyReusedError, 422),
         (errors.InvalidOrderError, 422),
         (errors.InvalidSkuError, 422),

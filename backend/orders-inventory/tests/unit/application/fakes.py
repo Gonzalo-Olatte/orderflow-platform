@@ -15,6 +15,7 @@ from types import TracebackType
 from typing import Any, Self
 
 from orders_inventory.application.correlation import current_request_id
+from orders_inventory.application.idempotency import IdempotencyKeyInProgressError
 from orders_inventory.application.ports import (
     DuplicateAggregateError,
     GatewayPayment,
@@ -55,6 +56,7 @@ class InMemoryStore:
     orders: dict[OrderId, Order] = field(default_factory=dict)
     carts: dict[CartId, Cart] = field(default_factory=dict)
     idempotency_keys: dict[str, IdempotencyRecord] = field(default_factory=dict)
+    keys_in_progress: set[str] = field(default_factory=set)
     payments: dict[str, PaymentRecord] = field(default_factory=dict)
     payment_transactions: dict[str, PaymentTransaction] = field(default_factory=dict)
     outbox: list[dict[str, Any]] = field(default_factory=list)
@@ -201,16 +203,37 @@ class InMemoryTenantRepository:
 
 
 class InMemoryIdempotencyKeyRepository:
-    """Guarda el cuerpo de la respuesta pasando por JSON, como la columna JSONB."""
+    """Guarda el cuerpo de la respuesta pasando por JSON, como la columna JSONB.
 
-    def __init__(self, stored: dict[str, IdempotencyRecord] | None = None) -> None:
+    ``in_progress`` son las claves tomadas por alguna transacción abierta, como los bloqueos de
+    asesoría: ``release`` devuelve las propias.
+    """
+
+    def __init__(
+        self,
+        stored: dict[str, IdempotencyRecord] | None = None,
+        in_progress: set[str] | None = None,
+    ) -> None:
         self._stored = {} if stored is None else stored
+        self._in_progress = set() if in_progress is None else in_progress
+        self._taken: set[str] = set()
         self.added: dict[str, IdempotencyRecord] = {}
         self.claimed: list[str] = []
 
     def claim(self, key: str) -> IdempotencyRecord | None:
         self.claimed.append(key)
+        free = key in self._taken or key not in self._in_progress
+        if free:
+            self._taken.add(key)
+            self._in_progress.add(key)
+        elif key not in self._stored:
+            raise IdempotencyKeyInProgressError(
+                f"Otra petición con la clave de idempotencia {key} sigue en curso"
+            )
         return self._stored.get(key)
+
+    def release(self) -> None:
+        self._in_progress -= self._taken
 
     def add(self, record: IdempotencyRecord) -> None:
         if record.key in self.added:
@@ -419,7 +442,9 @@ class InMemoryUnitOfWork:
         self.products = InMemoryProductRepository(self.store.products)
         self.orders = InMemoryOrderRepository(self.store.orders)
         self.carts = InMemoryCartRepository(self.store.carts)
-        self.idempotency_keys = InMemoryIdempotencyKeyRepository(self.store.idempotency_keys)
+        self.idempotency_keys = InMemoryIdempotencyKeyRepository(
+            self.store.idempotency_keys, self.store.keys_in_progress
+        )
         self.payments = InMemoryPaymentRepository(self.store.payments)
         self.payment_transactions = InMemoryPaymentTransactionRepository(
             self.store.payment_transactions, self.store.orders
@@ -465,8 +490,10 @@ class InMemoryUnitOfWork:
         self.payments.save()
         self.payment_transactions.save()
         self.commits += 1
+        self.idempotency_keys.release()
         self._start()
 
     def rollback(self) -> None:
         self.rollbacks += 1
+        self.idempotency_keys.release()
         self._start()

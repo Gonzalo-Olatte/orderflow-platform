@@ -9,6 +9,7 @@ from fastapi import APIRouter, Response, status
 from orders_inventory.application.use_cases import carts, orders
 from orders_inventory.infrastructure.api.dependencies import CurrentTenant, Uow
 from orders_inventory.infrastructure.api.errors import (
+    RETRY_AFTER,
     ErrorResponse,
     PriceChangedResponse,
     error_responses,
@@ -85,8 +86,11 @@ def accept_price(cart_id: str, sku: str, uow: Uow, tenant: CurrentTenant) -> car
             "model": PriceChangedResponse | ErrorResponse,
             "description": (
                 "Cambió algún precio (CartPriceChangedError, con la lista de cambios), falta "
-                "stock o el carrito ya se compró; no se crea la orden ni se reserva nada"
+                "stock, el carrito ya se compró u otra petición con la misma clave sigue en curso "
+                "(IdempotencyKeyInProgressError, con Retry-After); esta petición no crea ninguna "
+                "orden ni reserva nada"
             ),
+            "headers": RETRY_AFTER,
         },
     },
 )
@@ -100,7 +104,8 @@ def checkout(
     """Compra el carrito: crea la orden en PENDING_PAYMENT y reserva su stock (todo o nada).
 
     Exige ``Idempotency-Key`` como ``POST /orders``: repetir la compra con la misma clave
-    devuelve la misma orden, con su estado actual y ``Idempotent-Replayed: true``.
+    devuelve la misma orden, con su estado actual y ``Idempotent-Replayed: true``. Si la primera
+    sigue en curso, responde 409 ``IdempotencyKeyInProgressError`` con ``Retry-After``.
     """
     command = carts.CheckoutCart(cart_id=cart_id, idempotency_key=idempotency_key or "")
     return answered(carts.checkout_cart(uow, command, tenant.policies.order_policy), response)

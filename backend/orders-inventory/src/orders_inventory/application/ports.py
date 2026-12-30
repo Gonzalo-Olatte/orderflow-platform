@@ -144,8 +144,9 @@ class IdempotencyKeyRepository(Protocol):
     def claim(self, key: str) -> IdempotencyRecord | None:
         """Toma la clave hasta el fin de la transacción y devuelve lo guardado con ella.
 
-        Dos peticiones con la misma clave se atienden de a una: la segunda espera aquí a que
-        la primera confirme o revierta, y después lee lo que la primera guardó.
+        Nunca espera. Si no hay nada guardado y otra transacción tiene la clave, lanza
+        ``IdempotencyKeyInProgressError``. Lo ya guardado se devuelve siempre, aunque otra
+        petición lo esté leyendo a la vez.
         """
         ...
 

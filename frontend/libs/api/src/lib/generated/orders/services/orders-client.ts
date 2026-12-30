@@ -262,8 +262,10 @@ export class OrdersClient extends OrdersBaseClient {
    *
    * 400 sin ``Idempotency-Key``; 404 si un SKU no existe; 409 si falta stock (nada se
    * reserva); 422 si la clave ya se usó con otro cuerpo o hay más líneas que el máximo de la
-   * tienda. Con una clave ya usada responde la
-   * misma orden con su estado actual y el encabezado ``Idempotent-Replayed: true``.
+   * tienda. Con una clave ya usada responde la misma orden con su estado actual y el encabezado
+   * ``Idempotent-Replayed: true``. Si la primera petición con esa clave sigue en curso, responde
+   * 409 ``IdempotencyKeyInProgressError`` sin esperarla: hay que repetir la misma petición, con la
+   * misma clave, después de los segundos de ``Retry-After``.
    *
    * This method provides access to the full `HttpResponse`, allowing access to response headers.
    * To access only the response body, use `createOrder()` instead.
@@ -282,8 +284,10 @@ export class OrdersClient extends OrdersBaseClient {
    *
    * 400 sin ``Idempotency-Key``; 404 si un SKU no existe; 409 si falta stock (nada se
    * reserva); 422 si la clave ya se usó con otro cuerpo o hay más líneas que el máximo de la
-   * tienda. Con una clave ya usada responde la
-   * misma orden con su estado actual y el encabezado ``Idempotent-Replayed: true``.
+   * tienda. Con una clave ya usada responde la misma orden con su estado actual y el encabezado
+   * ``Idempotent-Replayed: true``. Si la primera petición con esa clave sigue en curso, responde
+   * 409 ``IdempotencyKeyInProgressError`` sin esperarla: hay que repetir la misma petición, con la
+   * misma clave, después de los segundos de ``Retry-After``.
    *
    * This method provides access only to the response body.
    * To access the full response (for headers, for example), `createOrder$Response()` instead.
@@ -891,7 +895,8 @@ export class OrdersClient extends OrdersBaseClient {
    * Compra el carrito: crea la orden en PENDING_PAYMENT y reserva su stock (todo o nada).
    *
    * Exige ``Idempotency-Key`` como ``POST /orders``: repetir la compra con la misma clave
-   * devuelve la misma orden, con su estado actual y ``Idempotent-Replayed: true``.
+   * devuelve la misma orden, con su estado actual y ``Idempotent-Replayed: true``. Si la primera
+   * sigue en curso, responde 409 ``IdempotencyKeyInProgressError`` con ``Retry-After``.
    *
    * This method provides access to the full `HttpResponse`, allowing access to response headers.
    * To access only the response body, use `checkout()` instead.
@@ -909,7 +914,8 @@ export class OrdersClient extends OrdersBaseClient {
    * Compra el carrito: crea la orden en PENDING_PAYMENT y reserva su stock (todo o nada).
    *
    * Exige ``Idempotency-Key`` como ``POST /orders``: repetir la compra con la misma clave
-   * devuelve la misma orden, con su estado actual y ``Idempotent-Replayed: true``.
+   * devuelve la misma orden, con su estado actual y ``Idempotent-Replayed: true``. Si la primera
+   * sigue en curso, responde 409 ``IdempotencyKeyInProgressError`` con ``Retry-After``.
    *
    * This method provides access only to the response body.
    * To access the full response (for headers, for example), `checkout$Response()` instead.

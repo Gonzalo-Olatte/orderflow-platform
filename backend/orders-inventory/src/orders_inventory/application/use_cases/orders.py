@@ -9,8 +9,8 @@ reserva nada (todo o nada).
 
 La creación exige una ``Idempotency-Key`` (ver ``application.idempotency``): antes de bloquear
 productos se toma la clave; si ya se usó, se devuelve la misma orden con su estado actual (o se
-rechaza si el cuerpo es otro) sin crear otra. La clave se guarda en la misma transacción
-que la orden.
+rechaza si el cuerpo es otro) sin crear otra. Si otra petición con la misma clave sigue en curso,
+se rechaza sin esperarla. La clave se guarda en la misma transacción que la orden.
 
 ``cancel_order`` bloquea primero la orden y después sus productos (en el mismo orden por SKU):
 dos cancelaciones simultáneas de la misma orden se serializan en la fila de la orden, y la
