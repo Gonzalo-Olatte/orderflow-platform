@@ -90,7 +90,7 @@ def test_upgrade_leaves_the_database_at_head(migrated):
     head = ScriptDirectory.from_config(alembic_config()).get_current_head()
     with migrated.connect() as connection:
         current = MigrationContext.configure(connection).get_current_revision()
-    assert current == head == "0005"
+    assert current == head == "0006"
 
 
 def test_upgrade_twice_is_a_no_op(migrated):
@@ -350,6 +350,7 @@ def test_a_return_saved_before_failed_deliveries_existed_stays_valid(migrated):
 )
 def test_downgrading_after_a_failed_delivery_changes_nothing(migrated, status, constraint):
     """La versión anterior no conoce ese estado ni una devolución sin plazo de retracto."""
+    command.downgrade(alembic_config(), "0005")
     with migrated.begin() as connection:
         insert_order(
             connection,

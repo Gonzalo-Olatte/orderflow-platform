@@ -37,6 +37,7 @@ from orders_inventory.domain.order import (
     Order,
     OrderId,
     OrderLine,
+    OrderStatus,
 )
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.tenant import Tenant, TenantPolicies
@@ -573,6 +574,86 @@ class UnitOfWorkContract:
                 uow.commit()
         with new_uow() as uow:
             assert uow.payment_transactions.get("tbk-1") == transaction(order)
+
+    # Listado de órdenes
+
+    @pytest.fixture
+    def listed(self, seeded: None, new_uow: NewUow) -> list[Order]:
+        """Seis órdenes guardadas en desorden, devueltas como deben listarse. Cuatro se crearon
+        en el mismo instante: entre ellas decide el id."""
+        same_time = sorted(
+            [new_order(), paid(), dispatched(), cancelled()], key=lambda o: o.id.value, reverse=True
+        )
+        newest = order_created_at(NOW + timedelta(microseconds=1))
+        oldest = order_created_at(NOW - timedelta(microseconds=1))
+        with new_uow() as uow:
+            for order in (same_time[2], oldest, same_time[0], newest, same_time[3], same_time[1]):
+                uow.orders.add(order)
+            uow.commit()
+        return [newest, *same_time, oldest]
+
+    def test_orders_are_listed_newest_first_with_all_their_data(
+        self, new_uow: NewUow, listed: list[Order]
+    ):
+        with new_uow() as uow:
+            found = uow.orders.newest_first((), None, 10)
+            assert [order_values(order) for order in found] == [order_values(o) for o in listed]
+            assert uow.orders.get(listed[0].id) is found[0]
+
+    @pytest.mark.parametrize("size", [1, 2, 3, 4, 6])
+    def test_each_page_follows_the_last_order_of_the_previous_one(
+        self, new_uow: NewUow, listed: list[Order], size: int
+    ):
+        """También cuando el corte cae entre órdenes creadas en el mismo instante."""
+        seen: list[OrderId] = []
+        after: Order | None = None
+        while True:
+            with new_uow() as uow:
+                page = uow.orders.newest_first((), after, size)
+            if not page:
+                break
+            assert len(page) <= size
+            seen += [order.id for order in page]
+            after = page[-1]
+        assert seen == [order.id for order in listed]
+
+    def test_a_new_order_does_not_move_the_next_page(self, new_uow: NewUow, listed: list[Order]):
+        newer = order_created_at(NOW + timedelta(seconds=1))
+        with new_uow() as uow:
+            first = uow.orders.newest_first((), None, 3)
+            uow.orders.add(newer)
+            uow.commit()
+        with new_uow() as uow:
+            second = uow.orders.newest_first((), first[-1], 3)
+            assert [o.id for o in [*first, *second]] == [order.id for order in listed]
+        with new_uow() as uow:
+            assert uow.orders.newest_first((), None, 1)[0].id == newer.id
+
+    def test_orders_are_listed_by_one_or_several_statuses(
+        self, new_uow: NewUow, listed: list[Order]
+    ):
+        for wanted in (
+            [OrderStatus.PENDING_PAYMENT],
+            [OrderStatus.CANCELLED, OrderStatus.IN_DISPATCH, OrderStatus.CANCELLED],
+            [OrderStatus.RETURNED],
+        ):
+            with new_uow() as uow:
+                found = uow.orders.newest_first(wanted, None, 10)
+            assert [o.id for o in found] == [o.id for o in listed if o.status in wanted]
+
+    def test_the_position_holds_when_its_order_leaves_the_status(
+        self, new_uow: NewUow, listed: list[Order]
+    ):
+        pending = [order for order in listed if order.status is OrderStatus.PENDING_PAYMENT]
+        with new_uow() as uow:
+            last = uow.orders.get_for_update(pending[0].id)
+            assert last is not None
+            last.cancel(CancelReason.CUSTOMER)
+            uow.commit()
+        with new_uow() as uow:
+            after = uow.orders.get(pending[0].id)
+            found = uow.orders.newest_first([OrderStatus.PENDING_PAYMENT], after, 10)
+            assert [order.id for order in found] == [order.id for order in pending[1:]]
 
     # Órdenes
 

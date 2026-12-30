@@ -7,12 +7,12 @@ los agregados nuevos o los que cambiaron.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 from functools import partial
 from typing import Any
 
-from sqlalchemy import Connection, Select, Table, delete, func, insert, select, update
+from sqlalchemy import Connection, Select, Table, delete, func, insert, select, tuple_, update
 
 from orders_inventory.application.idempotency import IdempotencyKeyInProgressError
 from orders_inventory.application.ports import (
@@ -177,8 +177,7 @@ class SqlOrderRepository:
         return self._read(order_id, locked=True)
 
     def lock_expired_unpaid(self, now: datetime, limit: int) -> Sequence[Order]:
-        """Usa el índice parcial ``ix_orders_pending_payment_pay_until`` y lee las líneas de
-        todas las órdenes del lote en una sola consulta."""
+        """Usa el índice parcial ``ix_orders_pending_payment_pay_until``."""
         statement = (
             select(ORDERS)
             .where(ORDERS.c.status == OrderStatus.PENDING_PAYMENT.value)
@@ -188,6 +187,29 @@ class SqlOrderRepository:
             .limit(limit)
             .with_for_update(skip_locked=True)
         )
+        return self._read_many(statement, locked=True)
+
+    def newest_first(
+        self, statuses: Collection[OrderStatus], after: Order | None, limit: int
+    ) -> Sequence[Order]:
+        """Sigue desde la posición de ``after`` en vez de saltar filas (``OFFSET``): las órdenes
+        nuevas no mueven las páginas y la última cuesta lo mismo que la primera.
+
+        PostgreSQL elige entre ``ix_orders_created_at_id``, para recorrer las órdenes desde la más
+        nueva, y ``ix_orders_status_created_at_id``, cuando hay pocas en esos estados.
+        """
+        position = tuple_(ORDERS.c.created_at, ORDERS.c.id)
+        statement = (
+            select(ORDERS).order_by(ORDERS.c.created_at.desc(), ORDERS.c.id.desc()).limit(limit)
+        )
+        if statuses:
+            statement = statement.where(ORDERS.c.status.in_({s.value for s in statuses}))
+        if after is not None:
+            statement = statement.where(position < (after.created_at, after.id.value))
+        return self._read_many(statement, locked=False)
+
+    def _read_many(self, statement: Select[Any], *, locked: bool) -> Sequence[Order]:
+        """Las órdenes de ``statement``, en su orden, con las líneas de todas en una consulta."""
         rows = [dict(row) for row in self._connection.execute(statement).mappings().all()]
         if not rows:
             return []
@@ -201,7 +223,7 @@ class SqlOrderRepository:
             lines[line["order_id"]].append(dict(line))
         return [
             self.tracker.loaded(
-                OrderId(row["id"]), partial(order_from_rows, row, lines[row["id"]]), locked=True
+                OrderId(row["id"]), partial(order_from_rows, row, lines[row["id"]]), locked=locked
             )
             for row in rows
         ]

@@ -53,9 +53,12 @@ import { getTenant } from '../fn/orders/get-tenant';
 import { GetTenant$Params } from '../fn/orders/get-tenant';
 import { health } from '../fn/orders/health';
 import { Health$Params } from '../fn/orders/health';
+import { listOrders } from '../fn/orders/list-orders';
+import { ListOrders$Params } from '../fn/orders/list-orders';
 import { listProducts } from '../fn/orders/list-products';
 import { ListProducts$Params } from '../fn/orders/list-products';
 import { OrderOut } from '../models/order-out';
+import { OrderPageOut } from '../models/order-page-out';
 import { PaymentOut } from '../models/payment-out';
 import { PaymentTransactionOut } from '../models/payment-transaction-out';
 import { ProductOut } from '../models/product-out';
@@ -263,6 +266,49 @@ export class OrdersClient extends OrdersBaseClient {
     const resp = this.changePrice$Response(params, context);
     return resp.pipe(
       map((r: StrictHttpResponse<ProductOut>): ProductOut => r.body)
+    );
+  }
+
+  /** Path part for operation `listOrders()` */
+  static readonly ListOrdersPath = '/orders';
+
+  /**
+   * List Orders.
+   *
+   * Las órdenes de la más nueva a la más antigua, por páginas.
+   *
+   * Una orden nueva aparece al volver a pedir la primera página: no repite ni salta órdenes en
+   * las siguientes. Con un filtro, una orden que cambia de estado entre dos páginas entra o sale
+   * de la lista. 422 si `after` no es una orden.
+   *
+   * This method provides access to the full `HttpResponse`, allowing access to response headers.
+   * To access only the response body, use `listOrders()` instead.
+   *
+   * This method doesn't expect any request body.
+   */
+  listOrders$Response(params?: ListOrders$Params, context?: HttpContext): Observable<StrictHttpResponse<OrderPageOut>> {
+    const obs = listOrders(this.http, this.rootUrl, params, context);
+    return obs;
+  }
+
+  /**
+   * List Orders.
+   *
+   * Las órdenes de la más nueva a la más antigua, por páginas.
+   *
+   * Una orden nueva aparece al volver a pedir la primera página: no repite ni salta órdenes en
+   * las siguientes. Con un filtro, una orden que cambia de estado entre dos páginas entra o sale
+   * de la lista. 422 si `after` no es una orden.
+   *
+   * This method provides access only to the response body.
+   * To access the full response (for headers, for example), `listOrders$Response()` instead.
+   *
+   * This method doesn't expect any request body.
+   */
+  listOrders(params?: ListOrders$Params, context?: HttpContext): Observable<OrderPageOut> {
+    const resp = this.listOrders$Response(params, context);
+    return resp.pipe(
+      map((r: StrictHttpResponse<OrderPageOut>): OrderPageOut => r.body)
     );
   }
 

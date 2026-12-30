@@ -199,6 +199,9 @@ class OrderRow(Base):
             "payment_token",
             postgresql_where=text("payment_token IS NOT NULL"),
         ),
+        # Para listarlas de la más nueva a la más antigua: todas o por estado.
+        Index(None, "created_at", "id"),
+        Index(None, "status", "created_at", "id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)

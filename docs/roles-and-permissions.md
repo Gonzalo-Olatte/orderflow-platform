@@ -129,6 +129,7 @@ nueva con su propio permiso.
 | `POST /carts/{cart_id}/items/{sku}/price-acceptance` | Aceptar el precio nuevo | `carts:use_own` |
 | `POST /carts/{cart_id}/checkout` | Comprar el carrito | `carts:use_own` y `orders:create_own` |
 | `POST /orders` | Crear una orden sin carrito | `orders:create_own` |
+| `GET /orders` | Listar órdenes | `orders:read`; con `orders:read_own`, solo las propias |
 | `GET /orders/{order_id}` | Ver una orden | `orders:read` o `orders:read_own` |
 | `POST /orders/{order_id}/payment-transactions` | Iniciar el pago | `orders:pay_own` |
 | `POST /orders/{order_id}/payment` | Confirmar el pago | `orders:pay_own` |
@@ -194,7 +195,6 @@ Su permiso queda reservado para que los roles estén completos desde el principi
 
 | Acción | Permiso | Cuándo |
 |---|---|---|
-| Listar órdenes: `GET /orders` | `orders:read`; con `orders:read_own`, solo las propias | [4.3.2](https://app.clickup.com/t/1dffe4jg49z), este sprint |
 | Administrar usuarios y roles, y ver la actividad de los administradores | `users:read`, `users:manage`, `users:assign_roles`, `activity:read` | Al [exigir los permisos](https://app.clickup.com/t/1dffe4jg4a3) |
 | Aprobar o rechazar un reembolso | `orders:approve_refund` | [Después del inicio de sesión](https://app.clickup.com/t/1dffe4jg4h8) |
 | Ver y crear tiendas, y nombrar a su primer administrador | `stores:read`, `stores:create`, `stores:assign_admin` | Sin fecha; hoy solo existe la tienda `default`, que crea `make migrate` |

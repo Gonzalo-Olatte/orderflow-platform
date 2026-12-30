@@ -236,6 +236,7 @@ class Order(AggregateRoot):
 
     __slots__ = (
         "_cancel_reason",
+        "_created_at",
         "_delivery_failure_reason",
         "_id",
         "_lines",
@@ -252,6 +253,7 @@ class Order(AggregateRoot):
         order_id: OrderId,
         lines: Iterable[OrderLine],
         *,
+        created_at: datetime,
         pay_until: datetime,
         status: OrderStatus = OrderStatus.PENDING_PAYMENT,
         payment_token: str | None = None,
@@ -262,11 +264,13 @@ class Order(AggregateRoot):
         delivery_failure_reason: DeliveryFailureReason | None = None,
     ) -> None:
         super().__init__()
+        _require_aware(created_at)
         _require_aware(pay_until)
         if retract_until is not None:
             _require_aware(retract_until)
         self._id = order_id
         self._lines = self._validate_lines(tuple(lines))
+        self._created_at = created_at
         self._pay_until = pay_until
         self._status = status
         self._payment_token = payment_token
@@ -282,7 +286,7 @@ class Order(AggregateRoot):
         cls, order_id: OrderId, lines: Iterable[OrderLine], now: datetime, policy: OrderPolicy
     ) -> "Order":
         _require_aware(now)
-        order = cls(order_id, lines, pay_until=now + policy.payment_window)
+        order = cls(order_id, lines, created_at=now, pay_until=now + policy.payment_window)
         if len(order.lines) > policy.max_lines:
             raise InvalidOrderError(
                 f"La orden admite hasta {policy.max_lines} líneas: tiene {len(order.lines)}"
@@ -358,6 +362,11 @@ class Order(AggregateRoot):
     @property
     def status(self) -> OrderStatus:
         return self._status
+
+    @property
+    def created_at(self) -> datetime:
+        """Cuándo se creó; no cambia nunca."""
+        return self._created_at
 
     @property
     def pay_until(self) -> datetime:

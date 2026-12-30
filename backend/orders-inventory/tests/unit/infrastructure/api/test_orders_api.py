@@ -7,7 +7,11 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from orders_inventory.domain.order import OrderId
+from tests.unit.domain.helpers import new_order
+
 TSHIRT = {"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"}
+ONE_SHIRT = {"items": [{"sku": "TSH-001", "quantity": 1}]}
 TWO_SHIRTS = {"items": [{"sku": "TSH-001", "quantity": 2}]}
 
 
@@ -44,6 +48,56 @@ def test_an_order_is_read_by_its_id(client):
     order = placed(client)
 
     assert client.get(f"/orders/{order['order_id']}").json() == order
+
+
+def test_the_list_has_each_order_as_it_is_read_by_its_id(client):
+    order = placed(client)
+    assert datetime.fromisoformat(order["created_at"]) + timedelta(minutes=20) == (
+        datetime.fromisoformat(order["pay_until"])
+    )
+
+    page = client.get("/orders").json()
+
+    [listed] = page["orders"]
+    read = client.get(f"/orders/{order['order_id']}").json()
+    assert set(listed) == set(read) >= {"cancel_reason", "courier", "retract_until", "seconds_left"}
+    del listed["seconds_left"], read["seconds_left"]  # cada respuesta lo calcula al salir
+    assert (listed, page["next_after"]) == (read, None)
+
+
+def test_orders_are_listed_by_pages_and_statuses(client):
+    ids = {placed(client, ONE_SHIRT)["order_id"] for _ in range(3)}
+    gone = ids.pop()
+    client.post(f"/orders/{gone}/cancellation", json={"reason": "STORE"})
+
+    def listed(**params: Any) -> tuple[set[str], str | None]:
+        page = client.get("/orders", params=params).json()
+        return {order["order_id"] for order in page["orders"]}, page["next_after"]
+
+    first, after = listed(status="PENDING_PAYMENT", limit=1)
+    second, end = listed(status="PENDING_PAYMENT", limit=1, after=after)
+    assert (first | second, end) == (ids, None)
+    assert listed(status=["CANCELLED", "RETURNED"]) == ({gone}, None)
+    assert listed(status=["CANCELLED", "PENDING_PAYMENT"]) == (ids | {gone}, None)
+    assert listed(status="DELIVERED") == (set(), None)
+
+
+def test_a_page_has_twenty_orders_by_default_and_a_hundred_at_most(client, store):
+    for _ in range(101):
+        order = new_order(order_id=OrderId.new())
+        store.orders[order.id] = order
+
+    assert len(client.get("/orders").json()["orders"]) == 20
+    assert len(client.get("/orders", params={"limit": 100}).json()["orders"]) == 100
+    for limit in (0, 101):
+        assert client.get("/orders", params={"limit": limit}).status_code == 422
+
+
+def test_an_unknown_status_is_refused(client):
+    response = client.get("/orders", params={"status": ["DELIVERED", "PERDIDA"]})
+
+    assert response.status_code == 422
+    assert response.json()["error"] == "InvalidRequestError"
 
 
 @pytest.mark.parametrize(

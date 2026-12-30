@@ -163,6 +163,7 @@ class OrderOut(BaseModel):
     lines: list[OrderLineOut]
     total: str
     currency: str
+    created_at: datetime = Field(description="Cuándo se creó (UTC)")
     pay_until: datetime = Field(description="Hasta cuándo se mantiene la reserva sin pago (UTC)")
     payment_ref: str | None = Field(
         default=None, description="Referencia del pago aplicado, si la orden está pagada"
@@ -198,6 +199,15 @@ class OrderOut(BaseModel):
         if self.status != "PENDING_PAYMENT":
             return None
         return seconds_until(self.pay_until)
+
+
+class OrderPageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    orders: list[OrderOut] = Field(description="De la más nueva a la más antigua")
+    next_after: str | None = Field(
+        description="Valor de `after` para pedir la página siguiente; null si no hay más"
+    )
 
 
 class PaymentIn(RequestBody):

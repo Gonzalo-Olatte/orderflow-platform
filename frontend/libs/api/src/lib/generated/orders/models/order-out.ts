@@ -13,6 +13,11 @@ export interface OrderOut {
    * Courier, desde el despacho
    */
   courier?: (string | null);
+
+  /**
+   * Cuándo se creó (UTC)
+   */
+  created_at: string;
   currency: string;
 
   /**

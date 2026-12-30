@@ -40,7 +40,7 @@ Si la tienda se cae entre el paso 1 y el 3, la orden queda con su pago en curso 
 el mismo token y el pago se registra una sola vez por su referencia.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -74,6 +74,7 @@ from orders_inventory.domain.order import (
     Order,
     OrderId,
     OrderPolicy,
+    OrderStatus,
     Shipment,
 )
 from orders_inventory.domain.product import Product
@@ -83,6 +84,7 @@ from orders_inventory.domain.value_objects import Quantity, Sku, has_control_cha
 Clock = Callable[[], datetime]
 
 DEFAULT_EXPIRATION_BATCH_SIZE = 100
+DEFAULT_PAGE_SIZE = 20
 
 ORDER_CREATED = 201
 """Estado HTTP con que la API (2.7) responde una creación; se guarda con la clave para
@@ -126,8 +128,7 @@ class OrderView:
     """Una orden lista para responder: estado, líneas con su precio congelado y plazos.
 
     Los datos del ciclo de vida (pago, despacho, plazo de retracto y motivos de cancelación o de
-    entrega fallida) son opcionales: las respuestas guardadas con una ``Idempotency-Key`` antes de
-    que existieran se siguen leyendo sin ellos.
+    entrega fallida) son ``None`` hasta que la orden llega al estado que los define.
 
     ``replayed`` marca la respuesta a una ``Idempotency-Key`` repetida (la API lo indica con el
     encabezado ``Idempotent-Replayed``).
@@ -138,6 +139,7 @@ class OrderView:
     lines: tuple[OrderLineView, ...]
     total: str
     currency: str
+    created_at: datetime
     pay_until: datetime
     payment_ref: str | None = None
     courier: str | None = None
@@ -164,6 +166,7 @@ class OrderView:
             ),
             total=str(order.total.amount),
             currency=order.currency,
+            created_at=order.created_at,
             pay_until=order.pay_until,
             payment_ref=order.payment_ref,
             courier=None if order.shipment is None else order.shipment.courier,
@@ -193,6 +196,7 @@ class OrderView:
             ],
             "total": self.total,
             "currency": self.currency,
+            "created_at": self.created_at.isoformat(),
             "pay_until": self.pay_until.isoformat(),
             "payment_ref": self.payment_ref,
             "courier": self.courier,
@@ -201,27 +205,6 @@ class OrderView:
             "cancel_reason": self.cancel_reason,
             "delivery_failure_reason": self.delivery_failure_reason,
         }
-
-    @classmethod
-    def from_json(cls, body: Mapping[str, Any]) -> "OrderView":
-        return cls(
-            order_id=body["order_id"],
-            status=body["status"],
-            lines=tuple(OrderLineView(**line) for line in body["lines"]),
-            total=body["total"],
-            currency=body["currency"],
-            pay_until=datetime.fromisoformat(body["pay_until"]),
-            payment_ref=body.get("payment_ref"),
-            courier=body.get("courier"),
-            tracking_number=body.get("tracking_number"),
-            retract_until=_optional_moment(body.get("retract_until")),
-            cancel_reason=body.get("cancel_reason"),
-            delivery_failure_reason=body.get("delivery_failure_reason"),
-        )
-
-
-def _optional_moment(raw: str | None) -> datetime | None:
-    return None if raw is None else datetime.fromisoformat(raw)
 
 
 def replayed_order(uow: UnitOfWork, stored: IdempotencyRecord) -> OrderView:
@@ -342,6 +325,41 @@ def get_order(uow: UnitOfWork, order_id: str) -> OrderView:
     if order is None:
         raise OrderNotFoundError(f"No existe la orden {parsed}")
     return OrderView.of(order)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ListOrders:
+    """Una página del listado; ``after`` es el id de la última orden de la página anterior."""
+
+    statuses: Collection[OrderStatus] = ()
+    after: str | None = None
+    limit: int = DEFAULT_PAGE_SIZE
+
+
+@dataclass(frozen=True, slots=True)
+class OrderPage:
+    """``next_after`` es el ``after`` de la página siguiente; ``None`` si no hay más órdenes."""
+
+    orders: tuple[OrderView, ...]
+    next_after: str | None
+
+
+@logged_use_case("list_orders")
+def list_orders(uow: UnitOfWork, query: ListOrders) -> OrderPage:
+    """Las órdenes de la más nueva a la más antigua, en alguno de los estados o en todos.
+
+    Las que se crean entre una página y la siguiente no repiten ni saltan ninguna. ``after`` sirve
+    aunque esa orden ya no esté en los estados pedidos; si no existe, ``InvalidOrderError``.
+    """
+    after_id = None if query.after is None else OrderId.parse(query.after)
+    with uow:
+        after = None if after_id is None else uow.orders.get(after_id)
+        if after_id is not None and after is None:
+            raise InvalidOrderError(f"No se puede seguir desde la orden {after_id}: no existe")
+        # Una de más dice si hay otra página, sin contar todas las órdenes.
+        found = uow.orders.newest_first(query.statuses, after, query.limit + 1)
+    page = tuple(OrderView.of(order) for order in found[: query.limit])
+    return OrderPage(page, page[-1].order_id if len(found) > query.limit else None)
 
 
 @dataclass(frozen=True, slots=True)

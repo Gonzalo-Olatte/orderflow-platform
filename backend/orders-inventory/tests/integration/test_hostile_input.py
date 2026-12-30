@@ -1,11 +1,12 @@
 """Ninguna entrada del cliente provoca un 500 (tarea 2.7).
 
-Recorre cada campo que acepta la API, en el cuerpo y en la ruta, con valores que PostgreSQL o
-JSON no admiten: enteros que no caben en su columna, importes fuera de rango, el carácter NUL,
-Unicode inválido y los NaN e infinitos que acepta el lector de JSON de Python. Los cuerpos se
-envían como texto porque ``json.dumps`` no produce varios de esos valores.
+Recorre cada campo que acepta la API, en el cuerpo, en la ruta y en la consulta, con valores que
+PostgreSQL o JSON no admiten: enteros que no caben en su columna, importes fuera de rango, el
+carácter NUL, Unicode inválido y los NaN e infinitos que acepta el lector de JSON de Python. Los
+cuerpos se envían como texto porque ``json.dumps`` no produce varios de esos valores.
 """
 
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -262,6 +263,19 @@ def test_a_hostile_path_is_a_client_error(shop, method, path):
     for segment in BAD_SEGMENTS:
         target = path.replace("{bad}", segment)
         assert_client_error(shop.send(method, target, body), target)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        *(f"after={segment}" for segment in (*BAD_SEGMENTS, "", "o-1", str(uuid.UUID(int=1)))),
+        *(f"status={segment}" for segment in (*BAD_SEGMENTS, "", "delivered")),
+        "status=DELIVERED&status=x",
+        *(f"limit={limit}" for limit in (*NUMBERS, "0", "-1", "101", "")),
+    ],
+)
+def test_a_hostile_query_is_a_client_error(shop, query):
+    assert_client_error(shop.send("GET", f"/orders?{query}"), query)
 
 
 def test_an_order_whose_total_does_not_fit_is_rejected_before_any_charge(shop, clean_engine):

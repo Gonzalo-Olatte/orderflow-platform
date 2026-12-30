@@ -51,6 +51,19 @@ describe('clientes generados', () => {
     expect(await page).toEqual({ products: [], next_after: null });
   });
 
+  it('pide órdenes en varios estados repitiendo el parámetro', async () => {
+    const { orders, http } = setup();
+
+    const page = firstValueFrom(
+      orders.listOrders({ status: ['DELIVERED', 'CANCELLED'], after: 'o-1' }),
+    );
+    http
+      .expectOne('https://orders.test/orders?status=DELIVERED&status=CANCELLED&after=o-1')
+      .flush({ orders: [ORDER], next_after: null });
+
+    expect(await page).toEqual({ orders: [ORDER], next_after: null });
+  });
+
   it('envía el cuerpo y la Idempotency-Key, y entrega las cabeceras de la respuesta', async () => {
     const { orders, http } = setup();
     const body = { items: [{ sku: 'MUG-1', quantity: 2 }] };

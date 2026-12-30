@@ -1,7 +1,6 @@
 """Caso de uso create_order sobre la unidad de trabajo en memoria."""
 
 import copy
-import json
 import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
@@ -102,7 +101,7 @@ def test_creates_a_pending_order_that_reserves_its_stock(uow, store):
     )
 
     assert view.status == "PENDING_PAYMENT"
-    assert view.pay_until == NOW + timedelta(minutes=30)
+    assert (view.created_at, view.pay_until) == (NOW, NOW + timedelta(minutes=30))
     assert view.lines == (
         OrderLineView(sku="TSH-001", quantity=2, unit_price="9990", subtotal="19980"),
         OrderLineView(sku="MUG-002", quantity=2, unit_price="4990", subtotal="9980"),
@@ -350,11 +349,6 @@ def test_another_duplicate_is_not_hidden(store, monkeypatch):
     monkeypatch.setattr(uow, "commit", failing_commit)
     with pytest.raises(DuplicateAggregateError, match="La orden ya existe"):
         create_order(uow, keyed("pedido-1", item("MUG-002", 1)), POLICY, clock)
-
-
-def test_order_view_survives_a_json_round_trip(uow):
-    view = order_for(uow, item("TSH-001", 1), item("MUG-002", 2))
-    assert OrderView.from_json(json.loads(json.dumps(view.to_json()))) == view
 
 
 # Cancelar
