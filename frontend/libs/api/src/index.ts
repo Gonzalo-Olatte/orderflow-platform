@@ -1,5 +1,6 @@
 export * from './lib/api-config';
 export * from './lib/api-error';
+export * from './lib/cart-store';
 export * from './lib/idempotency-key';
 export * from './lib/interceptors';
 export * from './lib/order-status';

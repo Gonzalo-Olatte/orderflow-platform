@@ -333,18 +333,46 @@ describe('barra superior', () => {
     }
   });
 
-  it('sin permisos no muestra las secciones ni el carrito', async () => {
+  it('sin permisos no muestra las secciones ni el carrito, y no lo lee', async () => {
+    localStorage.setItem('orderflow.cart', JSON.stringify({ cart_id: 'c-1', items: [] }));
+    vi.spyOn(Permissions.prototype, 'can').mockReturnValue(false);
     const panel = setup();
-    vi.spyOn(TestBed.inject(Permissions), 'can').mockReturnValue(false);
 
     await panel.open('/catalogo');
 
     expect(panel.element.querySelectorAll('nav a')).toHaveLength(0);
     expect(panel.element.querySelector('a[href="/carrito"]')).toBeNull();
+    panel.http.expectNone('https://orders.test/carts/c-1');
     expect(panel.element.querySelector('[role="search"]')).toBeNull();
     panel.press('[aria-controls="account-menu"]');
     await panel.stable();
     expect(panel.element.querySelector('#account-menu a')).toBeNull();
+  });
+
+  it('cuenta las unidades del carrito guardado', async () => {
+    const items = [{ sku: 'POL', quantity: 1 }];
+    localStorage.setItem('orderflow.cart', JSON.stringify({ cart_id: 'c-1', items }));
+    const panel = setup();
+    await panel.open('/catalogo');
+    const link = () => text(panel.element.querySelector('a[href="/carrito"]'));
+    const answer = async (quantity: number) => {
+      const read = await vi.waitFor(() => panel.http.expectOne('https://orders.test/carts/c-1'));
+      read.flush({ cart_id: 'c-1', items: [{ sku: 'POL', quantity }], order_id: null });
+      await panel.stable();
+    };
+    expect(link()).toBe('Carrito');
+
+    await answer(1);
+    await vi.waitFor(() => {
+      expect(link()).toBe('Carrito 1 unidad');
+    });
+
+    // Otra pestaña lo cambió.
+    window.dispatchEvent(new StorageEvent('storage', { key: 'orderflow.cart' }));
+    await answer(3);
+    await vi.waitFor(() => {
+      expect(link()).toBe('Carrito 3 unidades');
+    });
   });
 
   it('dice el estado real de la conexión en vivo y la hora del último cambio', async () => {

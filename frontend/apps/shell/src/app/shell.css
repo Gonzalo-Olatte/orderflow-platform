@@ -136,6 +136,13 @@ nav a.active {
   color: var(--field);
 }
 
+.count {
+  padding: 1px 6px;
+  border: 1px solid;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
 .account {
   position: relative;
 }
@@ -337,6 +344,13 @@ main {
     gap: 0;
     padding: 0 8px;
     font-size: 11px;
+  }
+
+  .count {
+    position: absolute;
+    top: 2px;
+    left: calc(50% + 12px);
+    padding: 0 4px;
   }
 
   /* El menú se alinea con el borde de la ventana, no con su botón. */

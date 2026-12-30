@@ -58,4 +58,21 @@ describe('Products', () => {
 
     expect([...(products.all()?.values() ?? [])].map(({ available }) => available)).toEqual([1, 5]);
   });
+
+  it('un aviso en vivo prevalece sobre una lectura que ya estaba en curso', async () => {
+    const { products, http } = setup();
+    products.setAvailable('BOT', 3);
+    expect(products.all()).toBeNull();
+    products.load();
+    http.expectOne(PRODUCTS).flush([{ sku: 'BOT', available: 9 }]);
+    const read = products.refresh(['BOT']);
+    products.setAvailable('BOT', 2);
+    http.expectOne(`${PRODUCTS}/BOT`).flush({ sku: 'BOT', available: 9 });
+    await read;
+    expect(products.all()?.get('BOT')?.available).toBe(2);
+
+    products.setAvailable('X', 1);
+    await products.refresh([]);
+    expect([...(products.all()?.keys() ?? [])]).toEqual(['BOT']);
+  });
 });

@@ -20,7 +20,7 @@ export function noteOf(order: OrderOut, store: Store): string {
     case 'PENDING_PAYMENT':
       return order.payment_in_progress
         ? 'Esperando la respuesta de la pasarela'
-        : `Pagar antes ${deadline(order.pay_until, store)}`;
+        : `Pagar antes ${store.deadline(order.pay_until)}`;
     case 'AWAITING_DISPATCH':
       return 'Lista para preparar';
     case 'IN_DISPATCH':
@@ -40,12 +40,6 @@ export function noteOf(order: OrderOut, store: Store): string {
     case 'CANCELLED':
       return `${reason}: ${backInStock(unitsOf(order))}`;
   }
-}
-
-/** "de las 18:40", o "del 16-12-2026, 00:10" si no es hoy. */
-export function deadline(instant: string, store: Store): string {
-  const [day, time] = [store.date(instant), store.time(instant)];
-  return day === store.date(new Date().toISOString()) ? `de las ${time}` : `del ${day}, ${time}`;
 }
 
 export function lastRetractDay(order: OrderOut, store: Store): string {

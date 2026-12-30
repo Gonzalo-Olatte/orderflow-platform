@@ -25,9 +25,10 @@ const product = (sku: string, name: string, price: string, on_hand: number, rese
   available: on_hand - reserved,
 });
 const JACKET = product('AND-CHA-001', 'Chaqueta cortaviento', '89990.00', 5, 2);
+const BOOTS = product('AND-BOT-014', 'Botas de trekking', '129990.00', 32, 1);
 const PRODUCTS = [
   JACKET,
-  product('AND-BOT-014', 'Botas de trekking', '129990.00', 32, 1),
+  BOOTS,
   product('AND-MOC-207', 'Mochila de montaña', '54990.00', 4, 4),
   product('LMT-009', 'Supercalifragilisticoespialidoso edición limitada', '1234567890.00', 9, 0),
 ];
@@ -135,6 +136,179 @@ async function serveTimeline(page: Page, current: () => object[]) {
   );
 }
 
+const CART_ID = 'c0000000-0000-4000-8000-000000000001';
+const cartItem = (
+  { sku, name, price }: typeof JACKET,
+  quantity: number,
+  unit_price = price,
+  current_price = unit_price,
+) => ({
+  sku,
+  name,
+  quantity,
+  unit_price,
+  currency: 'CLP',
+  current_price,
+  current_currency: 'CLP',
+  price_change:
+    current_price === unit_price
+      ? null
+      : Number(current_price) > Number(unit_price)
+        ? 'UP'
+        : 'DOWN',
+  subtotal: String(Number(unit_price) * quantity),
+});
+type CartItem = ReturnType<typeof cartItem>;
+
+/** Un carrito con estado: guarda los cambios como lo haría orders-inventory. */
+class FakeCart {
+  items: CartItem[] = [];
+  secondsLeft = 7200;
+  orderId: string | null = null;
+  expired = false;
+  readonly purchases: string[] = [];
+  /** Lo que cambia en la tienda entre que se envía la compra y se responde. */
+  beforeCheckout: () => void = () => undefined;
+  private notify: ((message: object) => void) | null = null;
+
+  static async open(page: Page, items: CartItem[] = []): Promise<FakeCart> {
+    const cart = new FakeCart();
+    cart.items = items;
+    await cart.serve(page);
+    if (items.length > 0) {
+      const saved = {
+        cart_id: CART_ID,
+        items: items.map(({ sku, quantity }) => ({ sku, quantity })),
+      };
+      await page.addInitScript((value) => {
+        // Solo la primera vez: recargar no deshace lo que hizo la vista.
+        if (sessionStorage.getItem('cart-ready') !== null) return;
+        sessionStorage.setItem('cart-ready', 'yes');
+        localStorage.setItem('orderflow.cart', value);
+      }, JSON.stringify(saved));
+    }
+    return cart;
+  }
+
+  /** Responde también a otra pestaña que use el mismo carrito. */
+  async serve(page: Page): Promise<void> {
+    await page.route(/^http:\/\/localhost:8000\/carts/, (route) => {
+      const request = route.request();
+      const cors = {
+        ...headers,
+        'Access-Control-Allow-Headers': 'content-type, idempotency-key',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE',
+      };
+      if (request.method() === 'OPTIONS') return route.fulfill({ headers: cors });
+      const { status, body } = this.respond(
+        request.method(),
+        new URL(request.url()).pathname.split('/').slice(2),
+        (request.postDataJSON() ?? {}) as { sku?: string; quantity?: number; price?: string },
+        request.headers()['idempotency-key'] ?? '',
+      );
+      return route.fulfill({ headers: cors, status, json: body });
+    });
+  }
+
+  /** Atiende la conexión en vivo; `true` cuando la vista ya sigue al carrito. */
+  async live(page: Page): Promise<() => boolean> {
+    await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
+      socket.onMessage((data) => {
+        const message = JSON.parse(String(data)) as { type: string; channel?: string };
+        if (message.type === 'ping') socket.send(JSON.stringify({ type: 'pong' }));
+        if (message.type !== 'subscribe' || message.channel !== 'cart') return;
+        // Sin confirmarla: así lo único que hace releer es el aviso.
+        this.notify = (notice) => {
+          socket.send(JSON.stringify(notice));
+        };
+      });
+    });
+    return () => this.notify !== null;
+  }
+
+  send(change: object): void {
+    const occurred_at = '2026-12-30T15:00:00Z';
+    this.notify?.({ event_id: crypto.randomUUID(), position: 1, occurred_at, ...change });
+  }
+
+  reprice(sku: string, price: string): void {
+    this.items = this.items.map((item) =>
+      item.sku === sku
+        ? cartItem({ ...JACKET, ...item, price }, item.quantity, item.unit_price, price)
+        : item,
+    );
+  }
+
+  private json() {
+    const price_changes = this.items.some(({ price_change }) => price_change !== null);
+    return {
+      cart_id: CART_ID,
+      status: this.orderId === null ? 'ACTIVE' : 'CHECKED_OUT',
+      items: this.items,
+      total: String(this.items.reduce((sum, { subtotal }) => sum + Number(subtotal), 0)),
+      currency: 'CLP',
+      expires_at: '2099-12-31T03:00:00Z',
+      seconds_left: this.orderId === null ? this.secondsLeft : null,
+      order_id: this.orderId,
+      price_changes,
+    };
+  }
+
+  private respond(
+    method: string,
+    [, what, sku, acceptance]: string[],
+    body: { sku?: string; quantity?: number; price?: string },
+    key: string,
+  ): { status: number; body: object } {
+    if (method === 'POST' && what === undefined) {
+      this.items = [];
+      this.expired = false;
+      return { status: 201, body: this.json() };
+    }
+    if (this.expired) return { status: 410, body: { error: 'CartExpiredError' } };
+    if (what === 'checkout') {
+      this.purchases.push(key);
+      this.beforeCheckout();
+      const changes = this.items
+        .filter(({ price_change }) => price_change !== null)
+        .map(({ sku, unit_price, current_price }) => ({
+          sku,
+          previous_price: unit_price,
+          current_price,
+        }));
+      if (changes.length > 0) {
+        return { status: 409, body: { error: 'CartPriceChangedError', changes } };
+      }
+      this.orderId = PENDING.order_id;
+      return { status: 201, body: PENDING };
+    }
+    if (acceptance !== undefined) {
+      const { price = '' } = body;
+      this.items = this.items.map((item) =>
+        item.sku === sku ? cartItem({ ...JACKET, ...item, price }, item.quantity, price) : item,
+      );
+    } else if (method === 'POST') {
+      const found = PRODUCTS.find((one) => one.sku === body.sku) ?? JACKET;
+      this.items = [...this.items, cartItem(found, body.quantity ?? 0)];
+    } else if (method === 'PUT') {
+      this.items = this.items.map((item) =>
+        item.sku === sku
+          ? cartItem({ ...JACKET, ...item, price: item.unit_price }, body.quantity ?? 0)
+          : item,
+      );
+    } else if (method === 'DELETE') {
+      this.items = this.items.filter((item) => item.sku !== sku);
+    }
+    return { status: 200, body: this.json() };
+  }
+}
+
+const cartLine = (page: Page, name: string) =>
+  page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('heading', { name }) });
+
 const card = (page: Page, name: string) =>
   page.locator('of-product-card').filter({ has: page.getByRole('heading', { name }) });
 
@@ -152,6 +326,7 @@ async function useBrand(page: Page, brand: object) {
         },
         images: {
           empty_catalog: '/assets/brand/empty-catalog.svg',
+          empty_cart: '/assets/brand/empty-cart.svg',
           empty_orders: '/assets/brand/empty-orders.svg',
           error: '/assets/brand/error.svg',
         },
@@ -317,10 +492,16 @@ for (const scheme of ['light', 'dark']) {
       await useBrand(page, { scheme, colors: { primary, on_primary } });
       await serveOrders(page, () => ORDERS);
       await serveTimeline(page, () => [CREATED, PAID, REFUND]);
+      const cart = await FakeCart.open(page, [
+        cartItem(JACKET, 9, '79990.00', '89990.00'),
+        cartItem(BOOTS, 1, '139990.00', '129990.00'),
+      ]);
+      cart.secondsLeft = 300;
       const timeline = `/ordenes/${PENDING.order_id}/auditoria`;
       const paths = [
         '/no-existe',
         '/catalogo',
+        '/carrito',
         '/ordenes',
         '/ordenes/nueva',
         '/auditoria',
@@ -331,6 +512,12 @@ for (const scheme of ['light', 'dark']) {
         await expect(page.getByRole('img', { name: 'Logo de Tienda Puerto' })).toBeVisible();
         await expect(heading(page)).toBeVisible();
         if (path === '/catalogo') await expect(card(page, JACKET.name)).toBeVisible();
+        if (path === '/carrito') {
+          await expect(page.getByText('subió de $79.990')).toBeVisible();
+          await expect(page.getByText('bajó de $139.990')).toBeVisible();
+          await expect(page.getByText('Solo quedan 3 unidades; pediste 9.')).toBeVisible();
+          await expect(page.getByText('está por vencer')).toBeVisible();
+        }
         if (path === '/ordenes') {
           await expect(page.locator('.order')).toHaveCount(ORDERS.length);
           await expect(page.getByRole('button', { name: 'Pagar' })).toBeVisible();
@@ -408,7 +595,7 @@ test('ajustar el stock con el teclado devuelve el foco a la tarjeta', async ({ p
     });
   });
   await page.goto('/');
-  const name = card(page, JACKET.name).getByRole('button', { name: JACKET.name });
+  const name = card(page, JACKET.name).getByRole('button', { name: JACKET.name, exact: true });
   await name.focus();
   await page.keyboard.press('Enter');
   await page.getByRole('dialog').getByRole('button', { name: 'Ajustar stock' }).press('Enter');
@@ -610,6 +797,162 @@ test('buscar un número de orden la abre, y un número que no existe lo dice', a
   await expect(page.getByText('No encontramos la orden')).toBeVisible();
 });
 
+test('se agrega desde el catálogo, se cambia la cantidad y se compra una sola vez', async ({
+  page,
+}) => {
+  const cart = await FakeCart.open(page);
+  await serveOrders(page, () => [PENDING]);
+  await page.goto('/');
+  await page
+    .getByRole('button', { name: `Agregar ${JACKET.name} al carrito`, exact: true })
+    .press('Enter');
+  const dialog = page.getByRole('dialog', { name: `Agregar ${JACKET.name} al carrito` });
+  const units = dialog.getByLabel('Cantidad');
+  await expect(units).toBeFocused();
+  await units.fill('4');
+  await expect(dialog.getByText('Puedes agregar hasta 3')).toBeVisible();
+  await units.fill('2');
+  await units.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(`Agregaste 2 × ${JACKET.name} al carrito`)).toBeVisible();
+
+  await openFromNav(page, 'Carrito 2 unidades');
+  const line = cartLine(page, JACKET.name);
+  await expect(line.getByRole('img')).toHaveJSProperty('complete', true);
+  await expect(page.getByText('Tu carrito vence en 2 h 0 min')).toBeVisible();
+  await line.getByRole('button', { name: 'Agregar una unidad' }).press('Enter');
+  await expect(page.locator('.figure')).toHaveText('$269.970');
+  await expect(line.getByRole('button', { name: 'Agregar una unidad' })).toBeFocused();
+  await expect(
+    page.getByRole('banner').getByRole('link', { name: 'Carrito 3 unidades' }),
+  ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Comprar' }).dblclick();
+  await expect(page).toHaveURL(new RegExp(`/ordenes/${PENDING.order_id}$`));
+  await expect(page.getByText(/^Orden creada\. Págala antes/)).toBeVisible();
+  expect(cart.purchases).toHaveLength(1);
+  await openFromNav(page, 'Carrito');
+  await expect(page.getByText('Tu carrito está vacío')).toBeVisible();
+  await expect(page.locator('of-state-message img')).toHaveJSProperty('naturalWidth', 200);
+});
+
+test('un precio que cambia en vivo bloquea la compra hasta aceptarlo', async ({ page }) => {
+  const shirt = { ...JACKET, name: 'Polera', price: '10000.00' };
+  const cart = await FakeCart.open(page, [cartItem(shirt, 2)]);
+  const following = await cart.live(page);
+  await page.goto('/carrito');
+  const buy = page.getByRole('button', { name: 'Comprar' });
+  await expect(buy).toBeEnabled();
+  await expect.poll(following).toBe(true);
+
+  const change = (old_price: string, new_price: string) => {
+    cart.reprice(shirt.sku, new_price);
+    const currencies = { old_currency: 'CLP', new_currency: 'CLP' };
+    cart.send({ type: 'price_changed', sku: shirt.sku, old_price, new_price, ...currencies });
+  };
+  change('10000.00', '12000.00');
+  await expect(
+    page.getByText(
+      'El precio de Polera subió de $10.000 a $12.000 desde que la agregaste. Acéptalo para continuar con la compra.',
+    ),
+  ).toBeVisible();
+  await expect(buy).toBeDisabled();
+  await page.getByRole('button', { name: 'Aceptar nuevo precio' }).click();
+  await expect(buy).toBeEnabled();
+  await expect(page.locator('.figure')).toHaveText('$24.000');
+
+  change('12000.00', '10000.00');
+  await expect(
+    page.getByText('¡Buenas noticias! El precio de Polera bajó de $12.000 a $10.000.'),
+  ).toBeVisible();
+  await expect(buy).toBeDisabled();
+});
+
+test('si el precio cambia justo al comprar, sigue en el carrito con el producto marcado', async ({
+  page,
+}) => {
+  const cart = await FakeCart.open(page, [cartItem(JACKET, 1), cartItem(BOOTS, 1)]);
+  cart.beforeCheckout = () => {
+    cart.reprice(BOOTS.sku, '139990.00');
+  };
+  await page.goto('/carrito');
+  await page.getByRole('button', { name: 'Comprar' }).click();
+
+  await expect(cartLine(page, BOOTS.name).getByText('subió de $129.990 a $139.990')).toBeVisible();
+  await expect(cartLine(page, JACKET.name).locator('.notice')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Comprar' })).toBeDisabled();
+  await expect(page).toHaveURL(/\/carrito$/);
+});
+
+test('si otra persona compra lo que queda, avisa cuánto queda y deja ajustar', async ({ page }) => {
+  const cart = await FakeCart.open(page, [cartItem(JACKET, 3)]);
+  const following = await cart.live(page);
+  await page.goto('/carrito');
+  await expect(page.getByRole('button', { name: 'Comprar' })).toBeEnabled();
+  await expect.poll(following).toBe(true);
+
+  cart.send({ type: 'stock_changed', sku: JACKET.sku, available: 1 });
+  await expect(page.getByText('Solo queda 1 unidad; pediste 3.')).toBeVisible();
+  await page.getByRole('button', { name: 'Usar 1' }).click();
+  await expect(page.getByText('Solo queda 1 unidad')).toBeHidden();
+  await expect(page.locator('.figure')).toHaveText('$89.990');
+});
+
+test('la compra hecha en otra pestaña no parece falta de stock', async ({ page, context }) => {
+  const cart = await FakeCart.open(page, [cartItem(JACKET, 3)]);
+  const following = await cart.live(page);
+  await serveOrders(page, () => [PENDING]);
+  await page.goto('/carrito');
+  await expect(page.getByRole('button', { name: 'Comprar' })).toBeEnabled();
+  await expect.poll(following).toBe(true);
+
+  // La otra pestaña compra: el stock baja por esta misma compra.
+  const other = await context.newPage();
+  await cart.serve(other);
+  cart.orderId = PENDING.order_id;
+  cart.send({ type: 'stock_changed', sku: JACKET.sku, available: 0 });
+
+  await expect(heading(page)).toHaveText('Este carrito ya se compró');
+  await expect(page.getByText('Sin stock')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ver la orden' }).click();
+  await expect(page).toHaveURL(new RegExp(`/ordenes/${PENDING.order_id}$`));
+});
+
+test('un carrito que vence lo avisa y se arma otro con los mismos productos', async ({ page }) => {
+  const cart = await FakeCart.open(page, [cartItem(JACKET, 2)]);
+  cart.secondsLeft = 2;
+  await page.goto('/carrito');
+  await expect(
+    page.getByText('Tu carrito está por vencer: quedan menos de 1 minuto'),
+  ).toBeVisible();
+
+  cart.expired = true;
+  await expect(heading(page)).toHaveText('Tu carrito venció por inactividad');
+  cart.secondsLeft = 7200;
+  await page.getByRole('button', { name: 'Armar un carrito nuevo' }).click();
+  await expect(cartLine(page, JACKET.name).getByText('2', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Comprar' })).toBeEnabled();
+});
+
+for (const width of [320, 390, 768, 1366, 1920]) {
+  test(`el carrito cabe en una ventana de ${String(width)} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const cart = await FakeCart.open(page, [
+      cartItem(JACKET, 9, '79990.00', '89990.00'),
+      cartItem(PRODUCTS[3] ?? JACKET, 9),
+    ]);
+    cart.secondsLeft = 300;
+    await page.goto('/carrito');
+    await expect(page.getByText('Solo quedan 3 unidades; pediste 9.')).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(0);
+    await page.getByRole('button', { name: 'Comprar' }).scrollIntoViewIfNeeded();
+    await expect(page.getByRole('button', { name: 'Comprar' })).toBeInViewport({ ratio: 1 });
+  });
+}
+
 test('se busca una orden y su línea de tiempo recibe un evento en vivo', async ({ page }) => {
   let events = [CREATED];
   await serveOrders(page, () => [PENDING]);
@@ -718,7 +1061,7 @@ test('un cambio de stock en vivo llega a la tarjeta sin recargar', async ({ page
   });
   await page.goto('/');
 
-  await expect(card(page, JACKET.name).getByText('Sin stock')).toBeVisible();
+  await expect(card(page, JACKET.name).getByRole('button', { name: 'Sin stock' })).toBeDisabled();
   await expect(card(page, JACKET.name).locator('.count')).toHaveText(/^\s*0\s+libres, 5 apartadas/);
 });
 

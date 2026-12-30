@@ -54,14 +54,29 @@ export class Products {
     return this.images().get(sku) ?? null;
   }
 
-  /** Vuelve a leer el stock de estos productos; si uno no responde, queda como estaba. */
+  /** Lo disponible de un producto, según un aviso en vivo. */
+  setAvailable(sku: string, available: number): void {
+    const product = this.all()?.get(sku);
+    if (product) this.products.set(new Map(this.all()).set(sku, { ...product, available }));
+  }
+
+  /**
+   * Vuelve a leer el stock de estos productos. Queda como estaba el que no responde, y el que cambió
+   * mientras tanto: la respuesta puede ser anterior a ese cambio.
+   */
   async refresh(skus: readonly string[]): Promise<void> {
+    if (skus.length === 0) return;
+    const before = this.all();
     const reads = skus.map((sku) =>
       this.orders.getProduct({ sku }).pipe(catchError(() => [this.all()?.get(sku)])),
     );
     const fresh = await firstValueFrom(forkJoin(reads));
     const next = new Map(this.all());
-    for (const product of fresh) if (product) next.set(product.sku, product);
+    for (const product of fresh) {
+      if (product && next.get(product.sku) === before?.get(product.sku)) {
+        next.set(product.sku, product);
+      }
+    }
     this.products.set(next);
   }
 }

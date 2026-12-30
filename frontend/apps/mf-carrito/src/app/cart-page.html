@@ -1,0 +1,130 @@
+<!-- Siempre presente: un lector de pantalla solo anuncia lo que cambia dentro de una zona que ya conoce. -->
+<div role="alert">
+  @if (problem(); as problem) {
+    <p class="notice bad problem">{{ problem }}</p>
+  }
+</div>
+@switch (view()) {
+  @case ('forbidden') {
+    <of-state-message heading="Carrito" message="Tu cuenta no puede usar el carrito." />
+  }
+  @case ('expired') {
+    <of-state-message
+      heading="Tu carrito venció por inactividad"
+      message="Podemos armar uno nuevo con los mismos productos y los precios de hoy."
+      [image]="store.brand()?.images.empty_cart ?? '/assets/brand/empty-cart.svg'"
+      [actionLabel]="busy() ? 'Armando el carrito…' : 'Armar un carrito nuevo'"
+      (action)="renew()"
+    />
+  }
+  @case ('bought') {
+    <of-state-message
+      heading="Este carrito ya se compró"
+      message="Encuentra el detalle en su orden."
+      actionLabel="Ver la orden"
+      (action)="go('/ordenes', cart.cart()?.order_id ?? '')"
+    />
+  }
+  @case ('failed') {
+    <of-state-message
+      heading="Carrito"
+      [message]="'No pudimos leer tu carrito. ' + cart.failure()"
+      [image]="store.brand()?.images.error ?? '/assets/brand/error.svg'"
+      actionLabel="Reintentar"
+      (action)="data.load()"
+    />
+  }
+  @case ('empty') {
+    <of-state-message
+      heading="Carrito"
+      message="Tu carrito está vacío"
+      [image]="store.brand()?.images.empty_cart ?? '/assets/brand/empty-cart.svg'"
+      actionLabel="Ir al catálogo"
+      (action)="go('/catalogo')"
+    />
+  }
+  @case ('loading') {
+    <div class="page">
+      <h1>Carrito</h1>
+      <div class="card skeleton" role="status" aria-label="Cargando el carrito"></div>
+    </div>
+  }
+  @case ('ready') {
+    <div class="page">
+      <h1>Carrito</h1>
+      <div class="notices" role="status">
+        @if (cart.failure(); as failure) {
+          <div class="notice bad">
+            <span>
+              No pudimos actualizar tu carrito: los datos pueden ser antiguos. {{ failure }}
+            </span>
+            <button type="button" (click)="data.load()">Reintentar</button>
+          </div>
+        }
+        @if (data.liveStopped()) {
+          <div class="notice warn">
+            <span>Los cambios de precio y stock no llegan en vivo.</span>
+            <button type="button" (click)="data.follow()">Volver a conectar</button>
+          </div>
+        }
+      </div>
+      <div class="columns">
+        <div class="lines" role="list" aria-label="Productos del carrito">
+          @for (line of lines(); track line.sku) {
+            <of-cart-line
+              [line]="line"
+              [image]="products.image(line.sku)"
+              [blocked]="busy() || locked()"
+              [held]="data.holds(line.sku)"
+              (quantity)="setQuantity(line, $event)"
+              (accepted)="accept(line)"
+              (removed)="remove(line)"
+            />
+          }
+        </div>
+        <section class="card" aria-labelledby="summary-title">
+          <div>
+            <h2 id="summary-title">Resumen de tu compra</h2>
+            @if (!locked()) {
+              <p class="muted">{{ timeLeft() }}</p>
+            }
+          </div>
+          <div role="status">
+            @if (!locked() && expiring(); as time) {
+              <p class="notice warn">
+                Tu carrito está por vencer: quedan {{ time }}. Cualquier cambio renueva el plazo.
+              </p>
+            }
+          </div>
+          @for (line of lines(); track line.sku) {
+            <div class="between">
+              <span>{{ line.quantity }} × {{ line.name }}</span>
+              <b>{{ store.money(line.subtotal, line.currency) }}</b>
+            </div>
+          }
+          <div class="between sum cut">
+            <b>Total</b>
+            <strong class="figure">{{
+              store.money(cart.cart()?.total ?? '0', cart.cart()?.currency ?? 'CLP')
+            }}</strong>
+          </div>
+          @if (canBuy) {
+            <of-buy-button
+              [purchase]="purchase()"
+              [disabled]="busy() || pricesToAccept()"
+              (created)="created($event)"
+              (rejected)="rejected($event)"
+            />
+            <p class="muted small help">
+              {{
+                pricesToAccept()
+                  ? 'Acepta los precios nuevos para continuar'
+                  : 'Las unidades se reservan al comprar.'
+              }}
+            </p>
+          }
+        </section>
+      </div>
+    </div>
+  }
+}

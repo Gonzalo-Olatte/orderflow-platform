@@ -1,4 +1,4 @@
-import type { OrderOut, OrderStatus } from '@orderflow/api';
+import type { OrderOut, OrderStatus, Store } from '@orderflow/api';
 import type { Tone } from './badge';
 import type { IconName } from './icon';
 
@@ -26,6 +26,17 @@ const CONFIRMING: StatusView = { label: 'Confirmando pago', tone: 'info', icon: 
 
 export function statusView(order: OrderOut): StatusView {
   return order.payment_in_progress ? CONFIRMING : STATUSES[order.status as OrderStatus];
+}
+
+/**
+ * El aviso al recibir la orden de una compra. Si se reintentó mucho después, la orden ya creada puede
+ * estar pagada o cancelada.
+ */
+export function createdNotice(order: OrderOut, store: Store): string {
+  const view = statusView(order);
+  return view === STATUSES.PENDING_PAYMENT
+    ? `Orden creada. Págala antes ${store.deadline(order.pay_until)}`
+    : `La orden ya estaba creada: ${view.label}`;
 }
 
 /** Por qué se canceló una orden o falló su entrega, con el código de la API. */

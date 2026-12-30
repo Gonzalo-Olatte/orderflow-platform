@@ -9,6 +9,7 @@ import {
 } from '@angular/router';
 import {
   ACTIVE_ORDERS,
+  CartStore,
   orderNumber,
   PAST_ORDERS,
   Permission,
@@ -35,6 +36,7 @@ export class Shell {
   private readonly router = inject(Router);
   protected readonly store = inject(Store);
   protected readonly live = inject(Live);
+  protected readonly cart = inject(CartStore);
   protected readonly permissions = inject(Permissions);
 
   private readonly params = toSignal(inject(ActivatedRoute).queryParamMap);
@@ -64,6 +66,7 @@ export class Shell {
     });
     this.live.start();
     void this.store.load();
+    if (this.permissions.can('carts:use_own')) void this.cart.load();
   }
 
   /** Si el foco estaba en la cuenta, vuelve a su botón: el menú que lo tenía desaparece. */
