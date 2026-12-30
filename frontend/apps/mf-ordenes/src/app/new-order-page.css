@@ -1,0 +1,95 @@
+.head {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+section {
+  display: flex;
+  flex: 1 1 400px;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 24px;
+}
+
+.order {
+  border: 2px solid var(--line);
+}
+
+ul {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.thumb {
+  flex: none;
+  width: 54px;
+  height: 54px;
+  overflow: hidden;
+  border-radius: 3px;
+}
+
+.what {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+li input {
+  width: 84px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  color: var(--text);
+}
+
+.short input {
+  border: 2px solid var(--bad);
+}
+
+.subtotal {
+  min-width: 80px;
+  text-align: right;
+}
+
+li .notice {
+  flex: 1 1 100%;
+}
+
+.sum {
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin: 0 -24px;
+  padding: 16px 24px 0;
+}
+
+.sum strong {
+  font-size: 46px;
+}
+
+@media (width < 600px) {
+  section {
+    flex-basis: 100%;
+    padding: 16px;
+  }
+
+  .sum {
+    margin: 0 -16px;
+    padding: 16px 16px 0;
+  }
+}

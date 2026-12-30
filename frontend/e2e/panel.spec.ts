@@ -53,6 +53,53 @@ const DETAILS = {
   next_after: null,
 };
 
+const PENDING = {
+  order_id: '7f3a1b2c-0000-4000-8000-000000000001',
+  status: 'PENDING_PAYMENT',
+  created_at: '2026-12-30T15:00:00Z',
+  pay_until: '2099-12-31T03:10:00Z',
+  seconds_left: 900,
+  currency: 'CLP',
+  total: '309970.00',
+  lines: [
+    { sku: 'AND-BOT-014', quantity: 1, unit_price: '129990.00', subtotal: '129990.00' },
+    { sku: JACKET.sku, quantity: 2, unit_price: '89990.00', subtotal: '179980.00' },
+  ],
+};
+const ORDER_URL = `http://localhost:8000/orders/${PENDING.order_id}`;
+/** Una orden en cada estado, con los textos más largos que puede mostrar. */
+const ORDERS = [
+  PENDING,
+  { status: 'AWAITING_DISPATCH' },
+  { status: 'IN_DISPATCH', courier: 'Chilexpress', tracking_number: 'CX-0001-0002-0003-0004' },
+  { status: 'DELIVERED', retract_until: '2099-12-31T03:00:00Z' },
+  { status: 'DELIVERY_FAILED', delivery_failure_reason: 'LOST' },
+  { status: 'RETURN_PENDING' },
+  { status: 'RETURNED', delivery_failure_reason: 'UNREACHABLE' },
+  { status: 'CANCELLED', cancel_reason: 'PAYMENT_EXPIRED' },
+].map((change, index) => ({
+  ...PENDING,
+  ...change,
+  order_id: PENDING.order_id.replace(/1$/, String(index + 1)),
+}));
+
+/** Responde las órdenes con el estado que tenga `current` en cada momento. */
+async function serveOrders(page: Page, current: () => object[]) {
+  await page.route('http://localhost:8000/orders?*', (route) =>
+    route.fulfill({ headers, json: { orders: current(), next_after: null } }),
+  );
+  await page.route('http://localhost:8000/orders', (route) =>
+    route.fulfill({ headers, json: { orders: current(), next_after: null } }),
+  );
+  await page.route('http://localhost:8000/orders/*', (route) => {
+    const id = route.request().url().split('/').at(-1);
+    const found = current().find((one) => (one as { order_id: string }).order_id === id);
+    return found
+      ? route.fulfill({ headers, json: found })
+      : route.fulfill({ headers, status: 404, json: { error: 'OrderNotFoundError' } });
+  });
+}
+
 const card = (page: Page, name: string) =>
   page.locator('of-product-card').filter({ has: page.getByRole('heading', { name }) });
 
@@ -70,6 +117,7 @@ async function useBrand(page: Page, brand: object) {
         },
         images: {
           empty_catalog: '/assets/brand/empty-catalog.svg',
+          empty_orders: '/assets/brand/empty-orders.svg',
           error: '/assets/brand/error.svg',
         },
         ...brand,
@@ -92,6 +140,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('http://localhost:8001/catalog/products?*', (route) =>
     route.fulfill({ headers, json: DETAILS }),
   );
+  await serveOrders(page, () => []);
   await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
     socket.onMessage(() => {
       socket.send(JSON.stringify({ type: 'pong' }));
@@ -229,11 +278,19 @@ for (const scheme of ['light', 'dark']) {
   ]) {
     test(`los textos cumplen AA con la marca ${String(primary)} en ${scheme}`, async ({ page }) => {
       await useBrand(page, { scheme, colors: { primary, on_primary } });
-      for (const path of ['/no-existe', '/catalogo']) {
+      await serveOrders(page, () => ORDERS);
+      for (const path of ['/no-existe', '/catalogo', '/ordenes', '/ordenes/nueva']) {
         await page.goto(path);
         await expect(page.getByRole('img', { name: 'Logo de Tienda Puerto' })).toBeVisible();
         await expect(heading(page)).toBeVisible();
         if (path === '/catalogo') await expect(card(page, JACKET.name)).toBeVisible();
+        if (path === '/ordenes') {
+          await expect(page.locator('.order')).toHaveCount(ORDERS.length);
+          await expect(page.getByRole('button', { name: 'Pagar' })).toBeVisible();
+        }
+        if (path === '/ordenes/nueva') {
+          await page.getByRole('button', { name: `Agregar ${JACKET.name}` }).click();
+        }
         await page.getByRole('button', { name: 'Mi cuenta' }).click();
         await expect(page.locator('html')).toHaveAttribute('data-scheme', scheme);
         await expect(page.getByRole('heading', { name: 'Mis datos' })).toBeVisible();
@@ -251,7 +308,7 @@ for (const scheme of ['light', 'dark']) {
 
 test('el catálogo se busca desde la barra, se filtra y muestra la ficha', async ({ page }) => {
   await page.goto('/ordenes');
-  const search = page.getByRole('searchbox', { name: 'Buscar producto o SKU' });
+  const search = page.getByRole('searchbox', { name: 'Buscar producto, SKU u orden' });
   await search.fill('CHAQUETA');
   await search.press('Enter');
 
@@ -358,6 +415,144 @@ test('si se pierde la respuesta de un ajuste, otro Enter lo repite sin aplicarlo
   expect(keys).toHaveLength(2);
   expect(keys[0]).not.toBe('');
   expect(keys[1]).toBe(keys[0]);
+});
+
+for (const width of [320, 390, 768, 1366, 1920]) {
+  test(`las órdenes caben en una ventana de ${String(width)} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await serveOrders(page, () => ORDERS);
+    const overflow = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+
+    await page.goto('/ordenes');
+    await expect(page.getByRole('button', { name: 'Pagar' })).toBeVisible();
+    expect(await overflow()).toBe(0);
+    await page.locator('.order').nth(2).click();
+    await expect(page).toHaveURL(/3$/);
+    const number = page.getByRole('heading', { level: 2, name: '7f3a1b2c' });
+    await expect(number).toBeInViewport({ ratio: 1 });
+
+    await page.goto('/ordenes/nueva');
+    await page.getByRole('button', { name: `Agregar ${JACKET.name}` }).click();
+    await expect(page.getByLabel(`Cantidad de ${JACKET.name}`)).toBeFocused();
+    expect(await overflow()).toBe(0);
+  });
+}
+
+test('crear una orden sin stock suficiente se corrige y se paga', async ({ page }) => {
+  const cors = {
+    ...headers,
+    'Access-Control-Allow-Headers': 'content-type, idempotency-key',
+  };
+  const keys: string[] = [];
+  let order: object = PENDING;
+  await serveOrders(page, () => [order]);
+  await page.route('http://localhost:8000/orders', (route) => {
+    const request = route.request();
+    if (request.method() !== 'POST') return route.fallback();
+    keys.push(request.headers()['idempotency-key'] ?? '');
+    return keys.length === 1
+      ? route.fulfill({
+          headers: cors,
+          status: 409,
+          json: {
+            error: 'InsufficientStockError',
+            detail: 'Stock insuficiente para AND-CHA-001: pedido 3, disponible 2',
+          },
+        })
+      : route.fulfill({ headers: cors, status: 201, json: order });
+  });
+  await page.route('http://localhost:8000/orders', (route) =>
+    route.request().method() === 'OPTIONS' ? route.fulfill({ headers: cors }) : route.fallback(),
+  );
+  await page.route(`http://localhost:8000/products/${JACKET.sku}`, (route) =>
+    route.fulfill({ headers, json: { ...JACKET, reserved: 3, available: 2 } }),
+  );
+  await page.route(`${ORDER_URL}/payment-transactions`, (route) =>
+    route.fulfill({
+      headers: cors,
+      json: { token: 't-1', amount: PENDING.total, currency: 'CLP', url: '', expires_at: '' },
+    }),
+  );
+  await page.route('http://localhost:8000/simulated-webpay/payments', (route) =>
+    route.fulfill({ headers: cors, json: {} }),
+  );
+  await page.route(`${ORDER_URL}/payment`, (route) => {
+    order = { ...PENDING, status: 'AWAITING_DISPATCH', seconds_left: null, payment_ref: 'WP-1' };
+    return route.fulfill({
+      headers: cors,
+      json: { order, payment_ref: 'WP-1', result: 'ACCEPTED' },
+    });
+  });
+
+  await page.goto('/ordenes/nueva');
+  await page.getByLabel('Buscar por nombre o SKU').fill('chaqueta');
+  await page.getByRole('button', { name: `Agregar ${JACKET.name}` }).press('Enter');
+  const quantity = page.getByLabel(`Cantidad de ${JACKET.name}`);
+  await quantity.fill('3');
+  const create = page.getByRole('button', { name: 'Crear orden' });
+  await create.click();
+  await expect(page.getByText('pedido 3, disponible 2')).toBeVisible();
+  await page.getByRole('button', { name: 'Usar 2' }).click();
+  await expect(quantity).toHaveValue('2');
+  await create.click();
+
+  await expect(page).toHaveURL(new RegExp(`/ordenes/${PENDING.order_id}$`));
+  await expect(page.getByText(/^Orden creada\. Págala antes/)).toBeVisible();
+  await expect(page.getByText(`Idempotency-Key ${keys[1] ?? ''}`)).toBeVisible();
+  // Lo rechazado no creó nada: la orden corregida es otra compra, con otra clave.
+  expect(keys[1]).not.toBe(keys[0]);
+
+  await page.getByRole('button', { name: 'Pagar' }).press('Enter');
+  const gateway = page.getByRole('dialog', { name: 'Pasarela de pago de prueba' });
+  await gateway.getByRole('button', { name: 'Aprobar pago' }).press('Enter');
+  await expect(gateway).toBeHidden();
+  await expect(page.getByText('Pago aprobado')).toBeVisible();
+  await expect(page.locator('.stamp')).toHaveText('Pagada, por despachar');
+  await expect(page.getByRole('heading', { level: 2, name: '7f3a1b2c' })).toBeFocused();
+});
+
+test('sin órdenes lo dice con su ilustración', async ({ page }) => {
+  await page.goto('/ordenes');
+  await expect(page.getByText('Aún no hay órdenes')).toBeVisible();
+  await expect(page.locator('.empty img')).toHaveJSProperty('naturalWidth', 200);
+});
+
+test('cancelar pide confirmación y muestra el stock que vuelve', async ({ page }) => {
+  let order: object = PENDING;
+  await serveOrders(page, () => [order]);
+  await page.route(`${ORDER_URL}/cancellation`, (route) => {
+    order = { ...PENDING, status: 'CANCELLED', cancel_reason: 'STORE', seconds_left: null };
+    return route.fulfill({
+      headers: { ...headers, 'Access-Control-Allow-Headers': 'content-type' },
+      json: order,
+    });
+  });
+  await page.goto('/ordenes');
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Cancelar' });
+  await expect(dialog.getByText('Vuelven al stock 3 unidades.')).toBeVisible();
+  await dialog.getByLabel('¿Quién cancela?').selectOption('Tienda');
+  await dialog.getByRole('button', { name: 'Cancelar la orden' }).click();
+
+  await expect(page.getByText('Orden cancelada: 3 unidades volvieron al stock')).toBeVisible();
+  await expect(page.locator('.stamp')).toHaveText('Cancelada');
+  await expect(page.locator('.order of-badge')).toHaveText('Cancelada');
+});
+
+test('buscar un número de orden la abre, y un número que no existe lo dice', async ({ page }) => {
+  await serveOrders(page, () => ORDERS);
+  await page.goto('/');
+  const search = page.getByRole('searchbox', { name: 'Buscar producto, SKU u orden' });
+  await search.fill(PENDING.order_id);
+  await search.press('Enter');
+  await expect(page.locator('.stamp')).toHaveText('Pendiente de pago');
+
+  await search.fill('00000000-0000-4000-8000-000000000000');
+  await search.press('Enter');
+  await expect(page.getByText('No encontramos la orden')).toBeVisible();
 });
 
 test('en una ventana angosta, los filtros siguen al botón que los abre', async ({ page }) => {

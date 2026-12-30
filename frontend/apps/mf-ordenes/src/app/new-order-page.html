@@ -1,0 +1,151 @@
+<div class="page">
+  <div class="between head">
+    <h1>Crear orden</h1>
+    <a class="button" routerLink="/ordenes">Volver a las órdenes</a>
+  </div>
+  @if (!allowed) {
+    <p class="notice warn">Tu cuenta no puede crear órdenes.</p>
+  } @else {
+    @if (products.failure(); as failure) {
+      <div class="notice bad" role="alert">
+        <span>No pudimos leer los productos. {{ failure }}</span>
+        <button type="button" (click)="products.load()">Reintentar</button>
+      </div>
+    }
+    <div class="columns">
+      @if (!locked()) {
+        <section class="card search" aria-labelledby="search-title">
+          <h2 id="search-title">Agregar productos</h2>
+          <label class="field">
+            Buscar por nombre o SKU
+            <input
+              #text
+              id="product-search"
+              type="search"
+              autocomplete="off"
+              [value]="query()"
+              (input)="query.set(text.value)"
+            />
+          </label>
+          @if (full()) {
+            <p class="notice warn" role="status">
+              La orden ya tiene el máximo de {{ maxLines() }} productos distintos.
+            </p>
+          }
+          <ul>
+            @for (product of results(); track product.sku) {
+              <li>
+                <span class="thumb">
+                  <of-product-photo [name]="product.name" [image]="products.image(product.sku)" />
+                </span>
+                <span class="what">
+                  <b>{{ product.name }}</b>
+                  <span class="muted small">
+                    <span class="mono">{{ product.sku }}</span> ·
+                    {{ store.money(product.price, product.currency) }} ·
+                    {{ product.available }}
+                    {{ product.available === 1 ? 'disponible' : 'disponibles' }}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  [disabled]="product.available === 0 || full()"
+                  [attr.aria-label]="'Agregar ' + product.name"
+                  (click)="add(product)"
+                >
+                  {{ product.available === 0 ? 'Sin stock' : 'Agregar' }}
+                </button>
+              </li>
+            }
+          </ul>
+          <p class="muted small" role="status">
+            @if (hidden() > 0) {
+              Hay {{ hidden() }} más: escribe para acotar.
+            } @else if (results().length === 0 && products.all() !== null) {
+              Ningún otro producto coincide.
+            }
+          </p>
+        </section>
+      }
+      <section class="card order" aria-labelledby="order-title">
+        <h2 id="order-title">Tu orden</h2>
+        <ul>
+          @for (line of lines(); track line.sku) {
+            <li [class.short]="line.short">
+              <span class="thumb">
+                <of-product-photo
+                  [name]="products.name(line.sku)"
+                  [image]="products.image(line.sku)"
+                />
+              </span>
+              <span class="what">
+                <b>{{ products.name(line.sku) }}</b>
+                @if (line.product; as product) {
+                  <span class="muted small">
+                    {{ store.money(product.price, product.currency) }} cada uno
+                  </span>
+                }
+              </span>
+              <input
+                #units
+                type="number"
+                min="1"
+                step="1"
+                [id]="quantityId(line.sku)"
+                [value]="line.quantity ?? units.value"
+                [readOnly]="locked()"
+                [attr.aria-label]="'Cantidad de ' + products.name(line.sku)"
+                [attr.aria-invalid]="line.short || line.quantity === null"
+                [attr.aria-describedby]="line.short ? 'short-' + line.sku : null"
+                (input)="change(line.sku, units.valueAsNumber)"
+              />
+              @if (line.product; as product) {
+                <b class="subtotal">{{ store.money('' + line.subtotal, product.currency) }}</b>
+              }
+              @if (!locked()) {
+                <button
+                  type="button"
+                  class="quiet"
+                  [attr.aria-label]="'Quitar ' + products.name(line.sku)"
+                  (click)="remove(line.sku)"
+                >
+                  Quitar
+                </button>
+              }
+              @if (line.short && !locked()) {
+                <p class="notice bad" [id]="'short-' + line.sku">
+                  @if (line.available; as available) {
+                    <span
+                      >Solo hay {{ available }}
+                      {{ available === 1 ? 'disponible' : 'disponibles' }}.</span
+                    >
+                    <button type="button" (click)="use(line.sku, available)">
+                      Usar {{ available }}
+                    </button>
+                  } @else {
+                    <span>Ya no queda stock: quítalo para continuar.</span>
+                  }
+                </p>
+              }
+            </li>
+          } @empty {
+            <li class="muted">Agrega al menos un producto.</li>
+          }
+        </ul>
+        @if (currency(); as currency) {
+          <div class="between sum cut">
+            <b>Total estimado</b>
+            <strong class="figure">{{ store.money('' + total(), currency) }}</strong>
+          </div>
+        }
+        <of-buy-button
+          label="Crear orden"
+          [purchase]="purchase()"
+          [disabled]="incomplete()"
+          (created)="created($event)"
+          (rejected)="rejected($event)"
+        />
+      </section>
+    </div>
+  }
+</div>

@@ -70,12 +70,19 @@ export class Store {
 
   /** Hora de un instante UTC en la zona de la tienda, por ejemplo 16:05. */
   time(instant: string): string {
-    return new Intl.DateTimeFormat(this.locale(), {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      timeZone: this.tenant()?.policies.timezone ?? 'America/Santiago',
-    }).format(new Date(instant));
+    return this.format(instant, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  }
+
+  /** Fecha de un instante UTC en la zona de la tienda, por ejemplo 16-12-2026. */
+  date(instant: string): string {
+    return this.format(instant, { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  private format(instant: string, options: Intl.DateTimeFormatOptions): string {
+    const timeZone = this.tenant()?.policies.timezone ?? 'America/Santiago';
+    return new Intl.DateTimeFormat(this.locale(), { ...options, timeZone }).format(
+      new Date(instant),
+    );
   }
 }
 

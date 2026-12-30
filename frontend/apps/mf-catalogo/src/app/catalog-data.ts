@@ -7,15 +7,15 @@ import {
   generalMessage,
   OrdersClient,
   Permissions,
+  productDetails,
   ProductOut,
   Store,
 } from '@orderflow/api';
 import { Live, LiveEvent } from '@orderflow/live';
-import { catchError, EMPTY, expand, Observable, reduce, startWith, Subject, switchMap } from 'rxjs';
+import { catchError, EMPTY, Observable, startWith, Subject, switchMap } from 'rxjs';
 
 /** Cuánto se resalta un dato que cambió en vivo (docs/ui-spec.md §5.1). */
 export const HIGHLIGHT_MS = 2_000;
-const PAGE_SIZE = 100;
 
 type Stock = Pick<ProductOut, 'on_hand' | 'reserved' | 'available'>;
 type Price = Pick<ProductOut, 'price' | 'currency'>;
@@ -119,16 +119,7 @@ export class CatalogData {
 
   private readDetails(): Observable<readonly CatalogProductOut[]> {
     this.failedDetails.set(false);
-    return this.audit.listProducts({ limit: PAGE_SIZE }).pipe(
-      expand(({ next_after }) =>
-        next_after === null
-          ? EMPTY
-          : this.audit.listProducts({ limit: PAGE_SIZE, after: next_after }),
-      ),
-      reduce<{ products: CatalogProductOut[] }, CatalogProductOut[]>(
-        (all, { products }) => [...all, ...products],
-        [],
-      ),
+    return productDetails(this.audit).pipe(
       catchError(() => {
         this.failedDetails.set(true);
         return EMPTY;

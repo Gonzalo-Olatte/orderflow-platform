@@ -7,7 +7,7 @@ import {
   RouterLinkActive,
   RouterOutlet,
 } from '@angular/router';
-import { Permission, Permissions, Store } from '@orderflow/api';
+import { ACTIVE_ORDERS, PAST_ORDERS, Permission, Permissions, Store } from '@orderflow/api';
 import { Live, LIVE_STATE_LABELS } from '@orderflow/live';
 import { Icon, Scheme, SchemeSwitch, ToastOutlet } from '@orderflow/ui';
 
@@ -16,6 +16,9 @@ const LINKS: readonly { path: string; label: string; any: readonly Permission[] 
   { path: '/ordenes', label: 'Órdenes', any: ['orders:read', 'orders:read_own'] },
   { path: '/auditoria', label: 'Auditoría', any: ['orders:read_timeline'] },
 ];
+
+/** Un número de orden completo, con guiones o sin ellos. */
+const ORDER_NUMBER = /^[\da-f]{8}(-?[\da-f]{4}){3}-?[\da-f]{12}$/i;
 
 @Component({
   selector: 'of-root',
@@ -34,6 +37,8 @@ export class Shell {
   /** Lo que busca el catálogo; está en la dirección para poder compartirlo y volver atrás. */
   protected readonly query = computed(() => this.params()?.get('q') ?? '');
   protected readonly menu = signal(false);
+  protected readonly active = { estado: ACTIVE_ORDERS };
+  protected readonly past = { estado: PAST_ORDERS };
   protected readonly loading = computed(() => this.router.currentNavigation() !== null);
   protected readonly links = computed(() =>
     LINKS.filter(({ any }) => any.some((permission) => this.permissions.can(permission))),
@@ -66,7 +71,9 @@ export class Shell {
 
   protected search(event: Event, text: string): void {
     event.preventDefault();
-    this.find(text.trim());
+    const wanted = text.trim();
+    if (ORDER_NUMBER.test(wanted)) void this.router.navigate(['/ordenes', wanted]);
+    else this.find(wanted);
   }
 
   /** Borrar el texto quita la búsqueda sin tener que enviarla. */

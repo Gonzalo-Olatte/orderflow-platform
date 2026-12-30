@@ -18,8 +18,8 @@
           #text
           type="search"
           enterkeyhint="search"
-          aria-label="Buscar producto o SKU"
-          placeholder="Buscar producto o SKU"
+          aria-label="Buscar producto, SKU u orden"
+          placeholder="Buscar producto, SKU u orden"
           [value]="query()"
           (input)="erase(text.value)"
         />
@@ -36,8 +36,16 @@
         <of-icon name="user" /><span>Mi cuenta</span>
       </button>
       @if (menu()) {
-        <section class="menu" id="account-menu" aria-labelledby="mine">
-          <h2 id="mine"><of-icon name="user" /> Mis datos</h2>
+        <section class="menu" id="account-menu" aria-label="Mi cuenta">
+          @if (permissions.can('orders:read_own')) {
+            <a routerLink="/ordenes" [queryParams]="active" (click)="menu.set(false)">
+              <of-icon name="truck" /> Órdenes activas
+            </a>
+            <a routerLink="/ordenes" [queryParams]="past" (click)="menu.set(false)">
+              <of-icon name="orders" /> Órdenes pasadas
+            </a>
+          }
+          <h2><of-icon name="user" /> Mis datos</h2>
           <p>Modo de pantalla</p>
           <of-scheme-switch />
           <small>Tu nombre y tu correo se podrán editar cuando exista el inicio de sesión.</small>

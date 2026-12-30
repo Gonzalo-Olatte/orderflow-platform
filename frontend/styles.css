@@ -136,7 +136,8 @@ button:hover,
   color: var(--muted);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled='true'] {
   background: var(--soft);
   color: var(--muted);
   cursor: not-allowed;

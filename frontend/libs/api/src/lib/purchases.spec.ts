@@ -66,6 +66,7 @@ describe('Purchases', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     sessionStorage.clear();
+    localStorage.clear();
   });
 
   afterEach(() => {
@@ -306,6 +307,66 @@ describe('Purchases', () => {
     accept(http);
 
     expect(await result).toMatchObject({ status: 'created' });
+  });
+});
+
+describe('Purchases.keyOf', () => {
+  const REMEMBERED = 'orderflow.order-keys';
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('recuerda con qué clave se creó cada orden, también al volver otro día', async () => {
+    const { purchases, http } = start();
+    const result = purchases.send(CART);
+    const key = accept(http);
+    await result;
+    expect(purchases.keyOf('o-1')).toBe(key);
+    expect(purchases.keyOf('o-2')).toBeUndefined();
+
+    sessionStorage.clear();
+    expect(start().purchases.keyOf('o-1')).toBe(key);
+  });
+
+  it('guarda las últimas 100, cada orden una vez', async () => {
+    const before = Array.from({ length: 100 }, (_, n) => [`o-${String(n)}`, `k-${String(n)}`]);
+    localStorage.setItem(REMEMBERED, JSON.stringify([...before, ['o-100', 'k-100']]));
+    const { purchases, http } = start();
+
+    const result = purchases.send(CART);
+    const key = accept(http);
+    await result;
+
+    expect(purchases.keyOf('o-1')).toBe(key);
+    expect(purchases.keyOf('o-99')).toBe('k-99');
+    expect(purchases.keyOf('o-100')).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem(REMEMBERED) ?? '')).toHaveLength(100);
+  });
+
+  it.each(['{', '{}'])('ignora un registro que no se entiende: %s', (text) => {
+    localStorage.setItem(REMEMBERED, text);
+
+    expect(start().purchases.keyOf('o-1')).toBeUndefined();
+  });
+
+  it('con el almacenamiento bloqueado compra igual, sin recordar la clave', async () => {
+    const blocked = () => {
+      throw new DOMException('bloqueado', 'SecurityError');
+    };
+    vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked });
+    const { purchases, http } = start();
+
+    const result = purchases.send(CART);
+    accept(http);
+
+    expect(await result).toMatchObject({ status: 'created' });
+    expect(purchases.keyOf('o-1')).toBeUndefined();
   });
 });
 

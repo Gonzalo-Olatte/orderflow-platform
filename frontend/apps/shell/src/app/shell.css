@@ -171,6 +171,16 @@ nav a.active {
   font-size: 15px;
 }
 
+.menu a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+}
+
 .menu p {
   font-size: 13px;
   font-weight: 600;

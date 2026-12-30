@@ -1,0 +1,192 @@
+:host {
+  position: sticky;
+  top: 146px;
+  flex: 1 1 340px;
+  min-width: 0;
+}
+
+/* La barra superior queda fija: al acercar el detalle no debe taparlo. */
+:host,
+.number {
+  scroll-margin: 180px 0 20px;
+}
+
+.detail > * {
+  flex: none;
+}
+
+.detail {
+  --barcode: 62px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px;
+  border: 2px solid var(--line);
+}
+
+.missing {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+}
+
+.top {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.top > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.number {
+  font-size: 62px;
+  line-height: 0.9;
+}
+
+.copy {
+  justify-content: space-between;
+  gap: 0 10px;
+}
+
+.copy .mono {
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+
+/* La orden es la guía pegada en la caja; su estado es un timbre. */
+.stamp {
+  flex: none;
+  max-width: 190px;
+  padding: 6px 14px;
+  border: 4px double currentColor;
+  border-radius: 8px;
+  font-family: var(--display);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  rotate: -5deg;
+}
+
+ol,
+ul,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+ol {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+ol li {
+  padding-top: 6px;
+  border-top: 8px solid var(--track);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+ol .reached {
+  border-color: var(--tone);
+  color: var(--text);
+}
+
+ol [aria-current] {
+  font-weight: 700;
+}
+
+ul {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.thumb {
+  flex: none;
+  width: 62px;
+  height: 62px;
+  overflow: hidden;
+  border-radius: 3px;
+}
+
+.sum {
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin: 0 -24px;
+  padding: 16px 24px 0;
+}
+
+.sum .stack {
+  flex: 1 1 160px;
+}
+
+.sum strong {
+  font-family: var(--display);
+  font-size: 46px;
+  line-height: 1;
+}
+
+dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+dd {
+  overflow-wrap: anywhere;
+}
+
+.actions > * {
+  flex: 1 1 130px;
+}
+
+/* Al lado de la lista, el detalle se desplaza por dentro y sus botones quedan siempre a la vista. */
+@media (width >= 1080px) {
+  .detail {
+    max-height: calc(100vh - 166px);
+    padding-bottom: 0;
+    overflow: auto;
+  }
+
+  .actions {
+    position: sticky;
+    bottom: 0;
+    padding: 12px 0 24px;
+    background: var(--card);
+  }
+}
+
+/* En una ventana angosta la orden elegida va antes de la lista, para no buscarla al final. */
+@media (width < 1080px) {
+  :host {
+    position: static;
+    flex-basis: 100%;
+  }
+
+  :host(.chosen) {
+    order: -1;
+  }
+}

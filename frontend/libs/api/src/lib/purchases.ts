@@ -12,6 +12,9 @@ const MAX_WAIT_SECONDS = 10;
 /** Mensaje mientras no se conoce el resultado y ya no se repite más. */
 export const PURCHASE_UNANSWERED = 'Tu compra se está procesando, revisa tus órdenes';
 const STORAGE_KEY = 'orderflow.purchases';
+const KEYS_STORAGE_KEY = 'orderflow.order-keys';
+/** De cuántas órdenes se recuerda la clave: las últimas creadas en este navegador. */
+const REMEMBERED_KEYS = 100;
 
 /** Lo que se compra: un carrito, o las líneas de una orden nueva. */
 export type PurchaseRequest = { readonly cart_id: string } | OrderIn;
@@ -45,6 +48,11 @@ export class Purchases {
   private readonly orders = inject(OrdersClient);
   private readonly pending = signal<ReadonlyMap<string, OpenPurchase>>(saved());
 
+  /** Con qué clave se creó la orden, o `undefined` si no se creó en este navegador: la API no la entrega. */
+  keyOf(orderId: string): string | undefined {
+    return rememberedKeys().get(orderId);
+  }
+
   /**
    * La compra abierta de ese carrito. Para una orden nueva, la única que puede haber, aunque sus líneas
    * sean otras.
@@ -73,6 +81,7 @@ export class Purchases {
       try {
         const order = await firstValueFrom(this.request(purchase));
         this.track(id, null);
+        remember(order.order_id, purchase.key);
         return { status: 'created', order };
       } catch (reason) {
         const error = reason as ApiError;
@@ -170,6 +179,27 @@ function waitMs({ code, retryAfter }: ApiError, attempt: number): number {
 
 function slot(request: PurchaseRequest): string {
   return 'cart_id' in request ? `cart/${request.cart_id}` : 'order';
+}
+
+function remember(orderId: string, key: string): void {
+  const others = [...rememberedKeys()].filter(([id]) => id !== orderId);
+  const keys = [[orderId, key], ...others].slice(0, REMEMBERED_KEYS);
+  try {
+    localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify(keys));
+  } catch {
+    // Sin almacenamiento, el detalle de la orden no muestra su clave.
+  }
+}
+
+/** La clave de cada orden, de la más nueva a la más antigua; ninguna si no se pueden leer. */
+function rememberedKeys(): ReadonlyMap<string, string> {
+  try {
+    return new Map(
+      JSON.parse(localStorage.getItem(KEYS_STORAGE_KEY) ?? '[]') as [string, string][],
+    );
+  } catch {
+    return new Map();
+  }
 }
 
 /** Las compras que quedaron abiertas al recargar; ninguna si no se pueden leer. */

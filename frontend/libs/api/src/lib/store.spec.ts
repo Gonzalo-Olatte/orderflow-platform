@@ -99,6 +99,9 @@ describe('Store', () => {
     expect(store.tenant()).toBeNull();
     expect(style.getPropertyValue('--brand')).toBe('');
     expect(store.time(NOON_UTC)).toBe('09:05');
+    expect(store.time('2026-12-28T03:05:00Z')).toBe('00:05');
+    // En Chile todavía es el día anterior.
+    expect(store.date('2026-12-28T02:59:00Z')).toBe('27-12-2026');
     expect(store.money('10000.00', 'CLP')).toBe('$10.000');
     expect(store.lowStock()).toBe(5);
     expect(logged).toHaveBeenCalledTimes(2);

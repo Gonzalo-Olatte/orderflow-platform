@@ -1,0 +1,64 @@
+import { inject, Injectable, signal } from '@angular/core';
+import {
+  ApiError,
+  AuditClient,
+  generalMessage,
+  OrdersClient,
+  productDetails,
+  ProductImageOut,
+  ProductOut,
+} from '@orderflow/api';
+import { catchError, EMPTY, firstValueFrom, forkJoin } from 'rxjs';
+
+/**
+ * El nombre y la foto de cada producto: las líneas de una orden solo traen su SKU. Si no se pueden leer, la
+ * orden se muestra igual, con el SKU y la imagen genérica.
+ */
+@Injectable({ providedIn: 'root' })
+export class Products {
+  private readonly orders = inject(OrdersClient);
+  private readonly audit = inject(AuditClient);
+  private readonly products = signal<ReadonlyMap<string, ProductOut> | null>(null);
+  private readonly images = signal<ReadonlyMap<string, ProductImageOut | null>>(new Map());
+  private readonly currentFailure = signal<string | null>(null);
+
+  /** `null` hasta la primera lectura. */
+  readonly all = this.products.asReadonly();
+  readonly failure = this.currentFailure.asReadonly();
+
+  load(): void {
+    this.currentFailure.set(null);
+    this.orders.listProducts().subscribe({
+      next: (products) => {
+        this.products.set(new Map(products.map((product) => [product.sku, product])));
+      },
+      error: (error: ApiError) => {
+        this.currentFailure.set(generalMessage(error));
+      },
+    });
+    productDetails(this.audit)
+      .pipe(catchError(() => EMPTY))
+      .subscribe((details) => {
+        this.images.set(new Map(details.map(({ sku, image }) => [sku, image])));
+      });
+  }
+
+  name(sku: string): string {
+    return this.all()?.get(sku)?.name ?? sku;
+  }
+
+  image(sku: string): ProductImageOut | null {
+    return this.images().get(sku) ?? null;
+  }
+
+  /** Vuelve a leer el stock de estos productos; si uno no responde, queda como estaba. */
+  async refresh(skus: readonly string[]): Promise<void> {
+    const reads = skus.map((sku) =>
+      this.orders.getProduct({ sku }).pipe(catchError(() => [this.all()?.get(sku)])),
+    );
+    const fresh = await firstValueFrom(forkJoin(reads));
+    const next = new Map(this.all());
+    for (const product of fresh) if (product) next.set(product.sku, product);
+    this.products.set(next);
+  }
+}

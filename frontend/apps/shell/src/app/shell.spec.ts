@@ -290,6 +290,42 @@ describe('barra superior', () => {
     expect(input.value).toBe('');
   });
 
+  it.each(['7f3a1b2c-0000-4000-8000-00000000000A', '7f3a1b2c0000400080000000000000Aa'])(
+    'buscar el número de orden %s la abre',
+    async (number) => {
+      const panel = setup();
+      await panel.open('/catalogo');
+      const input = panel.element.querySelector<HTMLInputElement>('[role="search"] input');
+      if (!input) throw new Error('No hay búsqueda');
+
+      input.value = ` ${number} `;
+      input.form?.dispatchEvent(new Event('submit', { cancelable: true }));
+      await panel.settle(MANIFEST, () => {
+        expect(TestBed.inject(Router).url).toBe(`/ordenes/${number}`);
+      });
+    },
+  );
+
+  it('"Mi cuenta" lleva a las órdenes activas y a las pasadas, y se cierra', async () => {
+    const panel = setup();
+    await panel.open('/catalogo');
+    for (const [position, url] of [
+      [
+        0,
+        '/ordenes?estado=PENDING_PAYMENT&estado=AWAITING_DISPATCH&estado=IN_DISPATCH&estado=DELIVERY_FAILED&estado=RETURN_PENDING',
+      ],
+      [1, '/ordenes?estado=DELIVERED&estado=RETURNED&estado=CANCELLED'],
+    ] as const) {
+      panel.press('[aria-controls="account-menu"]');
+      await panel.stable();
+      panel.element.querySelectorAll<HTMLElement>('#account-menu a')[position]?.click();
+      await panel.settle(MANIFEST, () => {
+        expect(TestBed.inject(Router).url).toBe(url);
+      });
+      expect(panel.element.querySelector('#account-menu')).toBeNull();
+    }
+  });
+
   it('sin permisos no muestra las secciones ni el carrito', async () => {
     const panel = setup();
     vi.spyOn(TestBed.inject(Permissions), 'can').mockReturnValue(false);
@@ -299,6 +335,9 @@ describe('barra superior', () => {
     expect(panel.element.querySelectorAll('nav a')).toHaveLength(0);
     expect(panel.element.querySelector('a[href="/carrito"]')).toBeNull();
     expect(panel.element.querySelector('[role="search"]')).toBeNull();
+    panel.press('[aria-controls="account-menu"]');
+    await panel.stable();
+    expect(panel.element.querySelector('#account-menu a')).toBeNull();
   });
 
   it('dice el estado real de la conexión en vivo y la hora del último cambio', async () => {
