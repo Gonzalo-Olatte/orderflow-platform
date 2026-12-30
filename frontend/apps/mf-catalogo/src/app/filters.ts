@@ -1,3 +1,4 @@
+import { hasWords } from '@orderflow/api';
 import { CatalogItem, Level } from './catalog-item';
 
 export type Facet = 'categoria' | 'marca';
@@ -56,10 +57,7 @@ export function passes(item: CatalogItem, filters: Filters): boolean {
 
 /** Busca cada palabra en el nombre o el SKU, sin distinguir mayúsculas ni tildes. */
 export function matches(item: CatalogItem, query: string): boolean {
-  const text = plain(`${item.name} ${item.sku}`);
-  return plain(query)
-    .split(/\s+/)
-    .every((word) => text.includes(word));
+  return hasWords(`${item.name} ${item.sku}`, query);
 }
 
 const URGENCY: Readonly<Record<Level, number>> = { bad: 0, warn: 1, ok: 2 };
@@ -75,12 +73,4 @@ export function bySku(one: CatalogItem, other: CatalogItem): number {
 
 function chosen(options: readonly string[], value: string): boolean {
   return options.length === 0 || options.includes(value);
-}
-
-function plain(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-    .trim();
 }

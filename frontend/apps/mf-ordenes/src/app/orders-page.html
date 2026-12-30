@@ -1,0 +1,151 @@
+@if (!id() && list.orders() === null && list.failure(); as failure) {
+  <of-state-message
+    [heading]="heading"
+    [message]="failure"
+    [image]="store.brand()?.images.error ?? '/assets/brand/error.svg'"
+    actionLabel="Reintentar"
+    (action)="list.reload()"
+  />
+} @else {
+  <div class="page">
+    <div class="between head">
+      <h1>{{ heading }}</h1>
+      <div class="row">
+        <button type="button" class="outline" (click)="list.reload()">Actualizar</button>
+        @if (permissions.can('orders:create_own')) {
+          <a class="button primary" routerLink="/ordenes/nueva">Crear orden</a>
+        }
+      </div>
+    </div>
+    <div class="filters">
+      <div class="row" role="group" aria-label="Qué órdenes ver">
+        @for (group of groups(); track group.label) {
+          <button
+            type="button"
+            class="outline"
+            [attr.aria-pressed]="group.on"
+            (click)="show(group.statuses)"
+          >
+            {{ group.label }}
+          </button>
+        }
+      </div>
+      @if (seesAll) {
+        <div class="row" role="group" aria-label="Filtrar por estado">
+          @for (option of statuses; track option.status) {
+            <button
+              type="button"
+              class="outline state-filter"
+              [class]="option.tone"
+              [attr.aria-pressed]="filter().includes(option.status)"
+              (click)="toggle(option.status)"
+            >
+              <of-icon [name]="option.icon" [size]="16" /> {{ option.label }}
+            </button>
+          }
+        </div>
+      }
+    </div>
+    <div class="notices" role="alert">
+      @if (list.failure(); as failure) {
+        <div class="notice bad">
+          <span
+            >{{
+              list.orders() === null
+                ? 'No pudimos leer las demás órdenes.'
+                : 'No pudimos leer las órdenes: la lista puede ser antigua.'
+            }}
+            {{ failure }}</span
+          >
+          <button type="button" (click)="list.reload()">Reintentar</button>
+        </div>
+      }
+    </div>
+    <div class="columns">
+      <section class="list" aria-label="Lista de órdenes" [attr.aria-busy]="list.loading()">
+        @for (order of list.orders(); track order.order_id) {
+          @let status = view(order);
+          <a
+            class="card order"
+            [routerLink]="['/ordenes', order.order_id]"
+            queryParamsHandling="preserve"
+            [attr.aria-current]="order.order_id === selected() ? 'true' : null"
+          >
+            <span class="photos">
+              @for (line of order.lines.slice(0, 3); track line.sku) {
+                <span>
+                  <of-product-photo
+                    [name]="products.name(line.sku)"
+                    [image]="products.image(line.sku)"
+                  />
+                </span>
+              }
+            </span>
+            <span class="what">
+              <b>{{ title(order) }}</b>
+              <span class="muted small">
+                <span class="mono" [title]="order.order_id">{{ number(order) }}</span>
+                · {{ store.date(order.created_at) }}, {{ store.time(order.created_at) }}
+              </span>
+            </span>
+            <span class="state">
+              <of-badge [tone]="status.tone" [icon]="status.icon">{{ status.label }}</of-badge>
+              <span class="muted small">{{ note(order, store) }}</span>
+            </span>
+            <b class="amount">{{ store.money(order.total, order.currency) }}</b>
+          </a>
+        } @empty {
+          @if (list.loading()) {
+            <div class="card skeleton" role="status" aria-label="Cargando las órdenes"></div>
+          } @else if (list.failure()) {
+            <!-- El aviso de arriba ya lo dice. -->
+          } @else if (filter().length > 0) {
+            <p class="card empty">Ninguna orden está en ese estado.</p>
+          } @else {
+            <div class="card empty">
+              <img
+                [src]="store.brand()?.images.empty_orders ?? '/assets/brand/empty-orders.svg'"
+                alt=""
+                width="200"
+                height="150"
+              />
+              <p>Aún no hay órdenes</p>
+              @if (permissions.can('orders:create_own')) {
+                <a class="button primary" routerLink="/ordenes/nueva">Crear orden</a>
+              }
+            </div>
+          }
+        }
+        @if (list.pageNumber() > 1 || list.hasNext()) {
+          <nav class="row pages" aria-label="Páginas de órdenes">
+            <button
+              type="button"
+              class="outline"
+              [attr.aria-disabled]="list.pageNumber() === 1 || !list.settled()"
+              (click)="list.previous()"
+            >
+              Anterior
+            </button>
+            <span class="card" role="status">Página {{ list.pageNumber() }}</span>
+            <button
+              type="button"
+              class="outline"
+              [attr.aria-disabled]="!list.hasNext() || !list.settled()"
+              (click)="list.next()"
+            >
+              Siguiente
+            </button>
+          </nav>
+        }
+      </section>
+      @for (id of shown(); track id) {
+        <of-order-detail
+          [class.chosen]="!!this.id()"
+          [orderId]="id"
+          [known]="known()"
+          [chosen]="!!this.id()"
+        />
+      }
+    </div>
+  </div>
+}

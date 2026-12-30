@@ -1,0 +1,131 @@
+@if (data.order(); as order) {
+  @let status = view(order);
+  <section class="card detail" aria-labelledby="order-number">
+    <div class="between top">
+      <div>
+        <span class="muted small">Orden</span>
+        <h2 id="order-number" class="number figure" tabindex="-1" [title]="order.order_id">
+          {{ number(order) }}
+        </h2>
+      </div>
+      <span class="stamp tone" [class]="status.tone">{{ status.label }}</span>
+    </div>
+    <div>
+      <div class="row copy">
+        <span class="mono muted">{{ order.order_id }}</span>
+        <button type="button" class="quiet" (click)="copy(order.order_id, 'Número de orden')">
+          Copiar número
+        </button>
+      </div>
+      @if (purchases.keyOf(order.order_id); as key) {
+        <div class="row copy">
+          <span class="mono muted">Idempotency-Key {{ key }}</span>
+          <button type="button" class="quiet" (click)="copy(key, 'Idempotency-Key')">
+            Copiar clave
+          </button>
+        </div>
+      }
+    </div>
+    <of-barcode [value]="number(order)" />
+    @if (data.failure(); as failure) {
+      <div class="notice bad" role="alert">
+        <span>No pudimos actualizar la orden: los datos pueden ser antiguos. {{ failure }}</span>
+        <button type="button" (click)="data.load()">Reintentar</button>
+      </div>
+    }
+    @if (data.liveStopped()) {
+      <div class="notice warn" role="status">
+        <span>Los cambios de esta orden no llegan en vivo.</span>
+        <button type="button" (click)="data.follow()">Volver a conectar</button>
+      </div>
+    }
+    @if (status.step >= 0) {
+      <ol [class]="status.tone" aria-label="Avance de la orden">
+        @for (step of steps; track $index) {
+          <li
+            [class.reached]="step.step <= status.step"
+            [attr.aria-current]="step.step === status.step ? 'step' : null"
+          >
+            {{ step.label }}
+          </li>
+        }
+      </ol>
+    }
+    <ul>
+      @for (line of order.lines; track $index) {
+        <li class="line">
+          <span class="thumb">
+            <of-product-photo [name]="products.name(line.sku)" [image]="products.image(line.sku)" />
+          </span>
+          <span class="what">
+            <b>{{ products.name(line.sku) }}</b>
+            <span class="muted small">
+              {{ line.quantity }} × {{ store.money(line.unit_price, order.currency) }}
+            </span>
+          </span>
+          <b>{{ store.money(line.subtotal, order.currency) }}</b>
+        </li>
+      }
+    </ul>
+    <div class="between sum cut" [class]="status.tone">
+      <span class="stack">
+        <b class="tone">{{ note(order, store) }}</b>
+        @if (data.secondsLeft(); as left) {
+          <span class="small" aria-hidden="true">Quedan {{ remaining(left) }}</span>
+        } @else if (data.secondsLeft() === 0) {
+          <span class="small">Venciendo…</span>
+        }
+      </span>
+      <strong>{{ store.money(order.total, order.currency) }}</strong>
+    </div>
+    @if (order.payment_ref || (order.tracking_number && order.status !== 'IN_DISPATCH')) {
+      <dl class="small">
+        @if (order.payment_ref) {
+          <div>
+            <dt class="muted">Pago</dt>
+            <dd>{{ order.payment_ref }}</dd>
+          </div>
+        }
+        @if (order.tracking_number && order.status !== 'IN_DISPATCH') {
+          <div>
+            <dt class="muted">Despacho</dt>
+            <dd>{{ order.courier }} · {{ order.tracking_number }}</dd>
+          </div>
+        }
+      </dl>
+    }
+    <div class="row actions">
+      @for (action of actions(); track action) {
+        <button
+          type="button"
+          [class.primary]="$first && action !== 'cancel' && action !== 'retract'"
+          [attr.aria-disabled]="data.busy()"
+          (click)="start(action)"
+        >
+          {{ labels[action].label }}
+        </button>
+      }
+      @if (permissions.can('orders:read_timeline')) {
+        <a class="button" [routerLink]="['/ordenes', order.order_id, 'auditoria']">Ver auditoría</a>
+      }
+    </div>
+    <p class="visually-hidden" aria-live="polite">{{ announcement() }}</p>
+  </section>
+  @if (dialog(); as action) {
+    @if (action === 'pay') {
+      <of-payment-dialog [order]="order" (closed)="dialog.set(null)" />
+    } @else {
+      <of-order-dialog [order]="order" [action]="action" (closed)="dialog.set(null)" />
+    }
+  }
+} @else if (data.failure(); as failure) {
+  <div class="card missing" role="alert">
+    <p>{{ failure }}</p>
+    <div class="row">
+      <button type="button" class="primary" (click)="data.load()">Reintentar</button>
+      <a class="button" routerLink="/ordenes">Ver todas las órdenes</a>
+    </div>
+  </div>
+} @else {
+  <div class="card skeleton" role="status" aria-label="Cargando la orden"></div>
+}

@@ -283,13 +283,15 @@ modo en la cuenta de cada persona (los dos últimos dependen del inicio de sesi�
 ## 4. Estructura común
 
 - **Barra superior** en el color de la tienda, fija al desplazarse en pantallas de 600 px o más:
-  - Primera línea: logo y nombre de la tienda con su moneda, búsqueda por producto o SKU (la de órdenes
-    llega con su detalle, 4.3.4), "Mi cuenta" y, a su lado, el carrito.
+  - Primera línea: logo y nombre de la tienda con su moneda, búsqueda por producto o SKU, que
+    también abre una orden si se escribe su número completo, "Mi cuenta" y, a su lado, el carrito.
   - Segunda línea: las secciones (Catálogo y stock, Órdenes, Auditoría) y el indicador de conexión en
     vivo (§6).
-- **Mi cuenta:** "Mis datos", con el modo de pantalla. Las órdenes activas y pasadas se suman con la
-  4.3.4, y editar los datos, con el inicio de sesión.
-- **Filtros:** a la derecha de la lista; en ventanas angostas se abren con un botón.
+- **Mi cuenta:** "Órdenes activas" y "Órdenes pasadas", que abren la lista con ese filtro y piden
+  `orders:read_own`, y "Mis datos", con el modo de pantalla. Editar los datos se suma con el inicio de
+  sesión.
+- **Filtros:** en el catálogo, a la derecha de la lista; en ventanas angostas se abren con un botón. En
+  órdenes son pocos y van sobre la lista, siempre a la vista.
 - **Indicadores** arriba de cada lista: el catálogo muestra unidades libres, apartadas,
   productos con pocas unidades y sin stock.
 - **Contenido:** ancho máximo 1480 px; en pantallas de menos de 760 px las tablas pasan a tarjetas
@@ -463,23 +465,43 @@ se mantiene.
 | Ver la lista y abrir una orden | `orders:read` (todas) u `orders:read_own` (solo las propias) |
 | Crear orden                    | `orders:create_own`                                          |
 
-- Tabla: número corto de orden (8 primeros caracteres, el completo al pasar el cursor y con botón
-  copiar), fecha de creación, estado (insignia de color, §5.5), total y una columna "Plazo o motivo":
-  "Pagar antes de" en Pendiente de pago, courier y seguimiento en En despacho, "Retracto hasta" en
-  Entregada y el motivo en Cancelada.
-- Filtro por uno o varios estados y páginas de 20, con `GET /orders?status=…&after=…`. Cada página trae
+- Una tarjeta por orden: fotos de hasta tres productos, el nombre del primero ("Botas de trekking y 2
+  más"), número corto (8 primeros caracteres, el completo al pasar el cursor), fecha de creación, estado
+  (insignia de color, §5.5) con su plazo o motivo, y total. Si no se pueden leer los nombres se muestra el
+  SKU, y sin foto, la imagen genérica.
+- Al lado, el detalle (§5.5) de la orden elegida o, si no se eligió ninguna, de la primera. En ventanas de
+  menos de 1080 px la elegida pasa sobre la lista. Elegir otra conserva la página y los filtros.
+  "Actualizar" no cambia de orden mientras siga en la página, aunque haya otra más nueva arriba.
+- **Plazo o motivo**, en la lista y en el detalle:
+
+  | Estado                | Texto                                                                                                |
+  | --------------------- | ---------------------------------------------------------------------------------------------------- |
+  | Pendiente de pago     | "Pagar antes de las 18:40", o "Pagar antes del 31-12-2026, 00:10" si no es hoy                       |
+  | Confirmando pago      | "Esperando la respuesta de la pasarela"                                                              |
+  | Pagada, por despachar | "Lista para preparar"                                                                                |
+  | En despacho           | Courier y número de seguimiento                                                                      |
+  | Entregada             | "Retracto hasta el 22-12-2026, 23:59" o "El retracto venció el 22-12-2026"                           |
+  | No entregada          | El motivo y "vuelve a la bodega"; si se perdió, "El courier perdió el paquete: reembolso solicitado" |
+  | Devolución en camino  | "Retracto: falta recibir el producto"                                                                |
+  | Devuelta              | "Por retracto", o el motivo de la entrega fallida, y "reembolso solicitado"                          |
+  | Cancelada             | El motivo y "3 unidades volvieron al stock"                                                          |
+
+- Filtros "Todas", "Activas" y "Pasadas" (entregadas, devueltas y canceladas), y uno por estado para quien
+  tiene `orders:read`. Quedan en la dirección: `/ordenes?estado=IN_DISPATCH&estado=DELIVERED`.
+- Páginas de 20, con `GET /orders?status=…&after=…`. Cada página trae
   en `next_after` el `after` de la siguiente, o `null` si no hay más. Las páginas no llevan número: para
   volver atrás, el panel recuerda los `after` que ya usó.
-- Una orden nueva aparece al volver a pedir la primera página y no mueve las demás.
+- Una orden nueva aparece al volver a pedir la primera página y no mueve las demás. "Actualizar" relee la
+  página: en vivo solo cambia la orden del detalle, también en su tarjeta.
 - **Vacío:** "Aún no hay órdenes" con `images.empty_orders` y botón "Crear orden".
 
 ### 5.4 Órdenes: creación (`/ordenes/nueva`)
 
-Toda la vista, con "Agregar línea" y "Crear orden", pide `orders:create_own`.
+Toda la vista, con "Agregar" y "Crear orden", pide `orders:create_own`.
 
-- Formulario de líneas: producto (buscador por SKU o nombre que muestra el disponible), cantidad y
-  subtotal estimado; botón "Agregar línea" hasta `effective_max_order_lines` (por defecto 150,
-  el tope de la plataforma). Total estimado abajo.
+- A un lado, el buscador por SKU o nombre, con el disponible y "Agregar" en cada producto (6 a la vez), hasta
+  `effective_max_order_lines` productos distintos (por defecto 150, el tope de la plataforma). Al otro, la
+  orden: cantidad, subtotal estimado y "Quitar" por línea, y el total estimado.
 - **Idempotencia:** ver §7.1. El botón es `of-buy-button` con el texto "Crear orden". El formulario queda
   bloqueado mientras el resultado de un envío no se conozca; si se recarga la página, muestra las líneas
   ya enviadas (`Purchases.open`).
@@ -487,22 +509,25 @@ Toda la vista, con "Agregar línea" y "Crear orden", pide `orders:create_own`.
   ("Stock insuficiente para MUG-002: pedido 3, disponible 1") y el panel vuelve a leer
   `GET /products/{sku}` de cada línea para marcar en rojo las que no alcanzan y ofrecer "Usar N" con el
   disponible actual. El panel no interpreta el texto de `detail`.
-- Éxito (201): navega al detalle con el toast "Orden creada. Tienes hasta las 18:40 para pagar".
+- Éxito (201): navega al detalle con el toast "Orden creada. Págala antes de las 18:40". Si un reintento tardío
+  devuelve una orden que ya cambió, el toast dice "La orden ya estaba creada: Cancelada".
 
 ### 5.5 Órdenes: detalle (`/ordenes/:id`)
 
-- Cabecera: número de orden, insignia de estado, total, y según el estado "Pagar antes de" (la hora
+- Cabecera: número de orden con botón "Copiar número", insignia de estado, total, y según el estado "Pagar antes de" (la hora
   de `pay_until` en hora del tenant, con la cuenta regresiva contada desde `seconds_left` como en
   §5.2; al llegar a 0 muestra "Venciendo…" hasta que llega `OrderCancelled` o la relectura) o
   "Retracto hasta", en hora del tenant. `retract_until` es la
   medianoche que cierra el último día del plazo: se muestra como ese último día ("Retracto hasta el
   22-12-2026, 23:59"), nunca como "23-12-2026 00:00".
-- Líneas con precio unitario congelado y subtotal; datos de pago (`payment_ref`), de despacho
+- **`Idempotency-Key`** con que se creó la orden, bajo su número y con "Copiar clave". La API no la entrega:
+  la recuerda el navegador que la creó, para sus últimas 100 órdenes. En otro equipo no se muestra.
+- Líneas con foto, precio unitario congelado y subtotal; datos de pago (`payment_ref`), de despacho
   (`courier`, `tracking_number`) y motivo de cancelación cuando existan.
 - **Avance:** indicador de pasos con las mismas etiquetas que las insignias: Pendiente de pago →
   Pagada, por despachar → En despacho → Entregada. El paso actual se marca (`aria-current="step"`);
-  Cancelada, No entregada, Devolución en camino y Devuelta reemplazan el indicador por su insignia y
-  la fecha.
+  Cancelada, No entregada, Devolución en camino y Devuelta no muestran el indicador: basta su insignia y el
+  motivo. La fecha de esos cambios está en la auditoría.
 - Enlace "Ver auditoría" a la línea de tiempo.
 - **Acciones según el estado:** solo se muestran las válidas y con permiso (segunda tabla).
 
@@ -535,8 +560,10 @@ Toda la vista, con "Agregar línea" y "Crear orden", pide `orders:create_own`.
   pago" y "Rechazar pago". La elección se envía a la `url` de la transacción (`{token, approve}`) y
   después se confirma con `POST /orders/{id}/payment` (`{token}`). Cerrar el diálogo sin elegir no
   cobra nada y "Pagar" crea otra transacción. Resultado `ACCEPTED` (200): toast "Pago aprobado".
-  `REJECTED` (200): la orden pasa a Cancelada con "Pago rechazado".
-- **Cancelar:** diálogo de confirmación con motivo (Cliente / Tienda). Elegir el motivo pide
+  `REJECTED` (200): la orden pasa a Cancelada con "Pago rechazado". Si falla la red, "Reintentar" repite la
+  misma transacción con la misma elección: no se cobra dos veces.
+- **Cancelar:** diálogo de confirmación con las unidades que vuelven al stock y el motivo (Cliente /
+  Tienda). Al terminar avisa "Orden cancelada: 3 unidades volvieron al stock". Elegir el motivo pide
   `orders:cancel`; quien solo tiene `orders:cancel_own` no ve el selector y se envía `CUSTOMER`. Si
   estaba pagada: "Se solicitará el reembolso del pago".
 - **Despachar:** diálogo con courier y número de seguimiento (máximo 80 caracteres cada uno).
@@ -558,8 +585,12 @@ Toda la vista, con "Agregar línea" y "Crear orden", pide `orders:create_own`.
   de pago) actualiza la cabecera y las acciones sin recargar y muestra un toast.
 - **409 `InvalidOrderTransitionError`** (otra pestaña ya la canceló): toast "La orden cambió
   mientras la veías" y recarga del detalle.
-  Si pasó al pagar, no se cobró nada: "Se acabó el tiempo para pagar. No se te cobró nada" cuando el
-  plazo terminó y "La orden ya no se puede pagar. No se te cobró nada" en los demás casos.
+  Si pasó al pagar, el panel relee la orden y dice por qué:
+  - El plazo terminó: "Se acabó el tiempo para pagar. No se te cobró nada".
+  - Tiene `payment_ref`: "Esta orden ya tenía un pago registrado".
+  - No se pudo releer, u otro pago está en curso: "No sabemos si el pago anterior se completó. Revisa la
+    orden antes de volver a pagar".
+  - Los demás casos: "La orden ya no se puede pagar. No se te cobró nada".
 - **409 `PaymentInProgressError`** (al pagar o cancelar mientras otro pago de la orden espera la
   respuesta de la pasarela): toast "Estamos confirmando un pago de esta orden. Espera unos segundos"
   y recarga del detalle. Mientras tanto la orden no vence.

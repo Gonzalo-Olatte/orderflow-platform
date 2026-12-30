@@ -16,7 +16,7 @@ pantalla y por qué se eligió esta arquitectura está en [`docs/ui-spec.md`](..
 | `libs/api`          | Cliente generado de las dos APIs, `ApiError` y permisos (`@orderflow/api`) |        |
 | `libs/live`         | Conexión en vivo (`@orderflow/live`)                                       |        |
 
-El catálogo ya está construido. El carrito, las órdenes y la auditoría todavía muestran un mensaje de
+El catálogo y las órdenes ya están construidos. El carrito y la auditoría todavía muestran un mensaje de
 "en construcción".
 
 ## Instalar Node
@@ -104,7 +104,8 @@ orders.createOrder({ 'Idempotency-Key': key, body: { items: [{ sku: 'TSH-001', q
   Usa `Purchases`, que envía cada compra con una sola clave y la repite en silencio hasta conocer el
   resultado ([`docs/ui-spec.md` §7.1](../docs/ui-spec.md)). `Purchases.open(compra)` dice si hay una sin
   resultado: mientras tanto la pantalla no deja editar los datos. Si el cliente cambia el carrito después de
-  un rechazo, la pantalla llama a `dismiss()` del botón para borrar ese mensaje.
+  un rechazo, la pantalla llama a `dismiss()` del botón para borrar ese mensaje. `Purchases.keyOf(orden)` es
+  la clave con que se creó, si se creó en este navegador.
 
 - Toda petición espera 15 s como máximo y todo error de HTTP llega como `ApiError`.
 
