@@ -59,7 +59,10 @@ def test_running_it_again_changes_nothing():
 def test_existing_products_are_not_overwritten():
     store = InMemoryStore()
     seed(lambda: InMemoryUnitOfWork(store), TENANT, CATALOG[:1])
-    adjust_stock(InMemoryUnitOfWork(store), AdjustStock(sku="AND-CHA-001", change=-2))
+    adjust_stock(
+        InMemoryUnitOfWork(store),
+        AdjustStock(idempotency_key="ajuste-1", sku="AND-CHA-001", change=-2),
+    )
     change_price(InMemoryUnitOfWork(store), ChangePrice(sku="AND-CHA-001", price="79990"))
 
     report = seed(lambda: InMemoryUnitOfWork(store), TENANT)

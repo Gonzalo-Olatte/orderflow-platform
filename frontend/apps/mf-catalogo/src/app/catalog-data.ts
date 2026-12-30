@@ -12,18 +12,10 @@ import {
 } from '@orderflow/api';
 import { Live, LiveEvent } from '@orderflow/live';
 import { catchError, EMPTY, expand, Observable, reduce, startWith, Subject, switchMap } from 'rxjs';
-import { CatalogItem } from './catalog-item';
 
 /** Cuánto se resalta un dato que cambió en vivo (docs/ui-spec.md §5.1). */
 export const HIGHLIGHT_MS = 2_000;
 const PAGE_SIZE = 100;
-
-/** Un ajuste enviado cuyo efecto todavía no se conoce, con el producto como estaba al enviarlo. */
-export interface OpenAdjustment {
-  readonly before: CatalogItem;
-  /** Se espera la respuesta; si es falso, la respuesta se perdió. */
-  readonly saving: boolean;
-}
 
 type Stock = Pick<ProductOut, 'on_hand' | 'reserved' | 'available'>;
 type Price = Pick<ProductOut, 'price' | 'currency'>;
@@ -52,10 +44,8 @@ export class CatalogData {
   private readonly currentProducts = signal<readonly ProductOut[] | null>(null);
   private readonly currentDetails = signal<ReadonlyMap<string, CatalogProductOut> | null>(null);
   private readonly currentFailure = signal<string | null>(null);
-  private readonly upToDate = signal(false);
   private readonly failedDetails = signal(false);
   private readonly stoppedLive = signal(false);
-  private readonly openAdjustments = signal<ReadonlyMap<string, OpenAdjustment>>(new Map());
   private readonly highlighted = signal<ReadonlySet<string>>(new Set());
   private readonly lastChange = signal('');
 
@@ -65,11 +55,7 @@ export class CatalogData {
   readonly details = this.currentDetails.asReadonly();
   /** Por qué falló la última lectura de los productos. */
   readonly failure = this.currentFailure.asReadonly();
-  /** Si la última lectura de los productos ya respondió bien. */
-  readonly fresh = this.upToDate.asReadonly();
   readonly detailsFailed = this.failedDetails.asReadonly();
-  /** Por SKU. Viven aquí y no en el diálogo: cerrarlo y volver a abrirlo no los olvida. */
-  readonly adjustments = this.openAdjustments.asReadonly();
   /** El servidor rechazó la suscripción: los cambios de precio y stock no llegan solos. */
   readonly liveStopped = this.stoppedLive.asReadonly();
   /** El último cambio en palabras, para quien usa un lector de pantalla. */
@@ -87,7 +73,6 @@ export class CatalogData {
         this.currentProducts.set(
           products.map((product) => ({ ...product, ...this.received.get(product.sku) })),
         );
-        this.upToDate.set(true);
       });
     this.reads
       .pipe(
@@ -111,16 +96,6 @@ export class CatalogData {
     this.reads.next();
   }
 
-  /** Registra en qué está el ajuste de un producto; `null` cuando ya se conoce su resultado. */
-  track(sku: string, adjustment: OpenAdjustment | null): void {
-    this.openAdjustments.update((all) => {
-      const next = new Map(all);
-      if (adjustment === null) next.delete(sku);
-      else next.set(sku, adjustment);
-      return next;
-    });
-  }
-
   /** Si el precio o la cantidad disponible cambió hace menos de `HIGHLIGHT_MS`. */
   changed(part: Part, sku: string): boolean {
     return this.highlighted().has(`${part}:${sku}`);
@@ -134,7 +109,6 @@ export class CatalogData {
   private readProducts(): Observable<readonly ProductOut[]> {
     this.received.clear();
     this.currentFailure.set(null);
-    this.upToDate.set(false);
     return this.orders.listProducts().pipe(
       catchError((error: ApiError) => {
         this.currentFailure.set(generalMessage(error));

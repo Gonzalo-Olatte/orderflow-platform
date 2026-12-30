@@ -391,7 +391,7 @@ def test_repeating_the_checkout_with_the_same_key_returns_the_same_order(store):
 def test_the_same_key_for_another_cart_is_refused(store):
     buy(store, filled(store))
 
-    with pytest.raises(IdempotencyKeyReusedError, match="compra-1 ya se usó con otro cuerpo"):
+    with pytest.raises(IdempotencyKeyReusedError, match="compra-1 ya se usó con otros datos"):
         buy(store, filled(store))
 
 

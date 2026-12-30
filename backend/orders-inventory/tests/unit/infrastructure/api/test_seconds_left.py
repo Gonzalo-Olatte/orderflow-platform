@@ -16,7 +16,9 @@ def shirts(client):
         "/products",
         json={"sku": "TSH-001", "name": "Polera", "price": "9990", "currency": "CLP"},
     )
-    client.post("/products/TSH-001/stock-adjustments", json={"change": 5})
+    headers = {"Idempotency-Key": "ajuste-1"}
+    url = "/products/TSH-001/stock-adjustments"
+    assert client.post(url, json={"change": 5}, headers=headers).status_code == 200
 
 
 def later(monkeypatch, response_instant, seconds: float) -> None:

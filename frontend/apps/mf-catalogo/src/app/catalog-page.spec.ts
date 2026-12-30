@@ -14,6 +14,7 @@ import { EventUpdate, Live } from '@orderflow/live';
 import { Toasts } from '@orderflow/ui';
 import { Subject } from 'rxjs';
 import { HIGHLIGHT_MS } from './catalog-data';
+import { CatalogPage as CatalogPageComponent } from './catalog-page';
 import { routes } from './routes';
 
 const PRODUCTS = 'https://orders.test/products';
@@ -919,86 +920,187 @@ describe('ajuste de stock', () => {
     expect(page.text('[role=alert]')).toBe('');
   });
 
-  it('sin saber si se guardó, muestra lo que había y lo que hay, y no se repite con Enter', async () => {
+  const UNKNOWN = 'No sabemos si el ajuste se guardó. Guárdalo de nuevo: no se aplicará dos veces';
+  const REPLAYED = { headers: { 'Idempotent-Replayed': 'true' } };
+
+  function field(page: Page) {
+    const input = page.element.querySelector<HTMLInputElement>('dialog input');
+    if (!input) throw new Error('El diálogo está cerrado');
+    return input;
+  }
+
+  /** La única petición de ajuste en curso, con su clave. */
+  function sent(page: Page) {
+    const call = page.http.expectOne(URL);
+    return { call, key: call.request.headers.get('Idempotency-Key') };
+  }
+
+  async function lose(page: Page, call = sent(page).call) {
+    call.error(new ProgressEvent('error'));
+    await vi.waitFor(async () => {
+      await page.stable();
+      expect(page.text('[role=alert]')).toBe(UNKNOWN);
+    });
+  }
+
+  async function closed(page: Page) {
+    await vi.waitFor(async () => {
+      await page.stable();
+      expect(page.element.querySelector('dialog')).toBeNull();
+    });
+  }
+
+  async function reopen(page: Page) {
+    await page.click('Volver');
+    await page.click('Ajustar stock', page.card(JACKET.sku));
+  }
+
+  it('sin saber si se guardó, conserva la cantidad y la repite con la misma clave', async () => {
     const { page, submit, save } = await openAdjust();
     const preview = () => page.text('#adjust-preview');
     await page.type('dialog input', '10');
     submit();
-    page.http.expectOne(URL).error(new ProgressEvent('error'));
-    await vi.waitFor(async () => {
-      await page.stable();
-      expect(preview()).toBe('Antes del ajuste había 5 en bodega. Revisando la bodega…');
-    });
-    expect(page.text('[role=alert]')).toBe(UNKNOWN);
-    expect(page.element.querySelector<HTMLInputElement>('dialog input')?.value).toBe('');
-
-    // Sin haber leído la bodega no se puede enviar otro.
-    page.http.expectOne(PRODUCTS).error(new ProgressEvent('error'));
-    await page.stable();
-    expect(preview()).toBe(
-      'Antes del ajuste había 5 en bodega. No pudimos comprobar cuántas hay ahora.',
-    );
-    await page.type('dialog input', '10');
-    expect(save()?.disabled).toBe(true);
-    submit();
-    page.http.expectNone(URL);
-    await page.type('dialog input', '');
-
-    await page.click('Comprobar de nuevo');
-    page.http.expectOne(PRODUCTS).flush([{ ...JACKET, on_hand: 15, available: 13 }]);
-    await page.stable();
-    expect(preview()).toBe(
-      'Antes del ajuste había 5 en bodega. En bodega hay 15. Apartadas en órdenes: 2.',
-    );
-    submit();
-    page.http.expectNone(URL);
-
-    await page.type('dialog input', '1');
-    submit();
-    await page.stable();
-    expect(preview()).toBe('En bodega pasará de 15 a 16. Apartadas en órdenes: 2.');
-    page.http.expectOne(URL);
-  });
-
-  it('cerrar y volver a abrir no olvida un ajuste sin resultado', async () => {
-    const { page, submit, save } = await openAdjust();
-    const preview = () => page.text('#adjust-preview');
-    const reopen = async () => {
-      await page.click('Volver');
-      await page.click('Ajustar stock', page.card(JACKET.sku));
-    };
-    await page.type('dialog input', '10');
-    submit();
-    await reopen();
-
-    // Todavía sin respuesta: no se puede escribir ni enviar otro.
-    expect(save()?.textContent.trim()).toBe('Guardando…');
-    expect(page.element.querySelector<HTMLInputElement>('dialog input')?.readOnly).toBe(true);
-    submit();
-    page.http.expectOne(URL).error(new ProgressEvent('error'));
-    await vi.waitFor(async () => {
-      await page.stable();
-      expect(preview()).toBe('Antes del ajuste había 5 en bodega. Revisando la bodega…');
-    });
-    page.http.expectOne(PRODUCTS).error(new ProgressEvent('error'));
-    await reopen();
-    await page.type('dialog input', '10');
-    expect(save()?.disabled).toBe(true);
-
-    await page.click('Comprobar de nuevo');
-    expect(document.activeElement).toBe(page.element.querySelector('dialog input'));
-    page.http.expectOne(PRODUCTS).flush([{ ...JACKET, on_hand: 15, available: 13 }]);
-    await page.stable();
-    expect(preview()).toContain('Antes del ajuste había 5 en bodega.');
+    const first = sent(page);
+    await lose(page, first.call);
+    // La bodega ya incluye el ajuste: no se anuncia otra suma.
+    await page.answer([{ ...JACKET, on_hand: 15, available: 13 }]);
+    expect(preview()).toBe('En bodega hay 15. Apartadas en órdenes: 2.');
+    expect([field(page).value, field(page).readOnly]).toEqual(['10', true]);
+    expect(page.texts('dialog button')).toEqual(['Guardar ajuste', 'Volver']);
     expect(save()?.disabled).toBe(false);
 
-    // Ya se vio el resultado: la siguiente vez se empieza de cero.
-    await reopen();
+    submit();
+    await page.stable();
     expect(preview()).toBe('En bodega hay 15. Apartadas en órdenes: 2.');
+    expect(page.text('[role=alert]')).toBe('');
+    const second = sent(page);
+    expect(second.key).toBe(first.key);
+    expect(second.call.request.body).toEqual({ change: 10 });
+    second.call.flush({ ...JACKET, on_hand: 15, available: 13 }, REPLAYED);
+
+    await closed(page);
+    expect(TestBed.inject(Toasts).visible()).toMatchObject([
+      {
+        text: 'El ajuste ya estaba guardado y no se repitió: Chaqueta cortaviento, 15 en bodega',
+      },
+    ]);
   });
 
-  const UNKNOWN =
-    'No sabemos si el ajuste se guardó. Revisa las unidades en bodega antes de repetirlo';
+  it('dos ajustes iguales a propósito llevan dos claves', async () => {
+    const { page, submit } = await openAdjust();
+    const keys: (string | null)[] = [];
+    for (let time = 0; time < 2; time++) {
+      await page.type('dialog input', '10');
+      submit();
+      const { call, key } = sent(page);
+      keys.push(key);
+      call.flush(JACKET);
+      await closed(page);
+      await page.answer();
+      await page.click('Ajustar stock', page.card(JACKET.sku));
+      expect([field(page).value, field(page).readOnly]).toEqual(['', false]);
+    }
+
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it('un retiro que ya se descontó se puede repetir aunque no alcance el stock', async () => {
+    const { page, submit, save } = await openAdjust();
+    await page.type('dialog input', '-3');
+    submit();
+    await lose(page);
+    await page.answer([{ ...JACKET, on_hand: 2, available: 0 }]);
+
+    expect(page.text('[role=alert]')).toBe(UNKNOWN);
+    expect(save()?.disabled).toBe(false);
+  });
+
+  it('cerrar y volver a abrir conserva un ajuste sin resultado', async () => {
+    const { page, submit } = await openAdjust();
+    await page.type('dialog input', '10');
+    submit();
+    const first = sent(page);
+    await lose(page, first.call);
+    await page.answer();
+
+    await reopen(page);
+
+    expect([field(page).value, field(page).readOnly]).toEqual(['10', true]);
+    expect(page.text('[role=alert]')).toBe(UNKNOWN);
+    submit();
+    expect(sent(page).key).toBe(first.key);
+  });
+
+  it('salir de la vista y volver conserva un ajuste sin resultado', async () => {
+    const { page, submit } = await openAdjust();
+    await page.type('dialog input', '10');
+    submit();
+    const first = sent(page);
+    await lose(page, first.call);
+    page.leave();
+
+    const again = TestBed.createComponent(CatalogPageComponent);
+    await again.whenStable();
+    page.http.match(PRODUCTS).forEach((call) => {
+      if (!call.cancelled) call.flush([JACKET]);
+    });
+    await again.whenStable();
+    const element = again.nativeElement as HTMLElement;
+    [...element.querySelectorAll('button')]
+      .find((button) => button.textContent.trim() === 'Ajustar stock')
+      ?.click();
+    await again.whenStable();
+    expect(element.querySelector<HTMLInputElement>('dialog input')?.value).toBe('10');
+    element.querySelector('dialog form')?.dispatchEvent(new Event('submit'));
+
+    expect(sent(page).key).toBe(first.key);
+  });
+
+  describe('si se cierra y se abre mientras se guarda', () => {
+    async function reopened() {
+      const { page, submit, save } = await openAdjust();
+      await page.type('dialog input', '10');
+      submit();
+      await reopen(page);
+      return { page, submit, save };
+    }
+
+    it('sigue esperando el mismo envío y se cierra al guardarse', async () => {
+      const { page, submit, save } = await reopened();
+      expect(save()?.textContent.trim()).toBe('Guardando…');
+      expect([field(page).value, field(page).readOnly]).toEqual(['10', true]);
+      expect(page.text('#adjust-preview')).toBe(
+        'En bodega pasará de 5 a 15. Apartadas en órdenes: 2.',
+      );
+      submit();
+
+      sent(page).call.flush({ ...JACKET, on_hand: 15, available: 13 });
+
+      await closed(page);
+    });
+
+    it('un rechazo deja corregir la cantidad y el siguiente envío lleva otra clave', async () => {
+      const { page, submit } = await reopened();
+      const first = sent(page);
+      first.call.flush(
+        { error: 'InvalidStockOperationError', detail: 'x' },
+        { status: 409, statusText: 'Conflict' },
+      );
+      await vi.waitFor(async () => {
+        await page.stable();
+        expect(page.text('[role=alert]')).toBe('No se pudo aplicar el ajuste');
+      });
+      expect([field(page).value, field(page).readOnly]).toEqual(['10', false]);
+
+      await page.type('dialog input', '9');
+      submit();
+
+      const second = sent(page);
+      expect(second.call.request.body).toEqual({ change: 9 });
+      expect(second.key).not.toBe(first.key);
+    });
+  });
 
   it.each([
     [409, 'InsufficientStockError', 'x', /^No puedes retirar más unidades/],
@@ -1006,9 +1108,6 @@ describe('ajuste de stock', () => {
     [404, 'ProductNotFoundError', 'x', 'No encontramos el producto'],
     [422, 'InvalidRequestError', 'x', 'Revisa los datos ingresados'],
     [422, 'InvalidQuantityError', 'La cantidad es muy grande', 'La cantidad es muy grande'],
-    [422, 'InvalidQuantityError', null, UNKNOWN],
-    [503, 'ServiceUnavailable', 'x', 'La tienda todavía no está disponible.'],
-    [500, 'InternalServerError', 'x', UNKNOWN],
   ])('%i %s deja el diálogo abierto con su mensaje', async (status, error, detail, message) => {
     const { page, submit } = await openAdjust();
     await page.type('dialog input', '1');
@@ -1020,10 +1119,31 @@ describe('ajuste de stock', () => {
       expect(page.text('[role=alert]')).toMatch(message);
     });
     await page.answer();
-    expect(page.element.querySelector('dialog')).not.toBeNull();
+    expect([field(page).value, field(page).readOnly]).toEqual(['1', false]);
 
     await page.type('dialog input', '2');
     expect(page.text('[role=alert]')).toBe('');
+  });
+
+  it.each([
+    [409, 'IdempotencyKeyInProgressError'],
+    [422, null],
+    [500, 'InternalServerError'],
+    [503, 'ServiceUnavailable'],
+  ])('%i %s no asegura que no se guardó: conserva la clave', async (status, error) => {
+    const { page, submit } = await openAdjust();
+    await page.type('dialog input', '1');
+    submit();
+    const first = sent(page);
+
+    first.call.flush({ error }, { status, statusText: 'Error' });
+    await vi.waitFor(async () => {
+      await page.stable();
+      expect(page.text('[role=alert]')).toBe(UNKNOWN);
+    });
+    submit();
+
+    expect(sent(page).key).toBe(first.key);
   });
 
   it.each([

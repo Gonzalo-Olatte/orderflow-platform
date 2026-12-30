@@ -85,13 +85,15 @@ y no se edita a mano. Al cambiar una ruta o un esquema de orders-inventory o aud
 [uv](https://docs.astral.sh/uv/) y no necesita las APIs ni sus bases levantadas.
 
 ```ts
-import { ApiError, OrdersClient } from '@orderflow/api';
+import { ApiError, newIdempotencyKey, OrdersClient } from '@orderflow/api';
 
+const key = newIdempotencyKey(); // una por operación; la misma al repetirla
 orders.createOrder({ 'Idempotency-Key': key, body: { items: [{ sku: 'TSH-001', quantity: 2 }] } });
 ```
 
 - Cada ruta es un método con el nombre de su función en Python (`create_order` → `createOrder`).
-- `createOrder$Response` entrega además las cabeceras, como `Idempotent-Replayed`.
+- `createOrder$Response` entrega además las cabeceras, como `Idempotent-Replayed`. `StockAdjustments`, en
+  `mf-catalogo`, muestra cómo repetir un envío cuyo resultado no se conoce.
 - Toda petición espera 15 s como máximo y todo error de HTTP llega como `ApiError`.
 
 ## Conexión en vivo

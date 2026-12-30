@@ -380,10 +380,13 @@ se mantiene.
   `POST /products/{sku}/stock-adjustments` y después vuelve a leer el stock. Si se intenta retirar más
   de lo disponible (dejar en bodega menos de lo apartado), la API responde 409
   `InsufficientStockError`: el diálogo queda abierto con el mensaje de esta pantalla en §8 y el campo
-  marcado. La vista previa ya advierte antes de enviar cuando el cambio supera lo disponible. Un ajuste
-  no lleva clave de idempotencia: si no se conoce el resultado, el panel no lo repite. Vacía el campo,
-  dice cuántas unidades había antes y cuántas hay ahora, y no deja guardar otro hasta haber leído la
-  bodega, aunque se cierre y se vuelva a abrir el diálogo (§8).
+  marcado. La vista previa ya advierte antes de enviar cuando el cambio supera lo disponible.
+  Cada ajuste lleva su `Idempotency-Key`. Si no se conoce el resultado (§8), el diálogo conserva la
+  cantidad sin dejar cambiarla y "Guardar ajuste" repite el mismo envío con la misma clave: la API no lo
+  aplica dos veces. Vale también al cerrar y volver a abrir el diálogo o al salir de la vista y volver,
+  pero no al recargar la página. Mientras tanto muestra lo que hay en bodega sin anticipar el resultado,
+  porque el ajuste puede estar ya sumado. Si ya estaba guardado, avisa "El ajuste ya estaba guardado y
+  no se repitió: Polera, 15 en bodega". Un rechazo libera el campo y el siguiente envío lleva otra clave.
 - **En vivo:** un `StockAdjusted`, un `StockReserved` o un `StockReleased` actualizan la tarjeta sin
   recargar ni volver a leer; si cambió lo disponible, la cantidad se resalta con `accent` durante 2 s. Un
   aviso que llega durante una lectura por REST prevalece sobre esa lectura, que puede ser anterior. Al
@@ -617,7 +620,7 @@ orden, el carrito a los SKU de sus productos (3.9).
 
 ### 7.1 Crear orden sin duplicados
 
-1. Al abrir `/ordenes/nueva` el panel genera una `Idempotency-Key` (UUID v4).
+1. Al abrir `/ordenes/nueva` el panel genera una `Idempotency-Key` con `newIdempotencyKey()`.
 2. "Crear orden" envía `POST /orders` con esa clave y deshabilita el botón ("Creando…").
 3. Si el resultado no se conoce (corte de red, timeout de 15 s o 5xx), el panel reintenta hasta 3
    veces con **la misma clave y el mismo cuerpo**; la API devuelve la orden ya creada si el primer
@@ -663,7 +666,8 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | 409                | `InsufficientStockError`                                          | Crear orden, comprar                | `detail` + relectura de stock y botón "Usar N" (§5.4, §5.2)                                                                                                               |
 | 409                | `InsufficientStockError`                                          | Ajustar stock                       | "No puedes retirar más unidades de las disponibles; el resto está apartado en órdenes"                                                                                    |
 | 409                | `InvalidStockOperationError`                                      | Ajustar stock                       | "No se pudo aplicar el ajuste" y recarga del producto                                                                                                                     |
-| sin respuesta, 500 | —                                                                 | Ajustar stock                       | "No sabemos si el ajuste se guardó. Revisa las unidades en bodega antes de repetirlo" y recarga del stock                                                                 |
+| 409                | `IdempotencyKeyInProgressError`                                   | Ajustar stock                       | El mismo de la fila siguiente: el primer envío sigue en curso y se repite con la misma clave                                                                              |
+| sin respuesta, 5xx | —                                                                 | Ajustar stock                       | "No sabemos si el ajuste se guardó. Guárdalo de nuevo: no se aplicará dos veces" y recarga del stock                                                                      |
 | 409                | `InvalidCartStateError`                                           | Carrito                             | "Este carrito ya se compró" (§5.2)                                                                                                                                        |
 | 422                | `InvalidCartError`                                                | Comprar                             | "Tu carrito está vacío"                                                                                                                                                   |
 | 409                | `CartPriceChangedError`                                           | Comprar                             | Ver §5.2; usa `changes`                                                                                                                                                   |

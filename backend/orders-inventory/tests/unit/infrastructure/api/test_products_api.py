@@ -19,6 +19,11 @@ def created(client: TestClient, **overrides: object) -> dict[str, Any]:
     return body
 
 
+def adjust(client: TestClient, change: int, key: str = "ajuste-1", sku: str = "TSH-001") -> Any:
+    url = f"/products/{sku}/stock-adjustments"
+    return client.post(url, json={"change": change}, headers={"Idempotency-Key": key})
+
+
 def test_a_product_is_created_and_read(client):
     body = created(client, initial_stock=5)
 
@@ -44,15 +49,75 @@ def test_the_catalog_lists_every_product_by_sku(client):
 def test_stock_is_adjusted_both_ways(client, store):
     created(client, initial_stock=5)
 
-    assert (
-        client.post("/products/TSH-001/stock-adjustments", json={"change": 3}).json()["on_hand"]
-        == 8
-    )
-    assert (
-        client.post("/products/TSH-001/stock-adjustments", json={"change": -2}).json()["on_hand"]
-        == 6
-    )
+    assert adjust(client, 3, "uno").json()["on_hand"] == 8
+    assert adjust(client, -2, "dos").json()["on_hand"] == 6
     assert [row["event_type"] for row in store.outbox] == ["StockAdjusted"] * 3
+
+
+def test_a_repeated_adjustment_is_marked_and_answers_the_current_stock(client, store):
+    created(client, initial_stock=5)
+
+    first = adjust(client, 10)
+    adjust(client, -3, "despacho")
+    again = adjust(client, 10)
+
+    assert (first.status_code, "Idempotent-Replayed" in first.headers) == (200, False)
+    assert (again.status_code, again.headers["Idempotent-Replayed"]) == (200, "true")
+    assert (first.json()["on_hand"], again.json()["on_hand"]) == (15, 12)
+    assert set(again.json()) == set(first.json())
+    assert len(store.outbox) == 3
+
+
+def test_an_adjustment_requires_the_key(client, store):
+    created(client, initial_stock=5)
+
+    response = client.post("/products/TSH-001/stock-adjustments", json={"change": 1})
+
+    assert (response.status_code, response.json()) == (
+        400,
+        {
+            "error": "InvalidIdempotencyKeyError",
+            "detail": "La clave de idempotencia es obligatoria",
+        },
+    )
+    assert client.get("/products/TSH-001").json()["on_hand"] == 5
+
+
+def test_a_key_belongs_to_one_operation(client, store):
+    """Una orden, una compra de carrito y un ajuste nunca comparten la clave."""
+    created(client, initial_stock=5)
+    cart_id = client.post("/carts").json()["cart_id"]
+    client.post(f"/carts/{cart_id}/items", json={"sku": "TSH-001", "quantity": 1})
+
+    def order(key: str) -> Any:
+        body = {"items": [{"sku": "TSH-001", "quantity": 1}]}
+        return client.post("/orders", json=body, headers={"Idempotency-Key": key})
+
+    def checkout(key: str) -> Any:
+        return client.post(f"/carts/{cart_id}/checkout", headers={"Idempotency-Key": key})
+
+    assert adjust(client, 1, "ajuste").status_code == 200
+    assert order("orden").status_code == 201
+    refused = [order("ajuste"), checkout("ajuste"), adjust(client, 1, "orden")]
+    assert checkout("carrito").status_code == 201
+    refused.append(adjust(client, 1, "carrito"))
+
+    assert [(each.status_code, each.json()["error"]) for each in refused] == [
+        (422, "IdempotencyKeyReusedError")
+    ] * 4
+    product = client.get("/products/TSH-001").json()
+    assert (product["on_hand"], product["reserved"]) == (6, 2)
+
+
+def test_an_adjustment_in_progress_is_409_with_retry_after(client, store):
+    created(client, initial_stock=5)
+    store.keys_in_progress.add("ajuste-1")
+
+    response = adjust(client, 1)
+
+    assert (response.status_code, response.headers["Retry-After"]) == (409, "1")
+    assert response.json()["error"] == "IdempotencyKeyInProgressError"
+    assert client.get("/products/TSH-001").json()["on_hand"] == 5
 
 
 def test_the_price_changes_keeping_the_currency(client):
@@ -84,7 +149,7 @@ def test_a_duplicate_sku_is_a_conflict(client):
     ],
 )
 def test_a_missing_product_is_404(client, method, path, body):
-    response = client.request(method, path, json=body)
+    response = client.request(method, path, json=body, headers={"Idempotency-Key": "k-1"})
 
     assert response.status_code == 404
     assert response.json()["error"] == "ProductNotFoundError"
@@ -93,7 +158,7 @@ def test_a_missing_product_is_404(client, method, path, body):
 def test_removing_more_than_available_is_a_conflict_without_changes(client, store):
     created(client, initial_stock=2)
 
-    response = client.post("/products/TSH-001/stock-adjustments", json={"change": -3})
+    response = adjust(client, -3)
 
     assert response.status_code == 409
     assert response.json()["error"] == "InsufficientStockError"
@@ -122,7 +187,7 @@ def test_business_rules_answer_422(client, store, overrides, error):
 
 def test_a_zero_adjustment_is_422(client):
     created(client)
-    response = client.post("/products/TSH-001/stock-adjustments", json={"change": 0})
+    response = adjust(client, 0)
     assert (response.status_code, response.json()["error"]) == (422, "InvalidQuantityError")
 
 
@@ -173,9 +238,15 @@ def test_openapi_documents_the_routes_and_their_errors(client):
         "/products/{sku}/stock-adjustments",
         "/products/{sku}/price",
     }
-    adjust = spec["paths"]["/products/{sku}/stock-adjustments"]["post"]["responses"]
-    assert set(adjust) == {"200", "400", "404", "409", "413", "422"}
-    assert adjust["409"]["content"]["application/json"]["schema"] == {
+    operation = spec["paths"]["/products/{sku}/stock-adjustments"]["post"]
+    key = next(each for each in operation["parameters"] if each["name"] == "Idempotency-Key")
+    assert (key["required"], key["schema"]["type"]) == (True, "string")
+    responses = operation["responses"]
+    assert set(responses) == {"200", "400", "404", "409", "413", "422"}
+    assert "Idempotent-Replayed" in responses["200"]["headers"]
+    assert "IdempotencyKeyInProgressError" in responses["409"]["description"]
+    assert "Retry-After" in responses["409"]["headers"]
+    assert responses["409"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ErrorResponse"
     }
 

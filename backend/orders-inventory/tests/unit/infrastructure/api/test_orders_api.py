@@ -84,7 +84,7 @@ def test_the_same_key_with_another_body_is_422(client, store):
     assert response.status_code == 422
     assert response.json() == {
         "error": "IdempotencyKeyReusedError",
-        "detail": "La clave de idempotencia checkout-42 ya se usó con otro cuerpo",
+        "detail": "La clave de idempotencia checkout-42 ya se usó con otros datos",
     }
     assert len(store.orders) == 1
 

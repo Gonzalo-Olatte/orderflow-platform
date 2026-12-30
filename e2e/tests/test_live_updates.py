@@ -112,7 +112,10 @@ def test_cart_notices_and_payment_expiry_arrive_through_the_live_connection(
                 reply = http("PUT", f"{stack.orders_url}/products/{sku}/price", {"price": "12000"})
                 assert reply.status == 200, reply.body
                 reply = http(
-                    "POST", f"{stack.orders_url}/products/{sku}/stock-adjustments", {"change": -4}
+                    "POST",
+                    f"{stack.orders_url}/products/{sku}/stock-adjustments",
+                    {"change": -4},
+                    {"Idempotency-Key": str(uuid.uuid4())},
                 )
                 assert reply.status == 200, reply.body
 

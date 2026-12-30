@@ -46,12 +46,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from orders_inventory.application.idempotency import (
-    IdempotencyKeyReusedError,
     request_hash,
+    run_once,
     validated_key,
 )
 from orders_inventory.application.ports import (
-    DuplicateAggregateError,
     IdempotencyRecord,
     InvalidPaymentTokenError,
     PaymentGateway,
@@ -225,18 +224,14 @@ def _optional_moment(raw: str | None) -> datetime | None:
     return None if raw is None else datetime.fromisoformat(raw)
 
 
-def replay(uow: UnitOfWork, stored: IdempotencyRecord, body_hash: str) -> OrderView:
-    """La orden creada con la clave, como está ahora; con otro cuerpo, error de clave reusada.
+def replayed_order(uow: UnitOfWork, stored: IdempotencyRecord) -> OrderView:
+    """La orden creada con la clave, como está ahora.
 
     No crea otra orden ni toca el stock. Responde con el estado actual (pagada, cancelada…) para
     que el cliente no muestre una orden pendiente que ya no lo está. La clave se guarda en la misma
     transacción que su orden (``order_id`` con clave foránea), así que la orden siempre existe;
     si no, ``OrderNotFoundError`` antes que una cuenta regresiva desde datos viejos.
     """
-    if stored.request_hash != body_hash:
-        raise IdempotencyKeyReusedError(
-            f"La clave de idempotencia {stored.key} ya se usó con otro cuerpo"
-        )
     order = None if stored.order_id is None else uow.orders.get(OrderId.parse(stored.order_id))
     if order is None:
         raise OrderNotFoundError(f"La clave de idempotencia {stored.key} no tiene una orden")
@@ -255,26 +250,15 @@ def create_order(
     key = validated_key(command.idempotency_key)
     items = [(Sku(item.sku), Quantity(item.quantity)) for item in command.items]
     body_hash = request_hash(command.body())  # con los datos ya validados
-    with uow:
-        stored = uow.idempotency_keys.claim(key)
-        if stored is not None:
-            return replay(uow, stored, body_hash)
+
+    def place() -> tuple[OrderView, IdempotencyRecord]:
         products = uow.products.get_many_for_update(sku for sku, _ in items)
         order = place_order(OrderId.new(), items, products, clock(), policy)
-        view = OrderView.of(order)
         uow.orders.add(order)
-        uow.idempotency_keys.add(
-            IdempotencyRecord(key, body_hash, ORDER_CREATED, view.to_json(), view.order_id)
-        )
-        try:
-            uow.commit()
-        except DuplicateAggregateError:
-            # Respaldo de la clave primaria: otra petición guardó la clave primero.
-            stored = uow.idempotency_keys.claim(key)
-            if stored is None:
-                raise
-            return replay(uow, stored, body_hash)
-    return view
+        view = OrderView.of(order)
+        return view, IdempotencyRecord(key, body_hash, ORDER_CREATED, view.to_json(), view.order_id)
+
+    return run_once(uow, key, body_hash, place, lambda stored: replayed_order(uow, stored))
 
 
 def _locked_order(uow: UnitOfWork, order_id: OrderId) -> Order:
