@@ -103,7 +103,8 @@ orders.createOrder({ 'Idempotency-Key': key, body: { items: [{ sku: 'TSH-001', q
 
   Usa `Purchases`, que envía cada compra con una sola clave y la repite en silencio hasta conocer el
   resultado ([`docs/ui-spec.md` §7.1](../docs/ui-spec.md)). `Purchases.open(compra)` dice si hay una sin
-  resultado: mientras tanto la pantalla no deja editar los datos.
+  resultado: mientras tanto la pantalla no deja editar los datos. Si el cliente cambia el carrito después de
+  un rechazo, la pantalla llama a `dismiss()` del botón para borrar ese mensaje.
 
 - Toda petición espera 15 s como máximo y todo error de HTTP llega como `ApiError`.
 

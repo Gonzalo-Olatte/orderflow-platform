@@ -646,11 +646,11 @@ Vale para crear una orden y para comprar el carrito. Lo resuelven `Purchases` (`
 5. Una respuesta definitiva termina la compra y muestra su mensaje (§8). Nada quedó guardado, así que el
    próximo clic es otra compra, con otra clave. Es definitiva:
    - en cualquier envío, un rechazo propio de la compra: los demás 409 de §8, el 410, los 404 de producto
-     y carrito, el 400 de la clave y los 422;
+     y carrito, el 400 de la clave y los 422 (salvo el del paso 6);
    - solo en el primer envío, cualquier otro 4xx y el 503 `ServiceUnavailable`. Al repetir, un 403 o un
      429 no dicen qué pasó con el envío anterior, y se tratan como una respuesta desconocida.
 6. 422 `IdempotencyKeyReusedError` significa que **ya existe** una orden con esa clave y otro
-   cuerpo: no se reintenta. Se avisa "Ya se creó una orden con este envío;
+   cuerpo: no se reintenta y la compra termina. Se avisa "Ya se creó una orden con este envío;
    revisa tus órdenes antes de crear otra" con enlace a la lista, y se registra en consola.
 
 ### 7.2 Del carrito a la orden

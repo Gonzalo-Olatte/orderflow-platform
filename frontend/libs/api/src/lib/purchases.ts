@@ -18,7 +18,7 @@ export type PurchaseRequest = { readonly cart_id: string } | OrderIn;
 
 export type PurchaseResult =
   | { readonly status: 'created'; readonly order: OrderOut }
-  /** El servidor la rechazó: no se creó ninguna orden con esta compra. */
+  /** El servidor la rechazó y no creó una orden, salvo `IdempotencyKeyReusedError`: ya había una con esa clave. */
   | { readonly status: 'rejected'; readonly error: ApiError }
   /** Se agotaron los envíos. La compra queda abierta: `send` la repite con la misma clave. */
   | { readonly status: 'unknown' };

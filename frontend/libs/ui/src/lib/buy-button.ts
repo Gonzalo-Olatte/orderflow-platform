@@ -21,10 +21,13 @@ import {
 } from '@orderflow/api';
 import { Toasts } from './toasts';
 
+/** El último botón que sigue cada envío: es el único que informa su resultado. */
+const followers = new WeakMap<Promise<PurchaseResult>, BuyButton>();
+
 /**
  * Compra un carrito o crea una orden, una sola vez aunque se pulse varias veces o falle la red, y abre su
  * detalle (docs/ui-spec.md §7.1). Muestra el mensaje de un rechazo; lo demás que cambie en la pantalla se
- * hace al recibir `rejected`.
+ * hace al recibir `rejected`. Cada compra lleva su propio botón: no se cambia `purchase` mientras se envía.
  */
 @Component({
   selector: 'of-buy-button',
@@ -117,7 +120,7 @@ export class BuyButton implements OnInit {
   protected readonly processing = computed(() => this.open() !== undefined && !this.unanswered());
   /** La orden creada: el botón no vuelve mientras se abre su detalle, o un clic más compraría otra. */
   protected readonly order = signal<OrderOut | null>(null);
-  /** El último rechazo, hasta que se compre de nuevo o cambien los datos. */
+  /** El último rechazo, hasta que se compre de nuevo, cambie `purchase` o se llame a `dismiss`. */
   protected readonly rejection = linkedSignal<PurchaseRequest, ApiError | null>({
     source: this.purchase,
     computation: () => null,
@@ -136,15 +139,22 @@ export class BuyButton implements OnInit {
     if (reply) void this.follow(reply);
   }
 
+  /** Borra el rechazo. La pantalla lo llama si el cliente cambia el mismo carrito: ya puede no ser cierto. */
+  dismiss(): void {
+    this.rejection.set(null);
+  }
+
   protected buy(): void {
     if (this.processing()) return;
-    this.rejection.set(null);
+    this.dismiss();
     void this.follow(this.purchases.send(this.purchase()));
   }
 
   /** Espera el resultado, también el de una compra enviada antes de salir y volver a la vista. */
   private async follow(reply: Promise<PurchaseResult>): Promise<void> {
+    followers.set(reply, this);
     const result = await reply;
+    if (followers.get(reply) !== this) return;
     if (!this.alive) {
       this.toasts.show(farewell(result));
     } else if (result.status === 'created') {
@@ -169,7 +179,9 @@ function farewell(result: PurchaseResult): string {
     case 'created':
       return 'Tu compra está lista: revisa tus órdenes';
     case 'rejected':
-      return `No se hizo la compra. ${purchaseMessage(result.error)}`;
+      return result.error.code === 'IdempotencyKeyReusedError'
+        ? purchaseMessage(result.error)
+        : `No se hizo la compra. ${purchaseMessage(result.error)}`;
     case 'unknown':
       return PURCHASE_UNANSWERED;
   }

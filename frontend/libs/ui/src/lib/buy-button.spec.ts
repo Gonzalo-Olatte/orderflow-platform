@@ -1,5 +1,5 @@
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, signal } from '@angular/core';
+import { Component, signal, viewChild } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { ApiError, OrderOut, provideApi, PurchaseRequest } from '@orderflow/api';
@@ -26,6 +26,7 @@ class Detail {}
   `,
 })
 class Screen {
+  readonly button = viewChild(BuyButton);
   readonly visible = signal(true);
   readonly purchase = signal<PurchaseRequest>({ cart_id: 'c-1' });
   readonly disabled = signal(false);
@@ -158,6 +159,17 @@ describe('BuyButton', () => {
     expect(alert()).toBe('');
   });
 
+  it('la pantalla borra el rechazo si cambia el mismo carrito', async () => {
+    const { screen, alert, click, fail, settle } = setup();
+
+    await click();
+    await fail(409, 'InsufficientStockError');
+    screen.button()?.dismiss();
+    await settle();
+
+    expect(alert()).toBe('');
+  });
+
   it('un cambio de precio se avisa y lo resuelve el carrito', async () => {
     const { screen, alert, toasts, click, fail } = setup();
 
@@ -207,19 +219,32 @@ describe('BuyButton', () => {
     expect(button()?.disabled).toBe(true);
   });
 
-  it('salir y volver mientras se procesa sigue la misma compra', async () => {
-    const { screen, label, click, accept, settle } = setup();
+  describe('salir y volver mientras se procesa sigue la misma compra, sin repetir el aviso', () => {
+    async function comeBack() {
+      const view = setup();
+      await view.click();
+      view.screen.visible.set(false);
+      await view.settle();
+      view.screen.visible.set(true);
+      await view.settle();
+      expect(view.label()).toBe('Procesando compra…');
+      await view.click();
+      return view;
+    }
 
-    await click();
-    screen.visible.set(false);
-    await settle();
-    screen.visible.set(true);
-    await settle();
-    expect(label()).toBe('Procesando compra…');
-    await click();
-    await accept();
+    it('creada', async () => {
+      const { toasts, accept } = await comeBack();
+      await accept();
+      expect(TestBed.inject(Router).url).toBe('/ordenes/o-1');
+      expect(toasts()).toEqual([]);
+    });
 
-    expect(TestBed.inject(Router).url).toBe('/ordenes/o-1');
+    it('rechazada', async () => {
+      const { alert, toasts, fail } = await comeBack();
+      await fail(409, 'InsufficientStockError');
+      expect(alert()).toBe('Stock insuficiente para MUG-1');
+      expect(toasts()).toEqual([]);
+    });
   });
 
   describe('si el cliente salió de la vista, el resultado se avisa sin moverlo', () => {
@@ -245,6 +270,16 @@ describe('BuyButton', () => {
       const { toasts, fail } = await leave();
       await fail(409, 'InsufficientStockError');
       expect(toasts()).toEqual(['No se hizo la compra. Stock insuficiente para MUG-1']);
+    });
+
+    it('ya había una orden con esa clave', async () => {
+      const log = vi.spyOn(console, 'error').mockReturnValue();
+      const { toasts, fail } = await leave();
+      await fail(422, 'IdempotencyKeyReusedError');
+      expect(toasts()).toEqual([
+        'Ya se creó una orden con este envío; revisa tus órdenes antes de crear otra',
+      ]);
+      log.mockRestore();
     });
 
     it('sin respuesta', async () => {
