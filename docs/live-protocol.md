@@ -282,8 +282,10 @@ instancia, sin afinidad: la reanudación funciona en otra instancia distinta de 
 - `stock_changed` llega con cada cambio de stock del SKU, también cuando la orden de otra persona
   reserva o libera unidades (4.2.1). Es un aviso, no una reserva: entre el aviso y la compra
   alguien puede llevarse la unidad, y por eso el checkout revalida el stock con bloqueo.
-- El aviso no dice qué orden movió el stock: quien compra recibe también el de su propia reserva. El
-  panel no debe mostrarlo mientras compra.
+- El aviso no dice qué orden movió el stock: quien compra recibe también el de su propia reserva. Por
+  eso, si `available` no alcanza, el panel relee el carrito (`GET /carts/{id}`) antes de avisar: la
+  compra y la reserva se guardan en la misma transacción, así que un carrito ya comprado se ve como
+  tal (spec de UI §5.2).
 - El servidor no filtra: envía cada cambio, y el panel decide cuáles mostrar. En el carrito, solo
   cuando `available` queda por debajo de la cantidad que tiene (spec de UI §5.2). Un despacho no
   cambia `available` (esas unidades ya estaban reservadas), pero también llega.

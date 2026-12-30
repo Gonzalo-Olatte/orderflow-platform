@@ -417,7 +417,10 @@ se mantiene.
   `price_changed` muestra el aviso sin recargar y `stock_changed` avisa "Quedan N unidades; pediste
   M" (o "Queda 1 unidad", o el texto de "Sin stock" si llega a 0) si `available` ya no alcanza para
   la cantidad del carrito; si alcanza, no muestra nada. También llega cuando otra persona compra o
-  libera unidades. Es solo un aviso: el 409 del checkout sigue siendo necesario.
+  libera unidades, y con la compra propia. Por eso, antes de mostrar que no alcanza, el panel relee
+  `GET /carts/{id}`: si el carrito ya se compró, muestra "Este carrito ya se compró" con enlace a la
+  orden, también en una segunda pestaña. Es solo un aviso: el 409 del checkout sigue siendo
+  necesario.
 - **Vacío:** "Tu carrito está vacío" con `images.empty_cart` y enlace al catálogo.
 
 ### 5.3 Órdenes: lista (`/ordenes`)

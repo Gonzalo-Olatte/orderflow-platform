@@ -184,8 +184,11 @@ por tipo, un ajuste atrasado pisaría el disponible que dejó una reserva poster
 - El consumidor y la API de audit-catalog se despliegan antes que orders-inventory. Un consumidor
   anterior no conoce los tipos nuevos y los aparta en `.dead`; una API anterior los ignora, así que
   no los reparte en vivo ni los guarda para `resume`.
-- Los eventos no nombran la orden que movió el stock. Quien compra recibe también el aviso de su
-  propia reserva, y el panel debe ignorarlo mientras compra.
+- Los eventos no nombran la orden que movió el stock, y quien compra recibe también el aviso de su
+  propia reserva. El panel relee el carrito antes de mostrar que no alcanza: como la compra y la
+  reserva se guardan en la misma transacción, distingue su propia compra, también desde otra
+  pestaña. Cuesta una lectura solo cuando el disponible no alcanza. Agregar la orden al evento no lo
+  evitaba: otra pestaña no sabe cuál es la orden de su carrito sin leerlo.
 - Más eventos: uno por producto al reservar y otro al liberar. Una orden de un producto que vence
   sin pago pasa de 2 a 4. Los 10 000 eventos del historial cubren menos tiempo; pasado ese límite,
   el panel vuelve a leer por REST, como ya hacía. `LiveSettings.history` lo ajusta.
