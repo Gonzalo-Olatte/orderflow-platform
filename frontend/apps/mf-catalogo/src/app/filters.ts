@@ -3,22 +3,29 @@ import { CatalogItem, Level } from './catalog-item';
 export type Facet = 'categoria' | 'marca';
 export type Availability = 'all' | 'available' | 'warn' | 'bad';
 
+/** Un extremo del rango de precio: el texto tal como se escribió y su monto; `null` no limita. */
+export interface PriceLimit {
+  readonly text: string;
+  readonly amount: number | null;
+}
+
 export interface Filters {
   readonly availability: Availability;
   /** Elegidas en cada grupo; sin ninguna, pasan todas. */
   readonly categoria: readonly string[];
   readonly marca: readonly string[];
-  /** `null` no limita. */
-  readonly minPrice: number | null;
-  readonly maxPrice: number | null;
+  readonly minPrice: PriceLimit;
+  readonly maxPrice: PriceLimit;
 }
+
+const NO_LIMIT: PriceLimit = { text: '', amount: null };
 
 export const NO_FILTERS: Filters = {
   availability: 'all',
   categoria: [],
   marca: [],
-  minPrice: null,
-  maxPrice: null,
+  minPrice: NO_LIMIT,
+  maxPrice: NO_LIMIT,
 };
 
 /** Cuántos filtros hay puestos; el rango de precio cuenta como uno. */
@@ -27,7 +34,7 @@ export function countFilters(filters: Filters): number {
     Number(filters.availability !== 'all') +
     filters.categoria.length +
     filters.marca.length +
-    Number(filters.minPrice !== null || filters.maxPrice !== null)
+    Number(filters.minPrice.amount !== null || filters.maxPrice.amount !== null)
   );
 }
 
@@ -42,8 +49,8 @@ export function passes(item: CatalogItem, filters: Filters): boolean {
     hasAvailability(item, filters.availability) &&
     chosen(filters.categoria, item.categoria) &&
     chosen(filters.marca, item.marca) &&
-    price >= (filters.minPrice ?? 0) &&
-    price <= (filters.maxPrice ?? Infinity)
+    price >= (filters.minPrice.amount ?? 0) &&
+    price <= (filters.maxPrice.amount ?? Infinity)
   );
 }
 

@@ -262,7 +262,17 @@ test('el catálogo se busca desde la barra, se filtra y muestra la ficha', async
 
   await page.getByRole('checkbox', { name: 'Calzado' }).check();
   await expect(page.locator('of-product-card h2')).toHaveText(['Botas de trekking']);
-  await page.getByRole('button', { name: 'Quitar filtros' }).click();
+  const clear = page.getByRole('button', { name: 'Quitar filtros' });
+  await clear.press('Enter');
+  // El botón desapareció: el foco sigue en la vista.
+  await expect(heading(page)).toBeFocused();
+
+  const from = page.getByRole('textbox', { name: 'Precio desde' });
+  await from.pressSequentially('89.990');
+  await expect(from).toHaveValue('89.990');
+  await expect(page.locator('of-product-card')).toHaveCount(3);
+  await clear.click();
+  await expect(from).toHaveValue('');
 
   // Toda la tarjeta abre la ficha, no solo el nombre.
   await card(page, JACKET.name).click({ position: { x: 60, y: 60 } });
@@ -304,6 +314,46 @@ test('ajustar el stock con el teclado devuelve el foco a la tarjeta', async ({ p
   await expect(name).toBeFocused();
 });
 
+test('si se pierde la respuesta de un ajuste, otro Enter no lo repite', async ({ page }) => {
+  let stock = JACKET;
+  let sent = 0;
+  await page.route('http://localhost:8000/products', (route) =>
+    route.fulfill({ headers, json: [stock] }),
+  );
+  await page.route('http://localhost:8000/products/AND-CHA-001/stock-adjustments', (route) => {
+    if (route.request().method() !== 'POST') {
+      return route.fulfill({
+        headers: { ...headers, 'Access-Control-Allow-Headers': 'content-type' },
+      });
+    }
+    sent += 1;
+    stock = { ...stock, on_hand: stock.on_hand + 10, available: stock.available + 10 };
+    return route.abort();
+  });
+  await page.goto('/');
+  await card(page, JACKET.name).getByRole('button', { name: 'Ajustar stock' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('spinbutton').fill('10');
+  await page.keyboard.press('Enter');
+
+  await expect(dialog.getByText('Antes del ajuste había 5 en bodega.')).toBeVisible();
+  await expect(dialog.getByText('En bodega hay 15.')).toBeVisible();
+  await expect(dialog.getByRole('spinbutton')).toHaveValue('');
+  await dialog.getByRole('spinbutton').press('Enter');
+  await expect(dialog.getByRole('button', { name: 'Guardar ajuste' })).toBeDisabled();
+  expect(sent).toBe(1);
+});
+
+test('en una ventana angosta, los filtros siguen al botón que los abre', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Filtros' }).press('Enter');
+  const first = page.getByRole('radio', { name: 'Todos' });
+  await expect(first).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+});
+
 test('un cambio de stock en vivo llega a la tarjeta sin recargar', async ({ page }) => {
   await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
     socket.onMessage((data) => {
@@ -340,7 +390,7 @@ for (const [state, stub, message] of [
     await page.goto('/');
 
     await expect(heading(page)).toHaveText('Catálogo y stock');
-    await expect(page.getByRole('main').getByText(message)).toBeVisible();
+    await expect(page.locator('of-state-message').getByText(message)).toBeVisible();
     await expect(page.locator('of-state-message img')).toHaveJSProperty('naturalWidth', 200);
     expect(await page.evaluate(lowContrast)).toEqual([]);
   });

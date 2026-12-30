@@ -24,6 +24,8 @@ export class Store {
   /** Con cuántas unidades o menos un producto tiene "pocas unidades". */
   readonly lowStock = computed(() => this.tenant()?.policies.low_stock_threshold ?? 5);
 
+  private readonly locale = computed(() => this.tenant()?.policies.locale ?? 'es-CL');
+
   async load(): Promise<void> {
     const tenant_id = DEFAULT_TENANT;
     // Cada respuesta se aplica al llegar: una API lenta no retrasa lo que trajo la otra.
@@ -50,20 +52,30 @@ export class Store {
 
   /** Monto con el formato de la tienda, por ejemplo $10.000. */
   money(amount: string, currency: string): string {
-    return new Intl.NumberFormat(this.tenant()?.policies.locale ?? 'es-CL', {
+    return new Intl.NumberFormat(this.locale(), {
       style: 'currency',
       currency,
     }).format(Number(amount));
   }
 
+  /**
+   * El monto que alguien escribió con el formato de la tienda: en es-CL, 89.990 es ochenta y nueve
+   * mil. `null` si está vacío o no es un número.
+   */
+  amount(text: string): number | null {
+    const decimal = new Intl.NumberFormat(this.locale()).format(0.5).replace(/\d/g, '');
+    const plain = text.replace(/[\s\p{Sc}.,'’]/gu, (mark) => (mark === decimal ? '.' : ''));
+    const amount = Number(plain);
+    return plain === '' || Number.isNaN(amount) ? null : amount;
+  }
+
   /** Hora de un instante UTC en la zona de la tienda, por ejemplo 16:05. */
   time(instant: string): string {
-    const policies = this.tenant()?.policies;
-    return new Intl.DateTimeFormat(policies?.locale ?? 'es-CL', {
+    return new Intl.DateTimeFormat(this.locale(), {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-      timeZone: policies?.timezone ?? 'America/Santiago',
+      timeZone: this.tenant()?.policies.timezone ?? 'America/Santiago',
     }).format(new Date(instant));
   }
 }

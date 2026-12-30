@@ -33,22 +33,28 @@
   <div class="range">
     <input
       #min
-      type="number"
-      min="0"
-      step="any"
+      type="text"
+      inputmode="decimal"
+      autocomplete="off"
       placeholder="Desde"
       aria-label="Precio desde"
-      [value]="filters().minPrice ?? ''"
+      [value]="filters().minPrice.text"
+      [attr.aria-invalid]="
+        filters().minPrice.text.trim() !== '' && filters().minPrice.amount === null
+      "
       (input)="set({ minPrice: price(min.value) })"
     />
     <input
       #max
-      type="number"
-      min="0"
-      step="any"
+      type="text"
+      inputmode="decimal"
+      autocomplete="off"
       placeholder="Hasta"
       aria-label="Precio hasta"
-      [value]="filters().maxPrice ?? ''"
+      [value]="filters().maxPrice.text"
+      [attr.aria-invalid]="
+        filters().maxPrice.text.trim() !== '' && filters().maxPrice.amount === null
+      "
       (input)="set({ maxPrice: price(max.value) })"
     />
   </div>

@@ -1,6 +1,7 @@
-import { Component, computed, input, model } from '@angular/core';
+import { Component, computed, inject, input, model } from '@angular/core';
+import { Store } from '@orderflow/api';
 import { CatalogItem } from './catalog-item';
-import { Availability, Facet, Filters, hasAvailability } from './filters';
+import { Availability, Facet, Filters, hasAvailability, PriceLimit } from './filters';
 
 const AVAILABILITIES: readonly { id: Availability; label: string }[] = [
   { id: 'all', label: 'Todos' },
@@ -21,6 +22,7 @@ const FACETS: readonly { id: Facet; label: string }[] = [
   styleUrl: './catalog-filters.css',
 })
 export class CatalogFilters {
+  private readonly store = inject(Store);
   readonly items = input.required<readonly CatalogItem[]>();
   readonly filters = model.required<Filters>();
 
@@ -57,8 +59,7 @@ export class CatalogFilters {
     });
   }
 
-  /** Un precio vacío no limita. */
-  protected price(text: string): number | null {
-    return text === '' ? null : Number(text);
+  protected price(text: string): PriceLimit {
+    return { text, amount: this.store.amount(text) };
   }
 }

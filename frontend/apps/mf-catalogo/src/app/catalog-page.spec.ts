@@ -299,11 +299,25 @@ describe('fallas de las APIs', () => {
 
     await page.click('Reintentar');
     expect(page.element.querySelector('of-state-message')).toBeNull();
-    // La lectura anterior de los atributos quedó cancelada.
-    page.http.match(({ urlWithParams }) => urlWithParams === DETAILS).at(0);
+    // La lectura anterior de los atributos quedó cancelada: solo cuenta la nueva.
+    const reads = page.http.match(({ urlWithParams }) => urlWithParams === DETAILS);
+    expect(reads.map(({ cancelled }) => cancelled)).toEqual([true, false]);
     page.http.expectOne(PRODUCTS).flush(CATALOG);
     await page.stable();
     expect(page.names()).toHaveLength(4);
+  });
+
+  it('con el catálogo vacío, una falla al actualizar también se ve', async () => {
+    const page = await setup();
+    await page.answer([]);
+
+    await page.click('Actualizar');
+    page.http.expectOne(PRODUCTS).flush({}, { status: 500, statusText: 'Error' });
+    await page.stable();
+
+    expect(page.text('of-state-message p')).toMatch(/^No pudimos completar la operación/);
+    expect(page.text('[aria-live]')).toMatch(/^No pudimos completar la operación/);
+    expect(page.element.querySelector('of-state-message button')?.textContent).toBe('Reintentar');
   });
 
   it('si falla al actualizar conserva los productos y avisa que pueden ser antiguos', async () => {
@@ -317,7 +331,12 @@ describe('fallas de las APIs', () => {
     expect(page.names()).toHaveLength(4);
     const notice = page.element.querySelector('.notice.bad') ?? undefined;
     expect(notice?.textContent).toContain('los datos pueden ser antiguos');
+    // El aviso aparece dentro de una zona que ya existía, para que se anuncie.
+    expect(notice?.parentElement?.getAttribute('role')).toBe('status');
+    page.button('Reintentar', notice).focus();
     await page.click('Reintentar', notice);
+    // El botón ya no existe: el foco sigue en la vista.
+    expect(document.activeElement).toBe(page.element.querySelector('h1'));
     page.http.expectOne(PRODUCTS).flush(CATALOG);
     await page.stable();
     expect(page.element.querySelector('.notice')).toBeNull();
@@ -441,6 +460,27 @@ describe('búsqueda, filtros y orden', () => {
     expect(page.text('.toggle')).toBe('Filtros');
   });
 
+  it('el precio se escribe con el formato de la tienda, y el campo conserva lo escrito', async () => {
+    const page = await setup();
+    await page.answer();
+    const min = () => page.element.querySelector<HTMLInputElement>('[aria-label="Precio desde"]');
+
+    for (const text of ['8', '89', '89.', '89.9', '89.99', '89.990']) {
+      await page.type('[aria-label="Precio desde"]', text);
+      expect(min()?.value).toBe(text);
+    }
+    expect(page.names()).toEqual([BOOTS.name, JACKET.name]);
+    expect(min()?.getAttribute('aria-invalid')).toBe('false');
+
+    await page.type('[aria-label="Precio desde"]', 'caro');
+    expect(page.names()).toHaveLength(4);
+    expect(min()?.getAttribute('aria-invalid')).toBe('true');
+
+    await page.type('[aria-label="Precio desde"]', '89.990');
+    await page.click('Quitar filtros');
+    expect(min()?.value).toBe('');
+  });
+
   it('"Primero lo que falta" pone lo agotado, después lo escaso y luego lo demás', async () => {
     const page = await setup();
     await page.answer();
@@ -499,6 +539,7 @@ describe('cambios en vivo', () => {
     await page.send(moved(JACKET.sku, 4, 1));
     expect(count(page, JACKET.sku)).toBe('3 libres, 1 apartada');
     expect(page.text('[aria-live]')).toBe('');
+    expect(page.element.querySelector('.changed')).toBeNull();
 
     await page.send(moved(JACKET.sku, 2, 1));
     expect(count(page, JACKET.sku)).toBe('1 libre, 1 apartada');
@@ -523,6 +564,30 @@ describe('cambios en vivo', () => {
     await page.answer();
 
     expect(count(page, JACKET.sku)).toBe('0 libres, 5 apartadas');
+  });
+
+  it('un aviso anterior a la lectura no la pisa', async () => {
+    const page = await setup();
+    await page.answer();
+    await page.send(moved(JACKET.sku, 5, 5));
+
+    await page.send({ type: 'reload' });
+    await page.answer([product(JACKET.sku, JACKET.name, JACKET.price, 9, 1)]);
+
+    expect(count(page, JACKET.sku)).toBe('8 libres, 1 apartada');
+  });
+
+  it('dos lecturas seguidas: solo vale la última', async () => {
+    const page = await setup();
+    await page.answer();
+
+    await page.send({ type: 'reload' });
+    await page.send({ type: 'reload' });
+
+    for (const url of [PRODUCTS, DETAILS]) {
+      const reads = page.http.match(({ urlWithParams }) => urlWithParams === url);
+      expect(reads.map(({ cancelled }) => cancelled)).toEqual([true, false]);
+    }
   });
 
   it('un producto que no conoce, o "reload", vuelve a leer las dos APIs', async () => {
@@ -673,9 +738,14 @@ describe('ajuste de stock', () => {
     const { page, submit, save } = await openAdjust();
     expect(page.text('#adjust-preview')).toBe('En bodega hay 5. Apartadas en órdenes: 2.');
 
-    for (const invalid of ['', '0', '1.5']) {
+    for (const [invalid, reason] of [
+      ['0', 'Escribe un número entero distinto de 0'],
+      ['1.5', 'Escribe un número entero distinto de 0'],
+      ['', ''],
+    ] as const) {
       await page.type('dialog input', invalid);
       expect(save()?.disabled).toBe(true);
+      expect(page.text('[role=alert]')).toBe(reason);
     }
     submit();
     page.http.expectNone(URL);
@@ -710,7 +780,62 @@ describe('ajuste de stock', () => {
     expect(page.text('[role=alert]')).toBe('');
     await page.type('dialog input', '-4');
     expect(page.text('[role=alert]')).toContain('No puedes retirar más unidades');
+    expect(page.text('#adjust-preview')).toBe('En bodega hay 5. Apartadas en órdenes: 2.');
     expect(page.element.querySelector('dialog input')?.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('un aviso en vivo que llega antes que la respuesta no cambia lo que se está guardando', async () => {
+    const { page, submit } = await openAdjust();
+    await page.type('dialog input', '-3');
+    submit();
+
+    await page.send(moved(JACKET.sku, 2, 2));
+
+    expect(page.text('#adjust-preview')).toBe(
+      'En bodega pasará de 5 a 2. Apartadas en órdenes: 2.',
+    );
+    expect(page.text('[role=alert]')).toBe('');
+  });
+
+  it('sin saber si se guardó, muestra lo que había y lo que hay, y no se repite con Enter', async () => {
+    const { page, submit, save } = await openAdjust();
+    const preview = () => page.text('#adjust-preview');
+    await page.type('dialog input', '10');
+    submit();
+    page.http.expectOne(URL).error(new ProgressEvent('error'));
+    await vi.waitFor(async () => {
+      await page.stable();
+      expect(preview()).toBe('Antes del ajuste había 5 en bodega. Revisando la bodega…');
+    });
+    expect(page.text('[role=alert]')).toBe(UNKNOWN);
+    expect(page.element.querySelector<HTMLInputElement>('dialog input')?.value).toBe('');
+
+    // Sin haber leído la bodega no se puede enviar otro.
+    page.http.expectOne(PRODUCTS).error(new ProgressEvent('error'));
+    await page.stable();
+    expect(preview()).toBe(
+      'Antes del ajuste había 5 en bodega. No pudimos comprobar cuántas hay ahora.',
+    );
+    await page.type('dialog input', '10');
+    expect(save()?.disabled).toBe(true);
+    submit();
+    page.http.expectNone(URL);
+    await page.type('dialog input', '');
+
+    await page.click('Comprobar de nuevo');
+    page.http.expectOne(PRODUCTS).flush([{ ...JACKET, on_hand: 15, available: 13 }]);
+    await page.stable();
+    expect(preview()).toBe(
+      'Antes del ajuste había 5 en bodega. En bodega hay 15. Apartadas en órdenes: 2.',
+    );
+    submit();
+    page.http.expectNone(URL);
+
+    await page.type('dialog input', '1');
+    submit();
+    await page.stable();
+    expect(preview()).toBe('En bodega pasará de 15 a 16. Apartadas en órdenes: 2.');
+    page.http.expectOne(URL);
   });
 
   const UNKNOWN =

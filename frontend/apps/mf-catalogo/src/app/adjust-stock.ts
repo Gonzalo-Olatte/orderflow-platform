@@ -7,6 +7,9 @@ import { CatalogItem } from './catalog-item';
 
 const TOO_MANY =
   'No puedes retirar más unidades de las disponibles; el resto está apartado en órdenes';
+const NOT_A_CHANGE = 'Escribe un número entero distinto de 0';
+const UNKNOWN =
+  'No sabemos si el ajuste se guardó. Revisa las unidades en bodega antes de repetirlo';
 
 /** Diálogo para sumar o retirar unidades de la bodega. */
 @Component({
@@ -28,12 +31,21 @@ const TOO_MANY =
           />
         </label>
         <p id="adjust-preview">
-          @if (change(); as change) {
-            En bodega pasará de {{ item().on_hand }} a <b>{{ item().on_hand + change }}</b>.
-          } @else {
-            En bodega hay <b>{{ item().on_hand }}</b>.
+          @if (before(); as before) {
+            Antes del ajuste había {{ before.on_hand }} en bodega.
           }
-          <span class="muted">Apartadas en órdenes: {{ item().reserved }}.</span>
+          @if (unchecked()) {
+            {{
+              data.failure() ? 'No pudimos comprobar cuántas hay ahora.' : 'Revisando la bodega…'
+            }}
+          } @else {
+            @if (result(); as result) {
+              En bodega pasará de {{ stock().on_hand }} a <b>{{ result.on_hand }}</b>.
+            } @else {
+              En bodega hay <b>{{ stock().on_hand }}</b>.
+            }
+            <span class="muted">Apartadas en órdenes: {{ stock().reserved }}.</span>
+          }
         </p>
         <div id="adjust-error" role="alert">
           @if (problem(); as problem) {
@@ -41,9 +53,16 @@ const TOO_MANY =
           }
         </div>
         <div class="row">
-          <button type="submit" class="primary" [disabled]="change() === null || saving()">
+          <button
+            type="submit"
+            class="primary"
+            [disabled]="change() === null || saving() || unchecked()"
+          >
             {{ saving() ? 'Guardando…' : 'Guardar ajuste' }}
           </button>
+          @if (unchecked() && data.failure()) {
+            <button type="button" (click)="data.load()">Comprobar de nuevo</button>
+          }
           <button type="button" (click)="closed.emit()">Volver</button>
         </div>
       </form>
@@ -60,7 +79,7 @@ const TOO_MANY =
 export class AdjustStock {
   private readonly orders = inject(OrdersClient);
   private readonly toasts = inject(Toasts);
-  private readonly data = inject(CatalogData);
+  protected readonly data = inject(CatalogData);
   private open = true;
 
   /** El producto con su stock al día, también si cambia con el diálogo abierto. */
@@ -69,11 +88,25 @@ export class AdjustStock {
 
   /** `null` mientras no sea un entero distinto de cero. */
   protected readonly change = signal<number | null>(null);
-  protected readonly saving = signal(false);
+  private readonly notAChange = signal(false);
+  /** El producto al enviar. Mientras se guarda, un aviso en vivo puede traer ya el resultado. */
+  private readonly sent = signal<CatalogItem | null>(null);
+  protected readonly saving = computed(() => this.sent() !== null);
+  protected readonly stock = computed(() => this.sent() ?? this.item());
+  /** El producto antes de un ajuste cuyo resultado no se conoce. */
+  protected readonly before = signal<CatalogItem | null>(null);
+  /** Falta leer la bodega después de ese ajuste: la cantidad que se tiene puede ser la anterior. */
+  protected readonly unchecked = computed(() => this.before() !== null && !this.data.fresh());
+  private readonly tooMany = computed(() => (this.change() ?? 0) < -this.stock().available);
+  protected readonly result = computed(() => {
+    const change = this.change();
+    return change === null || this.tooMany() ? null : { on_hand: this.stock().on_hand + change };
+  });
   private readonly rejection = signal<string | null>(null);
-  protected readonly problem = computed(
-    () => this.rejection() ?? ((this.change() ?? 0) < -this.item().available ? TOO_MANY : null),
-  );
+  protected readonly problem = computed(() => {
+    if (this.notAChange()) return NOT_A_CHANGE;
+    return this.rejection() ?? (this.tooMany() ? TOO_MANY : null);
+  });
 
   constructor() {
     inject(DestroyRef).onDestroy(() => {
@@ -82,30 +115,42 @@ export class AdjustStock {
   }
 
   protected edit(units: number): void {
-    this.change.set(Number.isInteger(units) && units !== 0 ? units : null);
+    const valid = Number.isInteger(units) && units !== 0;
+    this.change.set(valid ? units : null);
+    // Un campo vacío, o con solo el signo, todavía no es un error.
+    this.notAChange.set(!valid && !Number.isNaN(units));
     this.rejection.set(null);
   }
 
   protected async save(event: Event): Promise<void> {
     event.preventDefault();
     const change = this.change();
-    if (change === null || this.saving()) return;
-    this.saving.set(true);
+    if (change === null || this.saving() || this.unchecked()) return;
+    const form = event.target as HTMLFormElement;
+    const item = this.item();
+    const { sku, name } = item;
+    this.sent.set(item);
+    this.before.set(null);
     this.rejection.set(null);
-    const { sku, name } = this.item();
     try {
       await firstValueFrom(this.orders.adjustStock({ sku, body: { change } }));
       this.toasts.show(`Stock ajustado: ${name}`);
       if (this.open) this.closed.emit();
     } catch (error) {
       const message = rejectionMessage(error as ApiError);
+      if (message === UNKNOWN) {
+        // El campo se vacía: otro Enter aplicaría el ajuste dos veces.
+        form.reset();
+        this.change.set(null);
+        this.before.set(item);
+      }
       // Se cerró sin esperar la respuesta: el resultado no se puede perder.
       if (this.open) this.rejection.set(message);
       else this.toasts.show(`${name}: ${message}`);
     } finally {
-      this.saving.set(false);
       // Aceptado o no, el stock que se muestra puede ser antiguo.
       this.data.load();
+      this.sent.set(null);
     }
   }
 }
@@ -125,5 +170,5 @@ function rejectionMessage(error: ApiError): string {
   }
   if (error.status === 422 && error.detail !== null) return error.detail;
   // Sin respuesta o con una falla del servidor, el ajuste pudo guardarse: repetirlo lo aplicaría dos veces.
-  return 'No sabemos si el ajuste se guardó. Revisa las unidades en bodega antes de repetirlo';
+  return UNKNOWN;
 }

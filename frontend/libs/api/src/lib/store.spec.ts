@@ -48,6 +48,25 @@ describe('Store', () => {
     expect(store.lowStock()).toBe(8);
   });
 
+  it.each([
+    ['es-CL', '89.990', 89990],
+    ['es-CL', ' $1.234.567,5 ', 1234567.5],
+    ['es-ES', '12,50 €', 12.5],
+    ['en-US', '1,000.50', 1000.5],
+    ['es-CL', '', null],
+    ['es-CL', '$', null],
+    ['es-CL', '1,2,3', null],
+    ['es-CL', 'caro', null],
+  ])('en %s, "%s" es el monto %s', async (locale, text, amount) => {
+    const { store, http } = setup();
+    const loaded = store.load();
+    http.expectOne(BRAND).flush({ colors: {} });
+    http.expectOne(TENANT).flush({ policies: { locale } });
+    await loaded;
+
+    expect(store.amount(text)).toBe(amount);
+  });
+
   it('aplica la marca aunque orders-inventory todavía no responda', async () => {
     const { store, http } = setup();
 

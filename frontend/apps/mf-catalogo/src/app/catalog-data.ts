@@ -37,6 +37,7 @@ export class CatalogData {
   private readonly currentProducts = signal<readonly ProductOut[] | null>(null);
   private readonly currentDetails = signal<ReadonlyMap<string, CatalogProductOut> | null>(null);
   private readonly currentFailure = signal<string | null>(null);
+  private readonly upToDate = signal(false);
   private readonly failedDetails = signal(false);
   private readonly stoppedLive = signal(false);
   private readonly changedSkus = signal<ReadonlySet<string>>(new Set());
@@ -48,10 +49,12 @@ export class CatalogData {
   readonly details = this.currentDetails.asReadonly();
   /** Por qué falló la última lectura de los productos. */
   readonly failure = this.currentFailure.asReadonly();
+  /** Si la última lectura de los productos ya respondió bien. */
+  readonly fresh = this.upToDate.asReadonly();
   readonly detailsFailed = this.failedDetails.asReadonly();
   /** El servidor rechazó seguir el stock: los cambios no llegan solos. */
   readonly liveStopped = this.stoppedLive.asReadonly();
-  /** Productos cuyo stock cambió hace menos de `HIGHLIGHT_MS`. */
+  /** Productos cuya cantidad disponible cambió hace menos de `HIGHLIGHT_MS`. */
   readonly changed = this.changedSkus.asReadonly();
   /** El último cambio en palabras, para quien usa un lector de pantalla. */
   readonly announcement = this.lastChange.asReadonly();
@@ -68,6 +71,7 @@ export class CatalogData {
         this.currentProducts.set(
           products.map((product) => ({ ...product, ...this.received.get(product.sku) })),
         );
+        this.upToDate.set(true);
       });
     this.reads
       .pipe(
@@ -99,6 +103,7 @@ export class CatalogData {
   private readProducts(): Observable<readonly ProductOut[]> {
     this.received.clear();
     this.currentFailure.set(null);
+    this.upToDate.set(false);
     return this.orders.listProducts().pipe(
       catchError((error: ApiError) => {
         this.currentFailure.set(generalMessage(error));
@@ -163,12 +168,11 @@ export class CatalogData {
         product === before ? { ...product, on_hand, reserved, available } : product,
       ),
     );
+    if (before.available === available) return;
     this.highlight(sku);
-    if (before.available !== available) {
-      this.lastChange.set(
-        `${before.name}: ${String(available)} ${available === 1 ? 'disponible' : 'disponibles'}`,
-      );
-    }
+    this.lastChange.set(
+      `${before.name}: ${String(available)} ${available === 1 ? 'disponible' : 'disponibles'}`,
+    );
   }
 
   private highlight(sku: string): void {

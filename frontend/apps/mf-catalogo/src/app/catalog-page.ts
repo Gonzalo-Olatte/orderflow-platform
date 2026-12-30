@@ -1,4 +1,12 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import {
+  afterEveryRender,
+  Component,
+  computed,
+  DOCUMENT,
+  ElementRef,
+  inject,
+  signal,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Permissions, Store } from '@orderflow/api';
@@ -16,6 +24,7 @@ import { ProductSheet } from './product-sheet';
   providers: [CatalogData],
   templateUrl: './catalog-page.html',
   styleUrl: './catalog-page.css',
+  host: { '(focusin)': 'focused = $event.target' },
 })
 export class CatalogPage {
   private readonly router = inject(Router);
@@ -68,6 +77,23 @@ export class CatalogPage {
   private readonly adjustSku = signal<string | null>(null);
   protected readonly opened = computed(() => this.find(this.openSku()));
   protected readonly adjusting = computed(() => this.find(this.adjustSku()));
+
+  /** Lo último que tuvo el foco en esta vista. */
+  protected focused: EventTarget | null = null;
+
+  constructor() {
+    const document = inject(DOCUMENT);
+    const { nativeElement: host } = inject<ElementRef<HTMLElement>>(ElementRef);
+    // Si lo que tenía el foco desapareció (un aviso resuelto, una tarjeta que ya no pasa el filtro),
+    // sigue en el título de la vista y no al comienzo de la página.
+    afterEveryRender(() => {
+      const lost = this.focused !== null && !(this.focused as Element).isConnected;
+      if (!lost || document.activeElement !== document.body) return;
+      const title = host.querySelector('h1');
+      title?.setAttribute('tabindex', '-1');
+      title?.focus({ preventScroll: true });
+    });
+  }
 
   protected tags(item: CatalogItem): readonly string[] {
     if (this.data.details() !== null) return tagsOf(item);

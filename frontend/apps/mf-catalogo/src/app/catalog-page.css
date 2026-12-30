@@ -63,6 +63,11 @@
   display: none;
 }
 
+/* La zona de los avisos siempre existe: vacía no ocupa lugar. */
+.notices {
+  display: contents;
+}
+
 /* Los productos a la izquierda y los filtros a la derecha, siempre a la vista. */
 .shop {
   display: grid;
