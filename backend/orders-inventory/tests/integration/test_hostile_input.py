@@ -154,6 +154,12 @@ FIELDS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
         '{"sku": "TSH-001", "quantity": ?}',
         (*NUMBERS, str(MAX_INT)),
     ),
+    "aceptación.price": (
+        "POST",
+        "/carts/{cart}/items/TSH-001/price-acceptance",
+        '{"price": ?}',
+        PRICES,
+    ),
     "ítem.quantity": ("PUT", "/carts/{cart}/items/TSH-001", '{"quantity": ?}', NUMBERS),
     **{
         f"políticas.{name}": ("PUT", "/tenants/default/policies", policies_with(name), values)
@@ -259,7 +265,7 @@ def test_a_hostile_value_is_a_client_error(shop, field):
 
 @pytest.mark.parametrize(("method", "path"), PATHS)
 def test_a_hostile_path_is_a_client_error(shop, method, path):
-    body = '{"price": "1", "change": 1}'
+    body = '{"price": "1"}' if "price" in path else '{"change": 1}'
     for segment in BAD_SEGMENTS:
         target = path.replace("{bad}", segment)
         assert_client_error(shop.send(method, target, body), target)

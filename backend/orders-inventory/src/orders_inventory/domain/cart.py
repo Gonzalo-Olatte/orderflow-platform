@@ -15,6 +15,7 @@ from enum import StrEnum
 from orders_inventory.domain.aggregate import AggregateRoot
 from orders_inventory.domain.errors import (
     CartExpiredError,
+    CartPriceChangedError,
     CurrencyMismatchError,
     InvalidCartError,
     InvalidCartStateError,
@@ -239,12 +240,19 @@ class Cart(AggregateRoot):
         del self._items[sku]
         self._expires_at = now + policy.ttl
 
-    def accept_price(self, sku: Sku, unit_price: Money, now: datetime, policy: CartPolicy) -> None:
-        """El cliente acepta el precio actual de un producto cuyo precio cambió."""
+    def accept_price(
+        self, sku: Sku, seen: Money, current: Money, now: datetime, policy: CartPolicy
+    ) -> None:
+        """El cliente acepta el precio nuevo que vio (``seen``), solo si sigue siendo el actual.
+
+        Si volvió a cambiar, el carrito queda igual: nadie acepta un precio que no vio.
+        """
         self._require_open(now, "aceptar precios")
         item = self._item(sku)
-        self._require_same_currency(item, unit_price)
-        self._put(CartItem(sku, item.quantity, unit_price), now, policy)
+        self._require_same_currency(item, current)
+        if seen != current:
+            raise CartPriceChangedError(str(self._id), (PriceChange(sku, seen, current),))
+        self._put(CartItem(sku, item.quantity, current), now, policy)
 
     def price_changes(self, current_prices: Mapping[Sku, Money]) -> tuple[PriceChange, ...]:
         """Ítems cuyo precio actual difiere del que vio el cliente, en el orden del carrito."""

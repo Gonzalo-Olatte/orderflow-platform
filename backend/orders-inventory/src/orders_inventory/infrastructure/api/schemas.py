@@ -273,6 +273,14 @@ class QuantityIn(RequestBody):
     quantity: WholeNumber = Field(description="Nueva cantidad del ítem; al menos 1", examples=[3])
 
 
+class PriceAcceptanceIn(RequestBody):
+    price: str = Field(
+        description="El precio nuevo que vio el cliente (`current_price`), como texto y en la "
+        "moneda del producto",
+        examples=["10990"],
+    )
+
+
 class CartItemOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

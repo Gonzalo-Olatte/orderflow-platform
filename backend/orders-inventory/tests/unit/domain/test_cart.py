@@ -373,32 +373,46 @@ class TestRemoveItem:
 class TestAcceptPrice:
     def test_takes_the_new_price_and_keeps_the_quantity(self) -> None:
         cart = cart_with(item(quantity=3, price="19.99"))
-        cart.accept_price(TSHIRT, usd("21"), LATER, POLICY)
+        cart.accept_price(TSHIRT, usd("21"), usd("21"), LATER, POLICY)
         assert cart.items == (item(quantity=3, price="21"),)
         assert cart.expires_at == LATER + POLICY.ttl
 
     @pytest.mark.parametrize("others", [(), (item(MUG, price="7.50"),)], ids=["solo", "con_otros"])
     def test_rejects_another_currency(self, others: tuple[CartItem, ...]) -> None:
         cart = cart_with(item(TSHIRT), *others)
+        clp = Money.of("20000", "CLP")
         with raises_exactly(
             CurrencyMismatchError,
             "El producto TSH-001 está en el carrito en USD: no puede pasar a CLP",
         ):
-            cart.accept_price(TSHIRT, Money.of("20000", "CLP"), LATER, POLICY)
+            cart.accept_price(TSHIRT, clp, clp, LATER, POLICY)
         assert cart.items == (item(TSHIRT), *others)
         assert cart.expires_at == EXPIRES_AT
 
     def test_rejects_a_product_not_in_the_cart(self) -> None:
         with raises_exactly(InvalidCartError, f"El carrito {CART_ID} no tiene el producto MUG-002"):
-            cart_with().accept_price(MUG, usd("1"), LATER, POLICY)
+            cart_with().accept_price(MUG, usd("1"), usd("1"), LATER, POLICY)
 
     def test_rejects_an_expired_cart(self) -> None:
         cart = cart_with()
         with raises_exactly(
             CartExpiredError, f"El carrito {CART_ID} venció el {EXPIRES_AT.isoformat()}"
         ):
-            cart.accept_price(TSHIRT, usd("1"), EXPIRES_AT, POLICY)
+            cart.accept_price(TSHIRT, usd("1"), usd("1"), EXPIRES_AT, POLICY)
         assert cart.items == (item(),)
+        assert cart.expires_at == EXPIRES_AT
+
+    @pytest.mark.parametrize("current", ["50", "11", "10"], ids=["arriba", "abajo", "anterior"])
+    def test_rejects_a_price_that_is_no_longer_the_current_one(self, current: str) -> None:
+        """También si el catálogo volvió al precio que ya tenía el carrito (10)."""
+        cart = cart_with(item(quantity=3, price="10"))
+        with raises_exactly(
+            CartPriceChangedError,
+            f"Cambió el precio en el carrito {CART_ID}: TSH-001 de 12.00 USD a {current}.00 USD",
+        ) as raised:
+            cart.accept_price(TSHIRT, usd("12"), usd(current), LATER, POLICY)
+        assert raised.value.changes == (PriceChange(TSHIRT, usd("12"), usd(current)),)
+        assert cart.items == (item(quantity=3, price="10"),)
         assert cart.expires_at == EXPIRES_AT
 
 
@@ -529,7 +543,7 @@ ACTIONS = [
     (lambda c, t: c.add_item(MUG, Quantity(1), usd("1"), t, POLICY), "agregar productos"),
     (lambda c, t: c.change_quantity(TSHIRT, Quantity(2), t, POLICY), "cambiar cantidades"),
     (lambda c, t: c.remove_item(TSHIRT, t, POLICY), "quitar productos"),
-    (lambda c, t: c.accept_price(TSHIRT, usd("1"), t, POLICY), "aceptar precios"),
+    (lambda c, t: c.accept_price(TSHIRT, usd("1"), usd("1"), t, POLICY), "aceptar precios"),
     (lambda c, t: c.check_out(order_for(c, OrderId.new()), t), "comprar"),
 ]
 

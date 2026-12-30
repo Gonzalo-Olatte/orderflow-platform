@@ -19,6 +19,7 @@ from orders_inventory.infrastructure.api.schemas import (
     CartItemIn,
     CartOut,
     OrderOut,
+    PriceAcceptanceIn,
     QuantityIn,
 )
 
@@ -69,10 +70,30 @@ def remove_item(cart_id: str, sku: str, uow: Uow, tenant: CurrentTenant) -> cart
     return carts.remove_item(uow, cart_id, sku, tenant.policies.cart_policy)
 
 
-@router.post("/{cart_id}/items/{sku}/price-acceptance", response_model=CartOut, responses=CHANGES)
-def accept_price(cart_id: str, sku: str, uow: Uow, tenant: CurrentTenant) -> carts.CartView:
-    """El cliente acepta el precio actual del producto y el aviso desaparece."""
-    return carts.accept_price(uow, cart_id, sku, tenant.policies.cart_policy)
+@router.post(
+    "/{cart_id}/items/{sku}/price-acceptance",
+    response_model=CartOut,
+    responses={
+        **CHANGES,
+        409: {
+            "model": PriceChangedResponse | ErrorResponse,
+            "description": (
+                "El precio volvió a cambiar (CartPriceChangedError, con el actual en "
+                "`current_price`) o el carrito ya se compró; el carrito no cambia"
+            ),
+        },
+    },
+)
+def accept_price(
+    cart_id: str, sku: str, body: PriceAcceptanceIn, uow: Uow, tenant: CurrentTenant
+) -> carts.CartView:
+    """El cliente acepta el precio nuevo que vio y el aviso desaparece.
+
+    Si ese precio ya no es el actual, responde 409 con el actual y el carrito no cambia: el cliente
+    debe verlo antes de aceptarlo. Repetir la petición es seguro.
+    """
+    command = carts.AcceptPrice(cart_id=cart_id, sku=sku, price=body.price)
+    return carts.accept_price(uow, command, tenant.policies.cart_policy)
 
 
 @router.post(

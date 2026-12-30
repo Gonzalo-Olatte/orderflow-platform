@@ -79,7 +79,7 @@ class CartExpiredError(DomainError):
 
 
 class CartPriceChangedError(DomainError):
-    """Algún precio cambió desde que el cliente lo vio; debe aceptarlo antes de comprar."""
+    """Algún precio cambió desde que el cliente lo vio: no se compra ni se acepta sin verlo."""
 
     def __init__(self, cart_id: str, changes: "tuple[PriceChange, ...]") -> None:
         self.cart_id = cart_id

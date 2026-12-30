@@ -113,7 +113,7 @@ class PriceChangeOut(BaseModel):
 
 
 class PriceChangedResponse(ErrorResponse):
-    """409 al comprar un carrito con precios desactualizados: qué cambió en cada producto."""
+    """409 al comprar o aceptar con un precio desactualizado: qué cambió en cada producto."""
 
     changes: list[PriceChangeOut]
 

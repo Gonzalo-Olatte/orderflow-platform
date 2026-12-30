@@ -418,7 +418,7 @@ class TestCheckoutCart:
         with pytest.raises(CartPriceChangedError):
             checkout(the_cart, products)
 
-        the_cart.accept_price(TSHIRT, usd("21"), NOW, CartPolicy())
+        the_cart.accept_price(TSHIRT, usd("21"), usd("21"), NOW, CartPolicy())
         order = checkout(the_cart, products)
         assert order.total == usd("49.50")
 

@@ -516,11 +516,27 @@ defina otra vigencia (`cart_ttl_minutes`).
 Cada ítem guarda el precio que vio el cliente. Agregar más unidades de un producto que ya estaba no
 lo cambia: si el precio cambió, el aviso sigue hasta que el cliente lo acepte.
 
+El cliente solo acepta un precio que vio. `POST /carts/{id}/items/{sku}/price-acceptance` exige ese
+precio en el cuerpo, como texto y en la moneda del producto:
+
+```json
+{"price": "12000"}
+```
+
+- Si es el actual, responde 200 con el carrito y el aviso desaparece. Repetir la petición es seguro.
+- Si ya no lo es, responde 409 `CartPriceChangedError` y no cambia nada, tampoco el vencimiento. El
+  precio que envió el cliente viene en `changes[0].seen_price` y el actual en
+  `changes[0].current_price`: hay que mostrárselo antes de volver a aceptar.
+- Sin `price`, o con más decimales que los de la moneda, responde 422: nunca se redondea.
+
+Si el precio cambia justo después de aceptarlo, el carrito conserva el aceptado y la compra lo
+detecta (paso 2).
+
 `checkout_cart` es todo o nada y sigue este orden:
 
 1. Exige un carrito activo, vigente y con ítems.
 2. Si algún precio cambió, lanza `CartPriceChangedError` con los cambios y no toca nada; el
-   cliente acepta el precio nuevo (`accept_price`) y vuelve a intentar. El precio nuevo está
+   cliente acepta el precio nuevo que vio (`accept_price`) y vuelve a intentar. El precio nuevo está
    siempre en la misma moneda: un producto nunca la cambia.
 3. Crea la orden y reserva el stock de todas las líneas (`place_order`).
 4. Marca el carrito como comprado, previa comprobación de que la orden tiene exactamente sus

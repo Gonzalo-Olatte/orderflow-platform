@@ -429,6 +429,14 @@ se mantiene.
     (`POST /carts/{id}/items/{sku}/price-acceptance`).
   - Bajada: _"¡Buenas noticias! El precio de Polera bajó de $12.000 a $10.000."_ y botón "Aplicar
     precio nuevo" (mismo endpoint: la API exige aceptar también las bajadas antes de comprar).
+  - Los dos botones envían el precio nuevo que muestra ese aviso, venga de `current_price` o de
+    `price_changed`: `{"price": "12000"}` en la subida y `{"price": "10000"}` en la bajada.
+    Nunca se relee el precio al hacer clic: se enviaría uno que el cliente no vio.
+  - **409 `CartPriceChangedError` al aceptar:** el precio volvió a cambiar y el carrito sigue igual. El
+    aviso pasa a mostrar `changes[0].current_price`, con el texto y el botón que correspondan frente a
+    `unit_price`, y aparece el toast "El precio volvió a cambiar. Revísalo antes de aceptarlo". El
+    panel no acepta el precio nuevo por su cuenta. Si es igual a `unit_price`, relee el carrito y el
+    aviso desaparece.
   - Mientras no se acepta, el subtotal y el total usan el precio que el cliente vio (`unit_price`); el
     precio actual aparece solo en el aviso. Agregar más unidades del producto no lo acepta: el aviso
     sigue hasta usar el botón.
@@ -748,6 +756,7 @@ formatea las fechas en la zona del tenant con los datos que ya tiene.
 | sin respuesta, 5xx | —                                                                 | Crear orden, comprar                | Ninguno mientras se repite; después "Tu compra se está procesando, revisa tus órdenes" (§7.1 paso 4)                                                                             |
 | 422                | `InvalidCartError`                                                | Comprar                             | "Tu carrito está vacío"                                                                                                                                                          |
 | 409                | `CartPriceChangedError`                                           | Comprar                             | Ver §5.2; usa `changes`                                                                                                                                                          |
+| 409                | `CartPriceChangedError`                                           | Aceptar precio                      | "El precio volvió a cambiar. Revísalo antes de aceptarlo" y el aviso con el precio actual (§5.2)                                                                                 |
 | 409                | `InvalidOrderTransitionError`                                     | Acciones de orden                   | "La orden cambió mientras la veías" y recarga                                                                                                                                    |
 | 409                | `PaymentInProgressError`                                          | Pagar, cancelar                     | "Estamos confirmando un pago de esta orden. Espera unos segundos"                                                                                                                |
 | 409                | `PaymentConflictError`                                            | Pagar                               | "Este pago no corresponde a la orden o ya fue registrado"                                                                                                                        |

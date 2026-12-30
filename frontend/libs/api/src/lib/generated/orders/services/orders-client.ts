@@ -917,12 +917,15 @@ export class OrdersClient extends OrdersBaseClient {
   /**
    * Accept Price.
    *
-   * El cliente acepta el precio actual del producto y el aviso desaparece.
+   * El cliente acepta el precio nuevo que vio y el aviso desaparece.
+   *
+   * Si ese precio ya no es el actual, responde 409 con el actual y el carrito no cambia: el cliente
+   * debe verlo antes de aceptarlo. Repetir la petición es seguro.
    *
    * This method provides access to the full `HttpResponse`, allowing access to response headers.
    * To access only the response body, use `acceptPrice()` instead.
    *
-   * This method doesn't expect any request body.
+   * This method sends `application/json` and handles request body of type `application/json`.
    */
   acceptPrice$Response(params: AcceptPrice$Params, context?: HttpContext): Observable<StrictHttpResponse<CartOut>> {
     const obs = acceptPrice(this.http, this.rootUrl, params, context);
@@ -932,12 +935,15 @@ export class OrdersClient extends OrdersBaseClient {
   /**
    * Accept Price.
    *
-   * El cliente acepta el precio actual del producto y el aviso desaparece.
+   * El cliente acepta el precio nuevo que vio y el aviso desaparece.
+   *
+   * Si ese precio ya no es el actual, responde 409 con el actual y el carrito no cambia: el cliente
+   * debe verlo antes de aceptarlo. Repetir la petición es seguro.
    *
    * This method provides access only to the response body.
    * To access the full response (for headers, for example), `acceptPrice$Response()` instead.
    *
-   * This method doesn't expect any request body.
+   * This method sends `application/json` and handles request body of type `application/json`.
    */
   acceptPrice(params: AcceptPrice$Params, context?: HttpContext): Observable<CartOut> {
     const resp = this.acceptPrice$Response(params, context);
