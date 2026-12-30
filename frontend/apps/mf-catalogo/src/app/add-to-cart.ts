@@ -1,5 +1,5 @@
 import { Component, computed, DestroyRef, inject, input, output, signal } from '@angular/core';
-import { AddResult, ApiError, cartMessage, CartStore, Store } from '@orderflow/api';
+import { ApiError, cartMessage, CartStore, Store } from '@orderflow/api';
 import { Dialog, Toasts } from '@orderflow/ui';
 import { CatalogItem } from './catalog-item';
 
@@ -114,10 +114,10 @@ export class AddToCart {
     try {
       const result = await this.cart.add(sku, quantity);
       if (result === 'locked') problem = LOCKED;
+      else if (result === 'unknown') problem = UNKNOWN;
       else this.toasts.show(added(result, quantity, name));
     } catch (reason) {
-      // Si tampoco se pudo releer el carrito, el producto puede estar ya agregado.
-      problem = this.cart.failure() === null ? cartMessage(reason as ApiError) : UNKNOWN;
+      problem = cartMessage(reason as ApiError);
     }
     this.sending.set(false);
     if (this.destroyRef.destroyed) {
@@ -127,7 +127,7 @@ export class AddToCart {
   }
 }
 
-function added(result: AddResult, quantity: number, name: string): string {
+function added(result: 'added' | 'renewed', quantity: number, name: string): string {
   const what = `Agregaste ${String(quantity)} × ${name}`;
   return result === 'added'
     ? `${what} al carrito`

@@ -1,5 +1,5 @@
 import { inject, Injectable, signal } from '@angular/core';
-import { catchError, EMPTY, firstValueFrom, forkJoin } from 'rxjs';
+import { catchError, EMPTY, firstValueFrom, forkJoin, of } from 'rxjs';
 import { ApiError, generalMessage } from './api-error';
 import type { ProductImageOut } from './generated/audit/models';
 import { AuditClient } from './generated/audit/services';
@@ -17,6 +17,9 @@ export class Products {
   private readonly audit = inject(AuditClient);
   private readonly products = signal<ReadonlyMap<string, ProductOut> | null>(null);
   private readonly images = signal<ReadonlyMap<string, ProductImageOut | null>>(new Map());
+  /** De qué momento es lo que se sabe de cada producto: cuándo se pidió la lectura o llegó el aviso. */
+  private readonly known = new Map<string, number>();
+  private moment = 0;
   private readonly currentFailure = signal<string | null>(null);
 
   /** `null` hasta la primera lectura. */
@@ -25,9 +28,10 @@ export class Products {
 
   load(): void {
     this.currentFailure.set(null);
+    const asked = ++this.moment;
     this.orders.listProducts().subscribe({
       next: (products) => {
-        this.products.set(new Map(products.map((product) => [product.sku, product])));
+        this.merge(products, asked, new Map());
       },
       error: (error: ApiError) => {
         this.currentFailure.set(generalMessage(error));
@@ -57,7 +61,7 @@ export class Products {
   /** Lo disponible de un producto, según un aviso en vivo. */
   setAvailable(sku: string, available: number): void {
     const product = this.all()?.get(sku);
-    if (product) this.products.set(new Map(this.all()).set(sku, { ...product, available }));
+    if (product) this.merge([{ ...product, available }], ++this.moment, new Map(this.all()));
   }
 
   /**
@@ -66,16 +70,25 @@ export class Products {
    */
   async refresh(skus: readonly string[]): Promise<void> {
     if (skus.length === 0) return;
-    const before = this.all();
+    const asked = ++this.moment;
     const reads = skus.map((sku) =>
-      this.orders.getProduct({ sku }).pipe(catchError(() => [this.all()?.get(sku)])),
+      this.orders.getProduct({ sku }).pipe(catchError(() => of(null))),
     );
     const fresh = await firstValueFrom(forkJoin(reads));
-    const next = new Map(this.all());
+    this.merge(
+      fresh.filter((product) => product !== null),
+      asked,
+      new Map(this.all()),
+    );
+  }
+
+  /** Pone en `next` cada producto leído, salvo que ya se sepa algo más nuevo de él. */
+  private merge(fresh: readonly ProductOut[], asked: number, next: Map<string, ProductOut>): void {
     for (const product of fresh) {
-      if (product && next.get(product.sku) === before?.get(product.sku)) {
-        next.set(product.sku, product);
-      }
+      const { sku } = product;
+      const newer = (this.known.get(sku) ?? 0) > asked ? this.all()?.get(sku) : undefined;
+      if (newer === undefined) this.known.set(sku, asked);
+      next.set(sku, newer ?? product);
     }
     this.products.set(next);
   }

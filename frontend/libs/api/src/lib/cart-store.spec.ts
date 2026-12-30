@@ -150,6 +150,17 @@ describe('leer el carrito', () => {
     expect(saved()).toBeNull();
   });
 
+  it('un 404 que no es de la API no lo olvida: puede ser un intermediario', async () => {
+    remember({ A: 1 });
+    const { cart, fail } = start();
+    void cart.load();
+    await fail('GET', '/c-1', 404, null);
+
+    expect(cart.unread()).toBe(true);
+    expect(cart.failure()).toMatch(/^No pudimos completar/);
+    expect(saved()).toMatchObject({ cart_id: 'c-1' });
+  });
+
   it('uno que venció vacío se olvida', async () => {
     remember({});
     const { cart, fail } = start();
@@ -183,7 +194,10 @@ describe('cambiar el carrito', () => {
     await answer('POST', '', cartOf({}));
     expect(await answer('POST', '/c-1/items', cartOf({ A: 2 }))).toEqual({ sku: 'A', quantity: 2 });
     expect(await first).toBe('added');
-    expect(saved()).toEqual({ cart_id: 'c-1', items: [{ sku: 'A', quantity: 2 }] });
+    expect(saved()).toEqual({
+      cart_id: 'c-1',
+      items: [{ sku: 'A', quantity: 2, unit_price: '1000.00' }],
+    });
 
     const second = cart.add('B', 1);
     await answer('POST', '/c-1/items', cartOf({ A: 2, B: 1 }));
@@ -240,7 +254,7 @@ describe('cambiar el carrito', () => {
     expect(await change).toEqual({ value: undefined });
     expect(cart.expired()).toBe(true);
     expect(cart.units()).toBe(0);
-    expect(saved()).toEqual({ cart_id: 'c-1', items: [{ sku: 'A', quantity: 1 }] });
+    expect(saved()).toMatchObject({ cart_id: 'c-1', items: [{ sku: 'A', quantity: 1 }] });
     // Un cambio que ya estaba pedido no se envía.
     await cart.setQuantity('A', 2);
   });
@@ -270,6 +284,44 @@ describe('cambiar el carrito', () => {
     const { cart } = start();
     cart.markChanges(new ApiError(409, 'CartPriceChangedError', null, { changes: [] }));
     expect(cart.cart()).toBeNull();
+  });
+});
+
+describe('una respuesta perdida', () => {
+  it('no da por fallido un cambio que sí se aplicó', async () => {
+    const { cart, open, fail, answer } = start();
+    await open({ A: 1, B: 1 });
+    const repriced = cartOf({ A: 3 });
+    const items = repriced.items.map((item) => ({ ...item, unit_price: '1200' }));
+    for (const [change, method, path, after] of [
+      [() => cart.setQuantity('A', 3), 'PUT', '/c-1/items/A', cartOf({ A: 3, B: 1 })],
+      [() => cart.remove('B'), 'DELETE', '/c-1/items/B', cartOf({ A: 3 })],
+      [
+        () => cart.acceptPrice('A', '1200.00'),
+        'POST',
+        '/c-1/items/A/price-acceptance',
+        { ...repriced, items },
+      ],
+    ] as const) {
+      const done = outcome(change());
+      await fail(method, path, 0);
+      await answer('GET', '/c-1', after);
+      expect(await done).toEqual({ value: undefined });
+    }
+  });
+
+  it.each([
+    [0, 200],
+    [500, 0],
+  ])('si no se sabe si se agregó lo dice (%i, relectura %i)', async (status, reading) => {
+    const { cart, open, fail, answer } = start();
+    await open({ A: 1 });
+    const adding = cart.add('A', 2);
+    await fail('POST', '/c-1/items', status);
+    if (reading === 200) await answer('GET', '/c-1', cartOf({ A: 1 }));
+    else await fail('GET', '/c-1', 0);
+
+    expect(await adding).toBe('unknown');
   });
 });
 
@@ -380,22 +432,51 @@ describe('la compra', () => {
     expect(await next).toBe('added');
   });
 
+  it('avisa mientras queda un cambio sin terminar, aunque falle', async () => {
+    const { cart, open, fail, answer } = start();
+    await open({ A: 1 });
+    expect(cart.changing()).toBe(false);
+    void cart.setQuantity('A', 2);
+    const failing = outcome(cart.setQuantity('A', 3));
+    await answer('PUT', '/c-1/items/A', cartOf({ A: 2 }));
+    expect(cart.changing()).toBe(true);
+    await fail('PUT', '/c-1/items/A', 500);
+    await answer('GET', '/c-1', cartOf({ A: 2 }));
+    await failing;
+    expect(cart.changing()).toBe(false);
+  });
+
+  it('una compra sin resultado que sí se hizo se conserva hasta que el cliente la ve', async () => {
+    const open = [['cart/c-1', { key: 'k', request: { cart_id: 'c-1' } }]];
+    sessionStorage.setItem('orderflow.purchases', JSON.stringify(open));
+    remember({ A: 1 });
+    const { cart, answer } = start();
+    void cart.load();
+    await answer('GET', '/c-1', cartOf({ A: 1 }, { order_id: 'o-1' }));
+
+    cart.dismissBought(false);
+    expect(cart.cart()?.order_id).toBe('o-1');
+    cart.dismissBought(true);
+    expect(cart.cart()).toBeNull();
+  });
+
   it('solo deja de mostrar uno comprado, y no mientras la compra sigue en camino', async () => {
     const { cart, open, settle, http, answer } = start();
     await open({ A: 2 });
-    cart.dismissBought();
+    cart.dismissBought(true);
     expect(cart.units()).toBe(2);
 
     void TestBed.inject(Purchases).send({ cart_id: 'c-1' });
     await settle();
     void cart.load();
     await answer('GET', '/c-1', cartOf({ A: 2 }, { order_id: 'o-1' }));
-    cart.dismissBought();
+    cart.dismissBought(true);
     expect(cart.bought()).toBe(true);
 
     http.expectOne(`${CARTS}/c-1/checkout`).flush({ order_id: 'o-1' });
     await settle();
-    cart.dismissBought();
+    // La compra terminó en esta pestaña: el cliente ya vio el resultado.
+    cart.dismissBought(false);
     expect(cart.cart()).toBeNull();
   });
 });
@@ -410,6 +491,63 @@ describe('otra pestaña', () => {
     expect(cart.quantityOf('B')).toBe(2);
 
     notify('otra-cosa');
+  });
+
+  it('si armó un carrito mientras se armaba este, se agrega al de ella', async () => {
+    const { cart, answer } = start();
+    const adding = cart.add('A', 1);
+    await answer('POST', '', cartOf({}));
+    remember({ B: 2 }, 'c-9');
+    await answer('POST', '/c-1/items', cartOf({ A: 1 }));
+    await answer('GET', '/c-9', cartOf({ B: 2 }, { cart_id: 'c-9' }));
+    const both = cartOf({ A: 1, B: 2 }, { cart_id: 'c-9' });
+    expect(await answer('POST', '/c-9/items', both)).toEqual({ sku: 'A', quantity: 1 });
+
+    expect(await adding).toBe('added');
+    expect(cart.id()).toBe('c-9');
+    expect(cart.units()).toBe(3);
+  });
+
+  it('si el carrito que armó no se puede leer, no lo pierde', async () => {
+    const { cart, answer, fail } = start();
+    const adding = outcome(cart.add('A', 1));
+    await answer('POST', '', cartOf({}));
+    remember({ B: 2 }, 'c-9');
+    await answer('POST', '/c-1/items', cartOf({ A: 1 }));
+    await fail('GET', '/c-9', 0);
+
+    expect(await adding).toEqual({ code: null, status: 0 });
+    expect(saved()).toMatchObject({ cart_id: 'c-9' });
+  });
+
+  it.each([
+    ['comprado', 200, { ...cartOf({ A: 1 }), order_id: 'o-1' }],
+    ['que ya no existe', 404, { error: 'CartNotFoundError' }],
+  ])('leer uno %s no borra el que ella acaba de empezar', async (_, status, body) => {
+    const { cart, open, settle, http, answer } = start();
+    await open({ A: 1 });
+    void cart.load();
+    await settle();
+    remember({ B: 2 }, 'c-9');
+    notify(KEY);
+    http.expectOne(`${CARTS}/c-1`).flush(body, { status, statusText: 'x' });
+    await answer('GET', '/c-9', cartOf({ B: 2 }, { cart_id: 'c-9' }));
+
+    expect(cart.quantityOf('B')).toBe(2);
+    expect(saved()).toMatchObject({ cart_id: 'c-9' });
+  });
+
+  it('se entera de que aquí se aceptó un precio: cambia lo guardado', async () => {
+    const { cart, open, answer } = start();
+    await open({ A: 1 });
+    const before = localStorage.getItem(KEY);
+    const accepted = cartOf({ A: 1 });
+    void cart.acceptPrice('A', '1200.00');
+    await answer('POST', '/c-1/items/A/price-acceptance', {
+      ...accepted,
+      items: accepted.items.map((item) => ({ ...item, unit_price: '1200.00' })),
+    });
+    expect(localStorage.getItem(KEY)).not.toBe(before);
   });
 
   it('reconoce que la otra lo compró', async () => {

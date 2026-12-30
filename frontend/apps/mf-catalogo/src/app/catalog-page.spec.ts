@@ -1006,6 +1006,7 @@ describe('agregar al carrito', () => {
     await vi.waitFor(() => {
       expect(page.problem()).toContain('No sabemos si se agregó');
     });
+    page.http.verify();
   });
 
   it.each([

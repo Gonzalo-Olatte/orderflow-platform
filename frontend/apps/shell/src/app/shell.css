@@ -346,10 +346,14 @@ main {
     font-size: 11px;
   }
 
+  .tool:has(.count) {
+    padding-right: 28px;
+  }
+
   .count {
     position: absolute;
     top: 2px;
-    left: calc(50% + 12px);
+    left: 36px;
     padding: 0 4px;
   }
 

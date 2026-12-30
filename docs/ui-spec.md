@@ -77,7 +77,7 @@ para Angular 20 y 21.
 - Los remotos no se importan entre sí ni se comunican directamente. Lo compartido pasa por
   servicios de las librerías: la marca y la sesión (las provee el shell), la conexión en vivo (una
   sola por pestaña) y el carrito activo (`CartStore` en `libs/api`: su última lectura, y en el
-  navegador su id con los SKU y cantidades; todas las pestañas comparten el mismo). El shell lo usa para la insignia del carrito en la barra superior; `mf-catalogo` lo
+  navegador su id con los SKU, cantidades y precios vistos; todas las pestañas comparten el mismo). El shell lo usa para la insignia del carrito en la barra superior; `mf-catalogo` lo
   usa para "Agregar al carrito" y `mf-carrito` para mostrarlo. Así la insignia y el botón de agregar
   funcionan aunque `mf-carrito` esté caído.
 - Navegar de un dominio a otro se hace con rutas (por ejemplo, "Ver auditoría" navega a
@@ -449,7 +449,8 @@ se mantiene.
     sigue hasta usar el botón.
   - `price_change` solo vale `UP`, `DOWN` o `null`: un producto nunca cambia de moneda.
 - **Comprar** queda deshabilitado mientras `price_changes` sea `true`, con el texto de ayuda "Acepta
-  los precios nuevos para continuar". El botón es `of-buy-button` (§7.1).
+  los precios nuevos para continuar", y mientras haya un cambio del carrito sin terminar, aunque se haya
+  pedido desde el catálogo: la orden saldría distinta de lo que se ve. El botón es `of-buy-button` (§7.1).
 - **409 al comprar por cambio de precio:** la vista se queda en el carrito, marca los productos de
   `changes` con su aviso y muestra un toast "Algunos precios cambiaron. Revísalos antes de comprar".
 - **410 carrito vencido:** la vista reemplaza el contenido por "Tu carrito venció por inactividad" y
@@ -461,7 +462,11 @@ se mantiene.
   los que no alcanzan con el mismo aviso de stock y el botón "Usar N", que ajusta la
   cantidad. Si no queda ninguna: "Sin stock: pediste M y no quedan unidades." con el botón "Quitar".
 - **409 `InvalidCartStateError`** (el carrito ya se compró, por ejemplo desde otra pestaña): "Este
-  carrito ya se compró" con enlace a la orden (`order_id` de `GET /carts/{id}`).
+  carrito ya se compró" con enlace a la orden (`order_id` de `GET /carts/{id}`). Se muestra al entrar aunque
+  se haya comprado con la vista cerrada, y deja de mostrarse después de verlo. Si la compra terminó en esta
+  pestaña, el cliente ya conoce el resultado y la vista empieza vacía.
+- **Cambio de vista sin que el cliente haga nada** (venció, se compró en otra pestaña): se anuncia, y si el
+  foco estaba en la vista pasa al título.
 - **En vivo (3.9):** con el carrito abierto, el panel se suscribe al canal `cart` con sus SKU y
   vuelve a enviar la lista al agregar o quitar productos (`unsubscribe` al vaciarlo o comprarlo).
   `price_changed` hace releer el carrito, que muestra el aviso sin recargar: un aviso atrasado no puede

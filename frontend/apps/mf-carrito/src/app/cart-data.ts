@@ -1,4 +1,4 @@
-import { computed, effect, inject, Injectable, signal, untracked } from '@angular/core';
+import { computed, DestroyRef, effect, inject, Injectable, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { CartItemOut, CartStore, ProductOut, Products } from '@orderflow/api';
 import { Live } from '@orderflow/live';
@@ -50,7 +50,11 @@ export class CartData {
   );
 
   constructor() {
-    this.cart.dismissBought();
+    this.cart.dismissBought(false);
+    // Al salir ya lo vio: la próxima vez empieza con el carrito vacío.
+    inject(DestroyRef).onDestroy(() => {
+      this.cart.dismissBought(true);
+    });
     this.load();
     this.follow$().subscribe((update) => {
       this.stoppedLive.set(update.type === 'unavailable');
@@ -64,6 +68,8 @@ export class CartData {
     });
     effect(() => {
       const products = this.products.all();
+      // También al recuperarse de una lectura fallida: lo que falta quedó sin comprobar.
+      this.cart.failure();
       untracked(() => void this.confirm(products));
     });
     this.holdNewPrices();
@@ -124,7 +130,7 @@ export class CartData {
     const short = this.lines().some(
       ({ sku, quantity }) => (products?.get(sku)?.available ?? quantity) < quantity,
     );
-    if (short) await this.cart.load();
+    if (short && this.cart.failure() === null) await this.cart.load();
     const outdated = products !== this.products.all();
     if (outdated || (short && this.cart.failure() !== null)) return;
     this.stock.set(products);

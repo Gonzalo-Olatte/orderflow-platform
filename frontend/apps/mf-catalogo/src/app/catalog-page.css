@@ -77,7 +77,7 @@
 }
 
 .adjust {
-  flex: 1;
+  flex: 1 0 auto;
 }
 
 @media (width < 1100px) {

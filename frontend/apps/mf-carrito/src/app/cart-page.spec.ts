@@ -190,6 +190,10 @@ async function setup({
       updates.at(-1)?.next(update);
       await settle();
     },
+    enter: async () => {
+      await harness.navigateByUrl('/carrito');
+      await settle();
+    },
     leave: async () => {
       await harness.navigateByUrl('/catalogo');
       await settle();
@@ -322,8 +326,8 @@ describe('editar', () => {
 
   it('un producto que otra pestaña quitó se explica', async () => {
     const page = await ready();
-    await page.click('Quitar Tazón');
-    await page.fail('DELETE', `${CART}/items/TAZ`, 422, { error: 'InvalidCartError', detail: 'x' });
+    await page.click('Agregar una unidad', page.line('Tazón'));
+    await page.fail('PUT', `${CART}/items/TAZ`, 422, { error: 'InvalidCartError', detail: 'x' });
     await page.answer('GET', CART, cartOf([SHIRT]));
     expect(page.text('.problem')).toBe('Ese producto ya no está en tu carrito');
   });
@@ -445,6 +449,17 @@ describe('stock', () => {
     expect(page.text('.notices')).toContain('No pudimos actualizar tu carrito');
   });
 
+  it('al recuperar la lectura del carrito, avisa lo que quedó sin comprobar', async () => {
+    const page = await ready();
+    await page.send(stockOf('POL', 0));
+    await page.fail('GET', CART, 0);
+    page.http.verify();
+    await page.click('Reintentar');
+    await page.answer('GET', CART, BOTH);
+    await page.answer('GET', CART, BOTH);
+    expect(page.alerts('Polera')).toEqual(['Sin stock: pediste 2 y no quedan unidades.']);
+  });
+
   it('un aviso más nuevo reemplaza al que se estaba comprobando', async () => {
     const page = await ready();
     await page.send(stockOf('POL', 0));
@@ -507,6 +522,15 @@ describe('vencimiento', () => {
     expect(page.text('h1')).toBe('Tu carrito venció por inactividad');
   });
 
+  it('si vence solo, lo anuncia y el foco pasa al título', async () => {
+    const page = await ready();
+    page.find('Quitar Tazón').focus();
+    await page.send(PRICE);
+    await page.fail('GET', CART, 410, { error: 'CartExpiredError' });
+    expect(page.text('.visually-hidden[role="status"]')).toBe('Tu carrito venció por inactividad');
+    expect(document.activeElement).toBe(page.element.querySelector('h1'));
+  });
+
   it('al volver a la pestaña retoma la cuenta del servidor', async () => {
     const page = await ready();
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
@@ -554,6 +578,32 @@ describe('comprar', () => {
     await page.settle();
     expect(page.toasts()).toEqual(['Orden creada. Págala antes de las 12:20']);
     expect(page.router.url).toBe('/ordenes/o-1');
+  });
+
+  it('espera los cambios pedidos antes de volver a la vista', async () => {
+    const page = await ready();
+    await page.click('Agregar una unidad', page.line('Polera'));
+    await page.leave();
+    await page.enter();
+    expect(disabled(page.find('Comprar'))).toBe(true);
+    await page.answer('PUT', `${CART}/items/POL`, cartOf([{ ...SHIRT, quantity: 3 }, MUG]));
+    for (const read of page.http.match({ method: 'GET', url: CART })) read.flush(BOTH);
+    await page.settle();
+    expect(disabled(page.find('Comprar'))).toBe(false);
+  });
+
+  it('una compra sin resultado que sí se hizo muestra su orden al volver', async () => {
+    const open = [['cart/c-1', { key: 'k', request: { cart_id: 'c-1' } }]];
+    sessionStorage.setItem('orderflow.purchases', JSON.stringify(open));
+    const page = await setup();
+    await page.leave();
+    await page.answer('GET', CART, BOUGHT);
+    await page.enter();
+    expect(page.text('h1')).toBe('Este carrito ya se compró');
+    // Ya la vio: al volver a entrar, el carrito está vacío.
+    await page.leave();
+    await page.enter();
+    expect(page.text('of-state-message p')).toBe('Tu carrito está vacío');
   });
 
   it('si no se pudo abrir la orden, el carrito comprado no se puede editar', async () => {

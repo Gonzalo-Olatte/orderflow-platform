@@ -4,6 +4,7 @@
     <p class="notice bad problem">{{ problem }}</p>
   }
 </div>
+<p class="visually-hidden" role="status">{{ announcement() }}</p>
 @switch (view()) {
   @case ('forbidden') {
     <of-state-message heading="Carrito" message="Tu cuenta no puede usar el carrito." />

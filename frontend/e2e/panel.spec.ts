@@ -336,7 +336,9 @@ async function useBrand(page: Page, brand: object) {
   );
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(({ page }) => servePanel(page));
+
+async function servePanel(page: Page) {
   await useBrand(page, {});
   await page.route('http://localhost:8000/tenants/default', (route) =>
     route.fulfill({
@@ -357,7 +359,7 @@ test.beforeEach(async ({ page }) => {
       socket.send(JSON.stringify({ type: 'pong' }));
     });
   });
-});
+}
 
 async function expectOtherViewsWork(page: Page) {
   for (const view of VIEWS) {
@@ -428,10 +430,27 @@ test('el shell entrega la imagen genérica y las fotos de ejemplo en WebP', asyn
 for (const width of [320, 390, 600, 768, 1366, 1920]) {
   test(`la barra cabe en una ventana de ${String(width)} px`, async ({ page }) => {
     await useBrand(page, { display_name: 'Supercalifragilisticoespialidoso y Compañía Limitada' });
+    await FakeCart.open(page, [cartItem(BOOTS, 120)]);
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/');
     await expect(page.getByRole('img', { name: /Logo de Supercali/ })).toBeVisible();
     await expect(card(page, 'Supercali')).toBeVisible();
+    await expect(page.locator('.count', { hasText: '120' })).toBeInViewport({ ratio: 1 });
+    // La tarjeta recorta lo que se sale de ella: el ancho de la página no lo delata.
+    const clipped = await page.locator('of-product-card .actions button').evaluateAll(
+      (buttons) =>
+        buttons.filter((button) => {
+          const edge = button.closest('of-product-card')?.getBoundingClientRect().right ?? 0;
+          return button.getBoundingClientRect().right > edge;
+        }).length,
+    );
+    expect(clipped).toBe(0);
+    const cartLink = page.getByRole('banner').getByRole('link', { name: /^Carrito/ });
+    const edges = await cartLink.evaluate((link) => [
+      link.querySelector('.count')?.getBoundingClientRect().right,
+      link.getBoundingClientRect().right,
+    ]);
+    expect(edges[0]).toBeLessThan(edges[1] ?? 0);
     await expect(page.getByRole('searchbox')).toBeInViewport({ ratio: 1 });
     await page.getByRole('button', { name: 'Mi cuenta' }).click();
     await expect(page.getByRole('heading', { name: 'Mis datos' })).toBeInViewport({ ratio: 1 });
@@ -517,6 +536,8 @@ for (const scheme of ['light', 'dark']) {
           await expect(page.getByText('bajó de $139.990')).toBeVisible();
           await expect(page.getByText('Solo quedan 3 unidades; pediste 9.')).toBeVisible();
           await expect(page.getByText('está por vencer')).toBeVisible();
+          // Ya pasó la espera para aceptar: se miden los botones activos.
+          await expect(page.getByRole('button', { name: 'Aceptar nuevo precio' })).toBeEnabled();
         }
         if (path === '/ordenes') {
           await expect(page.locator('.order')).toHaveCount(ORDERS.length);
@@ -898,7 +919,7 @@ test('si otra persona compra lo que queda, avisa cuánto queda y deja ajustar', 
   await expect(page.locator('.figure')).toHaveText('$89.990');
 });
 
-test('la compra hecha en otra pestaña no parece falta de stock', async ({ page, context }) => {
+test('la compra hecha en otra pestaña no parece falta de stock', async ({ page }) => {
   const cart = await FakeCart.open(page, [cartItem(JACKET, 3)]);
   const following = await cart.live(page);
   await serveOrders(page, () => [PENDING]);
@@ -907,8 +928,6 @@ test('la compra hecha en otra pestaña no parece falta de stock', async ({ page,
   await expect.poll(following).toBe(true);
 
   // La otra pestaña compra: el stock baja por esta misma compra.
-  const other = await context.newPage();
-  await cart.serve(other);
   cart.orderId = PENDING.order_id;
   cart.send({ type: 'stock_changed', sku: JACKET.sku, available: 0 });
 
@@ -916,6 +935,25 @@ test('la compra hecha en otra pestaña no parece falta de stock', async ({ page,
   await expect(page.getByText('Sin stock')).toHaveCount(0);
   await page.getByRole('button', { name: 'Ver la orden' }).click();
   await expect(page).toHaveURL(new RegExp(`/ordenes/${PENDING.order_id}$`));
+});
+
+test('al comprar en una pestaña, la otra muestra la orden sin recargar', async ({
+  page,
+  context,
+}) => {
+  const cart = await FakeCart.open(page, [cartItem(JACKET, 1)]);
+  await page.goto('/carrito');
+  await expect(page.getByRole('button', { name: 'Comprar' })).toBeEnabled();
+  const other = await context.newPage();
+  await servePanel(other);
+  await cart.serve(other);
+  await serveOrders(other, () => [PENDING]);
+  await other.goto('/carrito');
+  await other.getByRole('button', { name: 'Comprar' }).click();
+  await expect(other).toHaveURL(new RegExp(`/ordenes/${PENDING.order_id}$`));
+
+  await expect(heading(page)).toHaveText('Este carrito ya se compró');
+  await expect(page.getByRole('button', { name: 'Ver la orden' })).toBeVisible();
 });
 
 test('un carrito que vence lo avisa y se arma otro con los mismos productos', async ({ page }) => {

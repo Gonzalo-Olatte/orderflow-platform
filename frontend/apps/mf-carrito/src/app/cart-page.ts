@@ -4,10 +4,12 @@ import {
   computed,
   DestroyRef,
   DOCUMENT,
+  effect,
   ElementRef,
   inject,
   Injector,
   signal,
+  untracked,
 } from '@angular/core';
 import { Router } from '@angular/router';
 import {
@@ -50,7 +52,7 @@ export class CartPage {
   private readonly allowed = this.permissions.can('carts:use_own');
   protected readonly canBuy = this.permissions.can('orders:create_own');
 
-  protected readonly busy = signal(false);
+  protected readonly busy = this.cart.changing;
   protected readonly problem = signal<string | null>(null);
   /** Se compró aquí: el carrito sigue a la vista mientras se abre la orden. */
   private readonly justBought = signal(false);
@@ -102,6 +104,24 @@ export class CartPage {
     return seconds > 60 ? 'menos de 10 minutos' : 'menos de 1 minuto';
   });
 
+  /** Lo que un lector de pantalla debe saber si la vista cambia sola. */
+  protected readonly announcement = computed(() => {
+    const view = this.view();
+    if (view === 'expired') return 'Tu carrito venció por inactividad';
+    return view === 'bought' ? 'Este carrito ya se compró' : '';
+  });
+
+  constructor() {
+    effect(() => {
+      this.view();
+      untracked(() => {
+        // Se ejecuta antes de dibujar: el control con el foco todavía está.
+        if (this.host.nativeElement.contains(this.document.activeElement)) this.keepFocus();
+        this.problem.set(null);
+      });
+    });
+  }
+
   protected setQuantity({ sku }: Line, quantity: number): Promise<void> {
     return this.run(() => this.cart.setQuantity(sku, quantity));
   }
@@ -137,15 +157,12 @@ export class CartPage {
 
   private async run(step: () => Promise<void>): Promise<void> {
     if (this.busy() || this.locked()) return;
-    this.busy.set(true);
     this.problem.set(null);
     this.edits.update((edits) => edits + 1);
     try {
       await step();
     } catch (reason) {
       this.explain(reason as ApiError);
-    } finally {
-      this.busy.set(false);
     }
     this.keepFocus();
   }

@@ -16,14 +16,16 @@ interface SavedItem {
 
 interface SavedCart {
   readonly cart_id: string;
-  readonly items: readonly SavedItem[];
+  /** Con el precio que vio el cliente: así las otras pestañas también se enteran de que lo aceptó. */
+  readonly items: readonly (SavedItem & { readonly unit_price?: string })[];
 }
 
 /**
  * `renewed`: el carrito había vencido y se armó otro, con lo que tenía y lo agregado. `locked`: hay una
- * compra de este carrito sin resultado y no se agregó nada.
+ * compra de este carrito sin resultado y no se agregó nada. `unknown`: se envió y no se sabe si se agregó;
+ * repetirlo podría sumar dos veces.
  */
-export type AddResult = 'added' | 'renewed' | 'locked';
+export type AddResult = 'added' | 'renewed' | 'locked' | 'unknown';
 
 /**
  * El carrito de este navegador: lo comparten la barra superior, el catálogo y la vista del carrito, en
@@ -41,6 +43,9 @@ export class CartStore {
   /** Lo que tenía el carrito que venció. */
   private readonly lost = signal<readonly SavedItem[] | null>(null);
   private readonly currentFailure = signal<string | null>(null);
+  private readonly changes = signal(0);
+  /** El último carrito cuya compra terminó en esta pestaña: el cliente ya vio el resultado. */
+  private settled: string | undefined;
   private last: Promise<unknown> = Promise.resolve();
   private nextLoad: Promise<void> | null = null;
 
@@ -56,6 +61,8 @@ export class CartStore {
   readonly unread = computed(
     () => this.saved() !== null && this.cart() === null && !this.expired(),
   );
+  /** Hay cambios sin terminar, también los pedidos desde otra vista. Comprar ahora compraría otra cosa. */
+  readonly changing = computed(() => this.changes() > 0);
   readonly bought = computed(() => (this.cart()?.order_id ?? null) !== null);
   readonly units = computed(() =>
     this.bought() ? 0 : (this.cart()?.items ?? []).reduce((sum, { quantity }) => sum + quantity, 0),
@@ -70,10 +77,13 @@ export class CartStore {
   constructor() {
     // Al conocerse el resultado de una compra, el carrito cambió: se compró, o la rechazó un precio o el
     // stock. Vale también si el cliente ya salió de la vista.
-    let buying = false;
+    let buying: string | undefined;
     effect(() => {
-      const open = this.purchase() !== undefined;
-      if (buying && !open) untracked(() => void this.load());
+      const open = this.purchase() && this.id();
+      if (buying !== undefined && open === undefined) {
+        this.settled = buying;
+        untracked(() => void this.load());
+      }
       buying = open;
     });
     // Otra pestaña cambió el carrito, lo compró (queda sin guardar) o empezó uno nuevo.
@@ -106,47 +116,37 @@ export class CartStore {
 
   /** Agrega unidades al precio vigente. Si no hay un carrito que sirva, arma uno. */
   add(sku: string, quantity: number): Promise<AddResult> {
-    return this.inTurn(async () => {
-      const unreadable = this.unread() ? await this.read() : null;
-      // Sin saber qué tiene el carrito guardado, armar otro lo perdería.
-      if (unreadable !== null) throw unreadable;
-      const cart = this.cart();
-      if (cart !== null && !this.bought()) {
-        if (this.purchase()) return 'locked';
-        const before = this.quantityOf(sku);
-        const body = { sku, quantity };
-        const failure = await this.change(this.orders.addItem({ cart_id: cart.cart_id, body }));
-        if (failure === null) return 'added';
-        if (!this.closed()) {
-          // Se perdió la respuesta, no el envío: repetirlo sumaría dos veces.
-          if (this.quantityOf(sku) === before + quantity) return 'added';
-          throw failure;
-        }
-      }
-      const lost = this.lost() ?? [];
-      const same = lost.find((item) => item.sku === sku)?.quantity ?? 0;
-      const others = lost.filter((item) => item.sku !== sku);
-      await this.build([...others, { sku, quantity: same + quantity }]);
-      return lost.length > 0 ? 'renewed' : 'added';
-    });
+    return this.changeInTurn(() => this.place(sku, quantity));
   }
 
   setQuantity(sku: string, quantity: number): Promise<void> {
-    return this.edit((cart_id) => this.orders.changeQuantity({ cart_id, sku, body: { quantity } }));
+    return this.edit(
+      (cart_id) => this.orders.changeQuantity({ cart_id, sku, body: { quantity } }),
+      () => this.quantityOf(sku) === quantity,
+    );
   }
 
   remove(sku: string): Promise<void> {
-    return this.edit((cart_id) => this.orders.removeItem({ cart_id, sku }));
+    return this.edit(
+      (cart_id) => this.orders.removeItem({ cart_id, sku }),
+      () => this.quantityOf(sku) === 0,
+    );
   }
 
   /** `price` es el que muestra el aviso: la API lo rechaza si ya no es el vigente. */
   acceptPrice(sku: string, price: string): Promise<void> {
-    return this.edit((cart_id) => this.orders.acceptPrice({ cart_id, sku, body: { price } }));
+    return this.edit(
+      (cart_id) => this.orders.acceptPrice({ cart_id, sku, body: { price } }),
+      () =>
+        this.cart()?.items.some(
+          (item) => item.sku === sku && Number(item.unit_price) === Number(price),
+        ) === true,
+    );
   }
 
   /** Arma un carrito nuevo, con los precios vigentes, con lo que tenía el vencido. */
   renew(): Promise<void> {
-    return this.inTurn(async () => {
+    return this.changeInTurn(async () => {
       const lost = this.lost();
       if (lost !== null) await this.build(lost);
     });
@@ -166,18 +166,56 @@ export class CartStore {
     });
   }
 
-  /** Deja de mostrar un carrito que ya se compró, salvo que la compra siga en camino. */
-  dismissBought(): void {
-    if (this.bought() && !this.purchase()?.reply) this.current.set(null);
+  /**
+   * Deja de mostrar un carrito comprado si el cliente ya lo sabe: porque lo vio (`seen`) o porque la
+   * compra terminó en esta pestaña. Con la compra en camino se conserva.
+   */
+  dismissBought(seen: boolean): void {
+    if (!this.bought() || this.purchase()?.reply) return;
+    if (seen || this.id() === this.settled) this.current.set(null);
   }
 
-  /** Un cambio del carrito abierto. Falla solo si el carrito sigue sirviendo y no se aplicó. */
-  private edit(request: (cartId: string) => Observable<CartOut>): Promise<void> {
-    return this.inTurn(async () => {
+  private async place(sku: string, quantity: number): Promise<AddResult> {
+    const unreadable = this.unread() ? await this.read() : null;
+    // Sin saber qué tiene el carrito guardado, armar otro lo perdería.
+    if (unreadable !== null) throw unreadable;
+    const cart = this.cart();
+    if (cart !== null && !this.bought()) {
+      if (this.purchase()) return 'locked';
+      const before = this.quantityOf(sku);
+      const body = { sku, quantity };
+      const failure = await this.change(this.orders.addItem({ cart_id: cart.cart_id, body }));
+      if (failure === null) return 'added';
+      if (!this.closed()) {
+        // Se perdió la respuesta, no el envío: repetirlo sumaría dos veces.
+        if (this.quantityOf(sku) === before + quantity) return 'added';
+        // Sin respuesta, el servidor puede estar aplicándolo todavía aunque la relectura no lo muestre.
+        const unsure = failure.status === 0 || (failure.status >= 500 && this.failure() !== null);
+        if (unsure) return 'unknown';
+        throw failure;
+      }
+    }
+    const lost = this.lost() ?? [];
+    const same = lost.find((item) => item.sku === sku)?.quantity ?? 0;
+    const others = lost.filter((item) => item.sku !== sku);
+    const built = await this.build([...others, { sku, quantity: same + quantity }]);
+    if (!built) return this.place(sku, quantity);
+    return lost.length > 0 ? 'renewed' : 'added';
+  }
+
+  /**
+   * Un cambio del carrito abierto. Falla solo si el carrito sigue sirviendo y el cambio no se aplicó:
+   * `applied` lo comprueba en el carrito releído, porque pudo perderse solo la respuesta.
+   */
+  private edit(
+    request: (cartId: string) => Observable<CartOut>,
+    applied: () => boolean,
+  ): Promise<void> {
+    return this.changeInTurn(async () => {
       const cart = this.cart();
       if (cart === null || this.bought()) return;
       const failure = await this.change(request(cart.cart_id));
-      if (failure !== null && !this.closed()) throw failure;
+      if (failure !== null && !this.closed() && !applied()) throw failure;
     });
   }
 
@@ -201,15 +239,19 @@ export class CartStore {
   private async read(): Promise<ApiError | null> {
     const saved = this.saved();
     if (saved === null) return null;
+    // Otra pestaña empezó otro carrito mientras se leía este: el aviso ya pidió leer el nuevo.
+    const replaced = () => this.saved()?.cart_id !== saved.cart_id;
     try {
-      this.keep(await firstValueFrom(this.orders.getCart({ cart_id: saved.cart_id })));
+      const cart = await firstValueFrom(this.orders.getCart({ cart_id: saved.cart_id }));
+      if (!replaced()) this.keep(cart);
     } catch (reason) {
       const error = reason as ApiError;
+      if (replaced()) return null;
       if (error.code === 'CartExpiredError' && saved.items.length > 0) {
         this.show(null);
         this.lost.set(saved.items);
-      } else if ([404, 410, 422].includes(error.status)) {
-        // No existe, venció vacío o lo guardado no es un carrito: no hay nada que recuperar.
+      } else if (error.code !== null && [404, 410, 422].includes(error.status)) {
+        // Lo dice la API, y no un intermediario mientras ella no está: no existe, venció vacío o lo guardado no es un carrito: no hay nada que recuperar.
         this.show(null);
         this.save(null);
       } else {
@@ -220,19 +262,35 @@ export class CartStore {
     return null;
   }
 
-  /** Reemplaza el carrito solo cuando el nuevo está completo: si falla, se puede repetir desde cero. */
-  private async build(items: readonly SavedItem[]): Promise<void> {
+  /**
+   * Reemplaza el carrito solo cuando el nuevo está completo: si falla, se puede repetir desde cero. Si otra
+   * pestaña armó uno mientras tanto, se queda con ese y entrega `false`.
+   */
+  private async build(items: readonly SavedItem[]): Promise<boolean> {
+    const before = this.saved()?.cart_id;
     let cart = await firstValueFrom(this.orders.createCart());
     for (const { sku, quantity } of items) {
       const request = this.orders.addItem({ cart_id: cart.cart_id, body: { sku, quantity } });
       cart = await firstValueFrom(request);
     }
+    const other = stored();
+    if (other !== null && other.cart_id !== before) {
+      this.saved.set(other);
+      const unreadable = await this.read();
+      if (unreadable !== null) throw unreadable;
+      return false;
+    }
     this.keep(cart);
+    return true;
   }
 
   private keep(cart: CartOut): void {
     this.show(cart);
-    const items = cart.items.map(({ sku, quantity }) => ({ sku, quantity }));
+    const items = cart.items.map(({ sku, quantity, unit_price }) => ({
+      sku,
+      quantity,
+      unit_price,
+    }));
     this.save(cart.order_id === null ? { cart_id: cart.cart_id, items } : null);
   }
 
@@ -255,6 +313,15 @@ export class CartStore {
   /** El carrito ya no admite cambios: no existe, venció o se compró. */
   private closed(): boolean {
     return this.cart() === null || this.bought();
+  }
+
+  private async changeInTurn<Result>(step: () => Promise<Result>): Promise<Result> {
+    this.changes.update((changes) => changes + 1);
+    try {
+      return await this.inTurn(step);
+    } finally {
+      this.changes.update((changes) => changes - 1);
+    }
   }
 
   private inTurn<Result>(step: () => Promise<Result>): Promise<Result> {
