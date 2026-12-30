@@ -1,4 +1,4 @@
-"""Catálogo con atributos dinámicos: datos libres de cada producto, sin un esquema fijo.
+"""Catálogo: la imagen de cada producto y sus atributos dinámicos, sin un esquema fijo.
 
 Cada tenant tiene su propio catálogo, y en él un producto se identifica por su SKU. Los atributos
 son pares nombre-valor que el negocio define sobre la marcha (color, talla, garantía): no hay una
@@ -21,13 +21,16 @@ devolver sin sorpresas.
 - **Límites:** hasta ``MAX_ATTRIBUTES`` atributos por producto, textos de hasta
   ``MAX_TEXT_LENGTH`` caracteres y listas de 1 a ``MAX_LIST_ITEMS`` textos.
 
+La **imagen** es opcional y siempre lleva su texto alternativo (``ProductImage``). No es un
+atributo: reemplazar los atributos no la toca.
+
 Los mensajes de error muestran el valor recibido recortado (``shown``): un nombre de
 cien mil caracteres no vuelve entero en la respuesta.
 """
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -35,6 +38,7 @@ from audit_catalog.domain.errors import (
     CatalogAttributeNotFoundError,
     InvalidCatalogProductError,
 )
+from audit_catalog.domain.rules import image_url, text, visible_text
 from audit_catalog.domain.shown import shown
 from audit_catalog.domain.tenant import TenantId
 
@@ -42,6 +46,7 @@ MAX_ATTRIBUTES = 50
 MAX_NAME_LENGTH = 40
 MAX_TEXT_LENGTH = 500
 MAX_LIST_ITEMS = 20
+MAX_ALT_LENGTH = 200
 # El mayor entero que JavaScript (el frontend) representa sin perder precisión.
 MAX_SAFE_INTEGER = 2**53 - 1
 RESERVED_NAMES = frozenset(
@@ -83,6 +88,9 @@ _SKU_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
 _SURROGATES_START, _SURROGATES_END = 0xD800, 0xDFFF
 _NAME_PATTERN = re.compile(rf"^[a-z][a-z0-9_]{{0,{MAX_NAME_LENGTH - 1}}}$")
 
+# La ruta termina en .webp: un ``foto.svg?x=.webp`` también termina así, pero no es una imagen WebP.
+_WEBP_PATTERN = re.compile(r"(?:https://[^/?#]+)?/[^?#]*[^/?#]\.webp")
+
 type AttributeValue = str | bool | int | float | tuple[str, ...]
 
 
@@ -102,6 +110,41 @@ class Sku:
 
     def __str__(self) -> str:
         return self.value
+
+
+@dataclass(frozen=True, slots=True)
+class ProductImage:
+    """La foto de un producto: su dirección, siempre WebP, y el texto que la describe.
+
+    El texto es obligatorio porque quien usa un lector de pantalla no tiene otra forma de saber qué
+    muestra la foto. La dirección sigue las mismas reglas que las imágenes de marca.
+    """
+
+    url: str
+    alt: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "url", _image_field("url", _webp_url, self.url))
+        object.__setattr__(self, "alt", _image_field("alt", _alternative_text, self.alt))
+
+
+def _webp_url(raw: object) -> str:
+    url = image_url(raw)
+    if not _WEBP_PATTERN.fullmatch(url):
+        raise ValueError(f"debe ser una imagen WebP y terminar en .webp: {shown(raw)}")
+    return url
+
+
+def _alternative_text(raw: object) -> str:
+    """Un espacio duro, habitual al copiar de un documento o de una web, vale como uno normal."""
+    return visible_text(MAX_ALT_LENGTH, text(raw).replace("\u00a0", " "))
+
+
+def _image_field(name: str, rule: Callable[[object], str], raw: object) -> str:
+    try:
+        return rule(raw)
+    except ValueError as error:
+        raise InvalidCatalogProductError(f"image.{name}: {error}") from error
 
 
 def attribute_name(raw: object) -> str:
@@ -182,7 +225,7 @@ def _within_limit(attributes: Mapping[str, AttributeValue]) -> None:
 
 
 class CatalogProduct:
-    """Un producto en el catálogo de un tenant, con sus atributos dinámicos.
+    """Un producto en el catálogo de un tenant, con su imagen y sus atributos dinámicos.
 
     ``revision`` identifica lo que se leyó del repositorio, que la renueva en cada escritura (y
     al volver a crear un producto borrado) y la usa para que dos cambios simultáneos no se pisen.
@@ -195,6 +238,7 @@ class CatalogProduct:
         sku: Sku,
         attributes: Mapping[str, object] | None = None,
         revision: str | None = None,
+        image: ProductImage | None = None,
     ) -> None:
         validated = _validated(attributes or {})
         _within_limit(validated)
@@ -202,6 +246,7 @@ class CatalogProduct:
         self._sku = sku
         self._attributes = validated
         self._revision = revision
+        self._image = image
 
     @property
     def tenant(self) -> TenantId:
@@ -219,6 +264,14 @@ class CatalogProduct:
     @property
     def revision(self) -> str | None:
         return self._revision
+
+    @property
+    def image(self) -> ProductImage | None:
+        return self._image
+
+    def change_image(self, image: ProductImage | None) -> None:
+        """Pone o reemplaza la imagen; con ``None`` la quita."""
+        self._image = image
 
     def replace_attributes(self, attributes: Mapping[str, object]) -> None:
         """Deja exactamente estos atributos; si alguno es inválido, nada cambia."""

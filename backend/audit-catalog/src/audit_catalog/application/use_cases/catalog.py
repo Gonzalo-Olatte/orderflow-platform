@@ -1,7 +1,7 @@
-"""Casos de uso del catálogo con atributos dinámicos.
+"""Casos de uso del catálogo: atributos dinámicos e imagen de cada producto.
 
 Reciben valores primitivos (tal como llegan por HTTP) y los convierten en objetos de dominio, así
-que un SKU o un atributo inválido termina en ``InvalidCatalogProductError``.
+que un SKU, un atributo o una imagen inválidos terminan en ``InvalidCatalogProductError``.
 
 Los cambios siguen un ciclo leer-cambiar-guardar con control de revisión: si otro cambio al mismo
 producto se guardó entre la lectura y la escritura, se vuelve a leer y se aplica otra vez sobre
@@ -14,10 +14,11 @@ que cambian el mismo producto en bucle pueden chocar una y otra vez al mismo rit
 import random
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 
 from audit_catalog.application.ports import CatalogRepository
 from audit_catalog.application.use_case_logging import logged_use_case
-from audit_catalog.domain.catalog import CatalogProduct, Sku
+from audit_catalog.domain.catalog import CatalogProduct, ProductImage, Sku
 from audit_catalog.domain.errors import (
     CatalogProductAlreadyExistsError,
     CatalogProductNotFoundError,
@@ -27,6 +28,15 @@ from audit_catalog.domain.tenant import TenantId
 
 MAX_ATTEMPTS = 10
 PAUSE_STEP_SECONDS = 0.01
+
+
+@dataclass(frozen=True, slots=True)
+class NewImage:
+    """Imagen pedida para un producto, todavía sin validar."""
+
+    url: str
+    alt: str
+
 
 type Pause = Callable[[int], None]
 
@@ -65,10 +75,19 @@ def _modify(
 
 @logged_use_case("create_catalog_product")
 def create_catalog_product(
-    catalog: CatalogRepository, tenant: str, sku: str, attributes: Mapping[str, object]
+    catalog: CatalogRepository,
+    tenant: str,
+    sku: str,
+    attributes: Mapping[str, object],
+    image: NewImage | None = None,
 ) -> CatalogProduct:
-    """Agrega el producto al catálogo con sus atributos iniciales (pueden ser ninguno)."""
-    product = CatalogProduct(TenantId(tenant), Sku(sku), attributes)
+    """Agrega el producto con sus atributos iniciales (pueden ser ninguno) y, si trae, su imagen."""
+    product = CatalogProduct(
+        TenantId(tenant),
+        Sku(sku),
+        attributes,
+        image=None if image is None else ProductImage(image.url, image.alt),
+    )
     if not catalog.add(product):
         raise CatalogProductAlreadyExistsError(f"El producto {product.sku} ya está en el catálogo")
     return product
@@ -120,9 +139,30 @@ def remove_catalog_attribute(
     return _modify(catalog, tenant, sku, lambda product: product.remove_attribute(name), pause)
 
 
+@logged_use_case("set_catalog_image")
+def set_catalog_image(
+    catalog: CatalogRepository,
+    tenant: str,
+    sku: str,
+    image: NewImage,
+    pause: Pause = jittered_pause,
+) -> CatalogProduct:
+    """Pone la imagen del producto o reemplaza la que tenía."""
+    valid = ProductImage(image.url, image.alt)
+    return _modify(catalog, tenant, sku, lambda product: product.change_image(valid), pause)
+
+
+@logged_use_case("remove_catalog_image")
+def remove_catalog_image(
+    catalog: CatalogRepository, tenant: str, sku: str, pause: Pause = jittered_pause
+) -> CatalogProduct:
+    """Deja el producto sin imagen; si no tenía, no es un error."""
+    return _modify(catalog, tenant, sku, lambda product: product.change_image(None), pause)
+
+
 @logged_use_case("delete_catalog_product")
 def delete_catalog_product(catalog: CatalogRepository, tenant: str, sku: str) -> None:
-    """Quita el producto del catálogo con todos sus atributos."""
+    """Quita el producto del catálogo con todos sus atributos y su imagen."""
     product_sku = Sku(sku)
     if not catalog.remove(TenantId(tenant), product_sku):
         raise CatalogProductNotFoundError(f"El producto {product_sku} no está en el catálogo")

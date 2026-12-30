@@ -11,6 +11,7 @@ from audit_catalog.infrastructure.observability.json_logging import configure_lo
 from tests.unit.fakes import InMemoryBrands, InMemoryCatalog, InMemoryEventStore, idle_feed
 
 PRODUCTS = "/catalog/products"
+IMAGE = {"url": "/assets/products/jacket.webp", "alt": "Chaqueta azul y naranja"}
 
 
 async def answers() -> None:
@@ -51,12 +52,16 @@ def test_creating_a_product_returns_it_normalized(catalog):
     assert response.json() == {
         "sku": "MUG-002",
         "attributes": {"apto_microondas": True, "capacidad_ml": 350, "talla": ["S", "M"]},
+        "image": None,
     }
 
 
 def test_a_product_may_be_created_without_attributes(catalog):
     response = api(catalog).post(PRODUCTS, json={"sku": "CAP-004"})
-    assert (response.status_code, response.json()) == (201, {"sku": "CAP-004", "attributes": {}})
+    assert (response.status_code, response.json()) == (
+        201,
+        {"sku": "CAP-004", "attributes": {}, "image": None},
+    )
 
 
 def test_values_keep_their_json_type(client):
@@ -67,7 +72,7 @@ def test_values_keep_their_json_type(client):
 
     assert body == (
         b'{"sku":"TSH-001","attributes":{"booleano":true,"decimal":1.5,"entero":1,'
-        b'"lista":["1"],"texto":"1"}}'
+        b'"lista":["1"],"texto":"1"},"image":null}'
     )
 
 
@@ -154,7 +159,7 @@ def test_getting_a_product(client):
     response = client.get(f"{PRODUCTS}/tsh-001")
     assert (response.status_code, response.json()) == (
         200,
-        {"sku": "TSH-001", "attributes": {"color": "azul"}},
+        {"sku": "TSH-001", "attributes": {"color": "azul"}, "image": None},
     )
 
 
@@ -185,11 +190,14 @@ def test_listing_by_pages(client):
     last = client.get(PRODUCTS, params={"limit": 2, "after": first["next_after"]}).json()
 
     assert first == {
-        "products": [{"sku": "BAG-005", "attributes": {}}, {"sku": "CAP-004", "attributes": {}}],
+        "products": [
+            {"sku": "BAG-005", "attributes": {}, "image": None},
+            {"sku": "CAP-004", "attributes": {}, "image": None},
+        ],
         "next_after": "CAP-004",
     }
     assert last == {
-        "products": [{"sku": "TSH-001", "attributes": {"color": "azul"}}],
+        "products": [{"sku": "TSH-001", "attributes": {"color": "azul"}, "image": None}],
         "next_after": None,
     }
 
@@ -217,7 +225,7 @@ def test_replacing_the_attributes(client):
     )
     assert (response.status_code, response.json()) == (
         200,
-        {"sku": "TSH-001", "attributes": {"garantia_meses": 12}},
+        {"sku": "TSH-001", "attributes": {"garantia_meses": 12}, "image": None},
     )
 
 
@@ -228,7 +236,7 @@ def test_updating_and_removing_with_null(client):
     )
     assert (response.status_code, response.json()) == (
         200,
-        {"sku": "TSH-001", "attributes": {"peso_kg": 0.2, "talla": "M"}},
+        {"sku": "TSH-001", "attributes": {"peso_kg": 0.2, "talla": "M"}, "image": None},
     )
 
 
@@ -313,6 +321,8 @@ def test_openapi_documents_the_catalog(client):
         (f"{PRODUCTS}/{{sku}}/attributes", "put"): {*update, "200"},
         (f"{PRODUCTS}/{{sku}}/attributes", "patch"): {*update, "200"},
         (f"{PRODUCTS}/{{sku}}/attributes/{{name}}", "delete"): {"204", "404", "409", "422", "503"},
+        (f"{PRODUCTS}/{{sku}}/image", "put"): {*update, "200"},
+        (f"{PRODUCTS}/{{sku}}/image", "delete"): {"204", "404", "409", "422", "503"},
     }
 
 
@@ -394,3 +404,82 @@ def test_a_plural_of_a_reserved_name_answers_422(client):
             "catálogo",
         },
     )
+
+
+def test_a_product_may_be_created_with_its_image(catalog):
+    client = api(catalog)
+
+    created = client.post(PRODUCTS, json={"sku": "TSH-001", "image": IMAGE})
+
+    assert (created.status_code, created.json()["image"]) == (201, IMAGE)
+    assert client.get(f"{PRODUCTS}/TSH-001").json()["image"] == IMAGE
+    assert client.get(PRODUCTS).json()["products"][0]["image"] == IMAGE
+
+
+def test_the_image_is_set_replaced_and_removed_without_touching_the_attributes(client):
+    other = {"url": "https://cdn.example.com/polera.webp", "alt": "Polera azul"}
+    for image in (IMAGE, other):
+        response = client.put(f"{PRODUCTS}/TSH-001/image", json=image)
+        assert (response.status_code, response.json()) == (
+            200,
+            {"sku": "TSH-001", "attributes": {"color": "azul"}, "image": image},
+        )
+
+    for _ in range(2):  # quitarla otra vez no es un error
+        removed = client.delete(f"{PRODUCTS}/TSH-001/image")
+        assert (removed.status_code, removed.content) == (204, b"")
+    assert client.get(f"{PRODUCTS}/TSH-001").json()["image"] is None
+
+
+@pytest.mark.parametrize("method", ["put", "patch"])
+def test_changing_the_attributes_keeps_the_image(client, method):
+    client.put(f"{PRODUCTS}/TSH-001/image", json=IMAGE)
+
+    response = client.request(
+        method, f"{PRODUCTS}/TSH-001/attributes", json={"attributes": {"talla": "M"}}
+    )
+
+    assert response.json()["image"] == IMAGE
+
+
+@pytest.mark.parametrize(
+    ("change", "error", "detail"),
+    [
+        (
+            {"url": "/assets/products/jacket.svg"},
+            "InvalidCatalogProductError",
+            "image.url: debe ser una imagen WebP y terminar en .webp: "
+            "'/assets/products/jacket.svg'",
+        ),
+        (
+            {"url": "http://cdn.example.com/a.webp"},
+            "InvalidCatalogProductError",
+            "image.url: debe ser una URL https o una ruta del panel, de hasta 500 caracteres: "
+            "'http://cdn.example.com/a.webp'",
+        ),
+        (
+            {"alt": " "},
+            "InvalidCatalogProductError",
+            "image.alt: debe tener de 1 a 200 caracteres visibles: ' '",
+        ),
+        ({"alt": None}, "InvalidRequestError", "body.alt: Input should be a valid string"),
+        ({"ancho": 1}, "InvalidRequestError", "body.ancho: Extra inputs are not permitted"),
+    ],
+)
+def test_an_invalid_image_answers_422_and_changes_nothing(client, change, error, detail):
+    client.put(f"{PRODUCTS}/TSH-001/image", json=IMAGE)
+
+    response = client.put(f"{PRODUCTS}/TSH-001/image", json={**IMAGE, **change})
+
+    assert (response.status_code, response.json()) == (422, {"error": error, "detail": detail})
+    assert client.get(f"{PRODUCTS}/TSH-001").json()["image"] == IMAGE
+
+
+def test_the_image_of_an_absent_product(client):
+    answers = [
+        client.put(f"{PRODUCTS}/MUG-002/image", json=IMAGE),
+        client.delete(f"{PRODUCTS}/MUG-002/image"),
+    ]
+    assert [(a.status_code, a.json()["error"]) for a in answers] == [
+        (404, "CatalogProductNotFoundError")
+    ] * 2

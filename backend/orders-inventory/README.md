@@ -236,9 +236,9 @@ function Show-Error([scriptblock]$call) {
 
    ```powershell
    (Set-Policy @{ max_order_lines = 1 }).effective_max_order_lines
-   Show-Error { Buy "MUG-003", "TSH-001" }
+   Show-Error { Buy "AND-TAZ-018", "TSH-001" }
    (Set-Policy @{ max_order_lines = $null }).effective_max_order_lines
-   (Buy "MUG-003", "TSH-001").status
+   (Buy "AND-TAZ-018", "TSH-001").status
    ```
 
 2. **Tope de la plataforma y moneda.** Los dos cambios responden 422 y no cambian nada.
@@ -655,7 +655,7 @@ function Set-PaymentWindow($minutes) {
 }
 Set-PaymentWindow 1
 function New-Order {
-    $body = @{ items = @(@{ sku = "MUG-003"; quantity = 2 }) } | ConvertTo-Json -Depth 3
+    $body = @{ items = @(@{ sku = "AND-TAZ-018"; quantity = 2 }) } | ConvertTo-Json -Depth 3
     (Invoke-RestMethod "$api/orders" -Method Post -ContentType "application/json" -Headers @{ "Idempotency-Key" = [guid]::NewGuid() } -Body $body).order_id
 }
 function Send-Json($path, $body) {

@@ -1,4 +1,4 @@
-"""``/catalog/products``: el catálogo con atributos dinámicos de cada producto.
+"""``/catalog/products``: la imagen y los atributos dinámicos de cada producto.
 
 Los valores de los atributos llegan tal como vienen en el JSON, sin que FastAPI los convierta:
 el dominio decide qué tipos admite. Los errores (``errors.py``) responden ``{"error", "detail"}``:
@@ -17,12 +17,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from audit_catalog.application.ports import CatalogRepository
 from audit_catalog.application.use_cases.catalog import (
+    NewImage,
     create_catalog_product,
     delete_catalog_product,
     get_catalog_product,
     list_catalog_products,
     remove_catalog_attribute,
+    remove_catalog_image,
     replace_catalog_attributes,
+    set_catalog_image,
     update_catalog_attributes,
 )
 from audit_catalog.domain.catalog import CatalogProduct
@@ -33,6 +36,10 @@ DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
 
 _ATTRIBUTES_EXAMPLE = {"color": "azul", "talla": ["S", "M", "L"], "garantia_meses": 12}
+_IMAGE_EXAMPLE = {
+    "url": "https://cdn.example.com/productos/polera-azul.webp",
+    "alt": "Polera azul de manga corta, de frente",
+}
 
 
 def current_tenant() -> str:
@@ -49,6 +56,20 @@ class RequestBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class ImageIn(RequestBody):
+    url: str = Field(
+        description="URL https o ruta del panel, siempre WebP: termina en .webp",
+        examples=[_IMAGE_EXAMPLE["url"]],
+    )
+    alt: str = Field(
+        description="Qué muestra la foto, para quien no puede verla",
+        examples=[_IMAGE_EXAMPLE["alt"]],
+    )
+
+    def to_command(self) -> NewImage:
+        return NewImage(self.url, self.alt)
+
+
 class NewCatalogProduct(RequestBody):
     sku: str = Field(examples=["TSH-001"])
     attributes: dict[str, Any] = Field(
@@ -56,6 +77,7 @@ class NewCatalogProduct(RequestBody):
         description="Texto, entero, decimal, booleano o lista de textos",
         examples=[_ATTRIBUTES_EXAMPLE],
     )
+    image: ImageIn | None = None
 
 
 class AttributesIn(RequestBody):
@@ -69,10 +91,20 @@ class AttributeChanges(RequestBody):
     )
 
 
+class ProductImageOut(BaseModel):
+    """Mostrarla con <img>."""
+
+    url: str = Field(examples=[_IMAGE_EXAMPLE["url"]])
+    alt: str = Field(examples=[_IMAGE_EXAMPLE["alt"]])
+
+
 class CatalogProductOut(BaseModel):
     sku: str = Field(examples=["TSH-001"])
     attributes: dict[str, Any] = Field(
         description="Ordenados por nombre", examples=[_ATTRIBUTES_EXAMPLE]
+    )
+    image: ProductImageOut | None = Field(
+        description="null si el producto no tiene: el panel muestra una imagen genérica"
     )
 
 
@@ -88,7 +120,12 @@ def to_out(product: CatalogProduct) -> CatalogProductOut:
         name: list(value) if isinstance(value, tuple) else value
         for name, value in product.attributes.items()
     }
-    return CatalogProductOut(sku=str(product.sku), attributes=attributes)
+    image = product.image
+    return CatalogProductOut(
+        sku=str(product.sku),
+        attributes=attributes,
+        image=None if image is None else ProductImageOut(url=image.url, alt=image.alt),
+    )
 
 
 def catalog_router(catalog: CatalogRepository) -> APIRouter:
@@ -107,8 +144,9 @@ def catalog_router(catalog: CatalogRepository) -> APIRouter:
 
     @router.post("", status_code=201, responses=error_responses(409, 422, 503))
     def create_product(tenant: Tenant, body: NewCatalogProduct) -> CatalogProductOut:
-        """Agrega un SKU al catálogo con sus atributos iniciales; 409 si ya está."""
-        return to_out(create_catalog_product(catalog, tenant, body.sku, body.attributes))
+        """Agrega un SKU al catálogo con sus atributos iniciales y su imagen; 409 si ya está."""
+        image = None if body.image is None else body.image.to_command()
+        return to_out(create_catalog_product(catalog, tenant, body.sku, body.attributes, image))
 
     @router.get("/{sku}", responses=error_responses(404, 422, 503))
     def get_product(tenant: Tenant, sku: str) -> CatalogProductOut:
@@ -116,7 +154,7 @@ def catalog_router(catalog: CatalogRepository) -> APIRouter:
 
     @router.put("/{sku}/attributes", responses=error_responses(404, 409, 422, 503))
     def replace_attributes(tenant: Tenant, sku: str, body: AttributesIn) -> CatalogProductOut:
-        """Deja exactamente estos atributos."""
+        """Deja exactamente estos atributos; la imagen no cambia."""
         return to_out(replace_catalog_attributes(catalog, tenant, sku, body.attributes))
 
     @router.patch("/{sku}/attributes", responses=error_responses(404, 409, 422, 503))
@@ -133,9 +171,20 @@ def catalog_router(catalog: CatalogRepository) -> APIRouter:
         remove_catalog_attribute(catalog, tenant, sku, name)
         return Response(status_code=204)
 
+    @router.put("/{sku}/image", responses=error_responses(404, 409, 422, 503))
+    def set_image(tenant: Tenant, sku: str, body: ImageIn) -> CatalogProductOut:
+        """Pone la imagen del producto o reemplaza la que tenía."""
+        return to_out(set_catalog_image(catalog, tenant, sku, body.to_command()))
+
+    @router.delete("/{sku}/image", status_code=204, responses=error_responses(404, 409, 422, 503))
+    def remove_image(tenant: Tenant, sku: str) -> Response:
+        """Deja el producto sin imagen; también responde 204 si no tenía."""
+        remove_catalog_image(catalog, tenant, sku)
+        return Response(status_code=204)
+
     @router.delete("/{sku}", status_code=204, responses=error_responses(404, 422, 503))
     def delete_product(tenant: Tenant, sku: str) -> Response:
-        """Quita el SKU del catálogo con todos sus atributos."""
+        """Quita el SKU del catálogo con todos sus atributos y su imagen."""
         delete_catalog_product(catalog, tenant, sku)
         return Response(status_code=204)
 

@@ -8,15 +8,19 @@ from audit_catalog.application.ports import StoreUnavailableError
 from audit_catalog.application.use_cases.catalog import (
     MAX_ATTEMPTS,
     PAUSE_STEP_SECONDS,
+    NewImage,
     create_catalog_product,
     delete_catalog_product,
     get_catalog_product,
     jittered_pause,
     list_catalog_products,
     remove_catalog_attribute,
+    remove_catalog_image,
     replace_catalog_attributes,
+    set_catalog_image,
     update_catalog_attributes,
 )
+from audit_catalog.domain.catalog import ProductImage
 from audit_catalog.domain.errors import (
     CatalogAttributeNotFoundError,
     CatalogProductAlreadyExistsError,
@@ -29,6 +33,7 @@ from tests.contracts.catalog_repository_contract import CatalogRepositoryContrac
 from tests.unit.fakes import InMemoryCatalog
 
 TENANT = "default"
+IMAGE = NewImage("/assets/polera.webp", "Polera azul")
 
 
 def exactly(error: type[Exception], message: str):
@@ -162,6 +167,19 @@ def test_a_concurrent_change_is_read_again_and_kept(catalog):
     assert pauses == list(range(1, MAX_ATTEMPTS))
 
 
+def test_an_image_and_an_attribute_saved_at_the_same_time_are_both_kept(catalog):
+    catalog.concurrent_writes = 1
+
+    def another_person_saves(attempt: int) -> None:
+        update_catalog_attributes(catalog, TENANT, "TSH-001", {"material": "algodón"}, never_pause)
+
+    set_catalog_image(catalog, TENANT, "TSH-001", IMAGE, another_person_saves)
+
+    product = get_catalog_product(catalog, TENANT, "TSH-001")
+    assert dict(product.attributes) == {"color": "azul", "material": "algodón", "talla": "M"}
+    assert product.image == ProductImage(IMAGE.url, IMAGE.alt)
+
+
 def test_too_many_concurrent_changes_conflict_and_change_nothing(catalog):
     catalog.concurrent_writes = MAX_ATTEMPTS
     pauses: list[int] = []
@@ -183,6 +201,8 @@ def test_too_many_concurrent_changes_conflict_and_change_nothing(catalog):
     [
         lambda store, pause: replace_catalog_attributes(store, TENANT, "TSH-001", {}, pause),
         lambda store, pause: remove_catalog_attribute(store, TENANT, "TSH-001", "color", pause),
+        lambda store, pause: set_catalog_image(store, TENANT, "TSH-001", IMAGE, pause),
+        lambda store, pause: remove_catalog_image(store, TENANT, "TSH-001", pause),
     ],
 )
 def test_every_change_waits_between_attempts(catalog, change):

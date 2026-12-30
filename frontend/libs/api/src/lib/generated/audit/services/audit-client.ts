@@ -31,10 +31,14 @@ import { readBrand } from '../fn/audit/read-brand';
 import { ReadBrand$Params } from '../fn/audit/read-brand';
 import { removeAttribute } from '../fn/audit/remove-attribute';
 import { RemoveAttribute$Params } from '../fn/audit/remove-attribute';
+import { removeImage } from '../fn/audit/remove-image';
+import { RemoveImage$Params } from '../fn/audit/remove-image';
 import { replaceAttributes } from '../fn/audit/replace-attributes';
 import { ReplaceAttributes$Params } from '../fn/audit/replace-attributes';
 import { replaceBrand } from '../fn/audit/replace-brand';
 import { ReplaceBrand$Params } from '../fn/audit/replace-brand';
+import { setImage } from '../fn/audit/set-image';
+import { SetImage$Params } from '../fn/audit/set-image';
 import { updateAttributes } from '../fn/audit/update-attributes';
 import { UpdateAttributes$Params } from '../fn/audit/update-attributes';
 
@@ -126,7 +130,7 @@ export class AuditClient extends AuditBaseClient {
   /**
    * Create Product.
    *
-   * Agrega un SKU al catálogo con sus atributos iniciales; 409 si ya está.
+   * Agrega un SKU al catálogo con sus atributos iniciales y su imagen; 409 si ya está.
    *
    * This method provides access to the full `HttpResponse`, allowing access to response headers.
    * To access only the response body, use `createProduct()` instead.
@@ -141,7 +145,7 @@ export class AuditClient extends AuditBaseClient {
   /**
    * Create Product.
    *
-   * Agrega un SKU al catálogo con sus atributos iniciales; 409 si ya está.
+   * Agrega un SKU al catálogo con sus atributos iniciales y su imagen; 409 si ya está.
    *
    * This method provides access only to the response body.
    * To access the full response (for headers, for example), `createProduct$Response()` instead.
@@ -196,7 +200,7 @@ export class AuditClient extends AuditBaseClient {
   /**
    * Delete Product.
    *
-   * Quita el SKU del catálogo con todos sus atributos.
+   * Quita el SKU del catálogo con todos sus atributos y su imagen.
    *
    * This method provides access to the full `HttpResponse`, allowing access to response headers.
    * To access only the response body, use `deleteProduct()` instead.
@@ -211,7 +215,7 @@ export class AuditClient extends AuditBaseClient {
   /**
    * Delete Product.
    *
-   * Quita el SKU del catálogo con todos sus atributos.
+   * Quita el SKU del catálogo con todos sus atributos y su imagen.
    *
    * This method provides access only to the response body.
    * To access the full response (for headers, for example), `deleteProduct$Response()` instead.
@@ -231,7 +235,7 @@ export class AuditClient extends AuditBaseClient {
   /**
    * Replace Attributes.
    *
-   * Deja exactamente estos atributos.
+   * Deja exactamente estos atributos; la imagen no cambia.
    *
    * This method provides access to the full `HttpResponse`, allowing access to response headers.
    * To access only the response body, use `replaceAttributes()` instead.
@@ -246,7 +250,7 @@ export class AuditClient extends AuditBaseClient {
   /**
    * Replace Attributes.
    *
-   * Deja exactamente estos atributos.
+   * Deja exactamente estos atributos; la imagen no cambia.
    *
    * This method provides access only to the response body.
    * To access the full response (for headers, for example), `replaceAttributes$Response()` instead.
@@ -325,6 +329,76 @@ export class AuditClient extends AuditBaseClient {
    */
   removeAttribute(params: RemoveAttribute$Params, context?: HttpContext): Observable<void> {
     const resp = this.removeAttribute$Response(params, context);
+    return resp.pipe(
+      map((r: StrictHttpResponse<void>): void => r.body)
+    );
+  }
+
+  /** Path part for operation `setImage()` */
+  static readonly SetImagePath = '/catalog/products/{sku}/image';
+
+  /**
+   * Set Image.
+   *
+   * Pone la imagen del producto o reemplaza la que tenía.
+   *
+   * This method provides access to the full `HttpResponse`, allowing access to response headers.
+   * To access only the response body, use `setImage()` instead.
+   *
+   * This method sends `application/json` and handles request body of type `application/json`.
+   */
+  setImage$Response(params: SetImage$Params, context?: HttpContext): Observable<StrictHttpResponse<CatalogProductOut>> {
+    const obs = setImage(this.http, this.rootUrl, params, context);
+    return obs;
+  }
+
+  /**
+   * Set Image.
+   *
+   * Pone la imagen del producto o reemplaza la que tenía.
+   *
+   * This method provides access only to the response body.
+   * To access the full response (for headers, for example), `setImage$Response()` instead.
+   *
+   * This method sends `application/json` and handles request body of type `application/json`.
+   */
+  setImage(params: SetImage$Params, context?: HttpContext): Observable<CatalogProductOut> {
+    const resp = this.setImage$Response(params, context);
+    return resp.pipe(
+      map((r: StrictHttpResponse<CatalogProductOut>): CatalogProductOut => r.body)
+    );
+  }
+
+  /** Path part for operation `removeImage()` */
+  static readonly RemoveImagePath = '/catalog/products/{sku}/image';
+
+  /**
+   * Remove Image.
+   *
+   * Deja el producto sin imagen; también responde 204 si no tenía.
+   *
+   * This method provides access to the full `HttpResponse`, allowing access to response headers.
+   * To access only the response body, use `removeImage()` instead.
+   *
+   * This method doesn't expect any request body.
+   */
+  removeImage$Response(params: RemoveImage$Params, context?: HttpContext): Observable<StrictHttpResponse<void>> {
+    const obs = removeImage(this.http, this.rootUrl, params, context);
+    return obs;
+  }
+
+  /**
+   * Remove Image.
+   *
+   * Deja el producto sin imagen; también responde 204 si no tenía.
+   *
+   * This method provides access only to the response body.
+   * To access the full response (for headers, for example), `removeImage$Response()` instead.
+   *
+   * This method doesn't expect any request body.
+   */
+  removeImage(params: RemoveImage$Params, context?: HttpContext): Observable<void> {
+    const resp = this.removeImage$Response(params, context);
     return resp.pipe(
       map((r: StrictHttpResponse<void>): void => r.body)
     );

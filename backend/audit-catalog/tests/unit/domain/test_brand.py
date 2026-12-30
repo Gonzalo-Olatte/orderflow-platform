@@ -9,13 +9,13 @@ from audit_catalog.domain.brand import (
     MAX_DISPLAY_NAME_LENGTH,
     MAX_FONT_LENGTH,
     MAX_PROBLEMS,
-    MAX_URL_LENGTH,
     Brand,
     contrast,
     grouped,
     luminance,
 )
 from audit_catalog.domain.errors import DomainError, InvalidBrandError
+from audit_catalog.domain.rules import MAX_URL_LENGTH
 from audit_catalog.domain.shown import shown
 from audit_catalog.domain.tenant import TenantId
 

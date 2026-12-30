@@ -23,8 +23,9 @@ down: ## Detiene la infraestructura (los volúmenes se conservan)
 migrate: ## Aplica las migraciones de orders-inventory y crea el tenant si falta (base de .env, POSTGRES_*)
 	cd backend/orders-inventory && uv run alembic upgrade head && uv run orders-inventory-tenant
 
-seed: ## Carga productos y stock de ejemplo en orders-inventory (repetible; requiere make migrate)
+seed: ## Carga los productos de ejemplo: stock en orders-inventory, foto y atributos en audit-catalog (repetible; requiere make migrate)
 	cd backend/orders-inventory && uv run orders-inventory-seed
+	cd backend/audit-catalog && uv run audit-catalog-seed
 
 api: ## Levanta la API de orders-inventory en http://localhost:8000/docs (Ctrl+C para detener)
 	cd backend/orders-inventory && uv run uvicorn orders_inventory.infrastructure.api.app:create_app --factory

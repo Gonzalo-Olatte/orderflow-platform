@@ -9,7 +9,7 @@ from typing import Any
 
 from audit_catalog.application.live import LiveHub
 from audit_catalog.domain.brand import Brand
-from audit_catalog.domain.catalog import CatalogProduct, Sku
+from audit_catalog.domain.catalog import CatalogProduct, ProductImage, Sku
 from audit_catalog.domain.events import AuditEvent, RecordedEvent
 from audit_catalog.domain.tenant import TenantId
 
@@ -56,7 +56,7 @@ class InMemoryCatalog:
     """
 
     def __init__(self, *failures: Exception) -> None:
-        self.products: dict[tuple[str, str], tuple[dict[str, Any], str]] = {}
+        self.products: dict[tuple[str, str], tuple[dict[str, Any], ProductImage | None, str]] = {}
         self.concurrent_writes = 0
         self.writes = 0
         self._failures = list(failures)
@@ -69,20 +69,23 @@ class InMemoryCatalog:
         self.writes += 1
         return f"r{self.writes}"
 
+    def _save(self, key: tuple[str, str], product: CatalogProduct) -> None:
+        self.products[key] = (dict(product.attributes), product.image, self._revision())
+
     def get(self, tenant: TenantId, sku: Sku) -> CatalogProduct | None:
         self._fail()
         stored = self.products.get((str(tenant), str(sku)))
         if stored is None:
             return None
-        attributes, revision = stored
-        return CatalogProduct(tenant, sku, attributes, revision=revision)
+        attributes, image, revision = stored
+        return CatalogProduct(tenant, sku, attributes, revision=revision, image=image)
 
     def add(self, product: CatalogProduct) -> bool:
         self._fail()
         key = (str(product.tenant), str(product.sku))
         if key in self.products:
             return False
-        self.products[key] = (dict(product.attributes), self._revision())
+        self._save(key, product)
         return True
 
     def update(self, product: CatalogProduct) -> bool:
@@ -90,11 +93,11 @@ class InMemoryCatalog:
         key = (str(product.tenant), str(product.sku))
         if self.concurrent_writes and key in self.products:
             self.concurrent_writes -= 1
-            self.products[key] = (self.products[key][0], self._revision())
+            self.products[key] = (*self.products[key][:2], self._revision())
         stored = self.products.get(key)
-        if stored is None or stored[1] != product.revision:
+        if stored is None or stored[2] != product.revision:
             return False
-        self.products[key] = (dict(product.attributes), self._revision())
+        self._save(key, product)
         return True
 
     def remove(self, tenant: TenantId, sku: Sku) -> bool:

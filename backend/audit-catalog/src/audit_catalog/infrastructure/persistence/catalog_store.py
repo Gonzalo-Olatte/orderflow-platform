@@ -1,9 +1,11 @@
 """Productos del catálogo en la colección ``catalog`` de MongoDB.
 
-Cada documento es un producto de un tenant y sus atributos van en un subdocumento, sin esquema:
+Cada documento es un producto de un tenant. Sus atributos van en un subdocumento, sin esquema, y su
+imagen en otro; ``image`` es ``null`` si no tiene y falta en los documentos anteriores a la v0.4.0:
 
 ``{"_id": "default/TSH-001", "tenant_id": "default", "sku": "TSH-001",
-"revision": "5f0c…", "attributes": {"color": "azul", "talla": ["S", "M"], "garantia_meses": 12}}``
+"revision": "5f0c…", "attributes": {"color": "azul", "talla": ["S", "M"], "garantia_meses": 12},
+"image": {"url": "/assets/products/jacket.webp", "alt": "Chaqueta azul y naranja"}}``
 
 - **Unicidad sin preparar nada:** la clave ``<tenant>/<SKU>`` es el ``_id``, cuyo índice único
   MongoDB crea siempre. Agregar un producto repetido falla con ``DuplicateKeyError`` aunque la
@@ -24,7 +26,7 @@ from pymongo import MongoClient, WriteConcern
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from audit_catalog.application.ports import StoreUnavailableError
-from audit_catalog.domain.catalog import CatalogProduct, Sku
+from audit_catalog.domain.catalog import CatalogProduct, ProductImage, Sku
 from audit_catalog.domain.tenant import TenantId
 
 CATALOG = "catalog"
@@ -42,6 +44,7 @@ def new_revision() -> str:
 
 
 def to_document(product: CatalogProduct, revision: str) -> Document:
+    image = product.image
     return {
         "_id": document_id(product.tenant, product.sku),
         "tenant_id": str(product.tenant),
@@ -51,15 +54,18 @@ def to_document(product: CatalogProduct, revision: str) -> Document:
             name: list(value) if isinstance(value, tuple) else value
             for name, value in product.attributes.items()
         },
+        "image": None if image is None else {"url": image.url, "alt": image.alt},
     }
 
 
 def from_document(document: Document) -> CatalogProduct:
+    image = document.get("image")
     return CatalogProduct(
         TenantId(document["tenant_id"]),
         Sku(document["sku"]),
         document["attributes"],
         revision=document["revision"],
+        image=None if image is None else ProductImage(image["url"], image["alt"]),
     )
 
 

@@ -22,7 +22,7 @@ class InvalidBrandError(DomainError):
 
 
 class InvalidCatalogProductError(DomainError):
-    """El SKU o un atributo del catálogo no cumplen las reglas."""
+    """El SKU, un atributo o la imagen de un producto del catálogo no cumplen las reglas."""
 
 
 class CatalogProductNotFoundError(DomainError):

@@ -145,6 +145,15 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
         api.call("PATCH", f"{product}/attributes", {"attributes": changes}),
     )
     run.step("Quitar un atributo", 204, api.call("DELETE", f"{product}/attributes/peso_kg"))
+    image = {"url": "/assets/products/jacket.webp", "alt": "Chaqueta azul y naranja"}
+    imaged = api.call("PUT", f"{product}/image", image)
+    run.step("Poner la imagen", 200, imaged)
+    run.step(
+        "Cambiar un atributo no toca la imagen",
+        200,
+        api.call("PATCH", f"{product}/attributes", {"attributes": {"color": "rojo"}}),
+        body_expected={**(imaged[1] or {}), "image": image},
+    )
     before_outage = api.call("GET", product)
     run.step("Leer el producto", 200, before_outage)
     run.step("Listar el catálogo", 200, api.call("GET", f"{products}?limit=10"))
@@ -186,6 +195,13 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
         api.call("PATCH", f"{product}/attributes", {"attributes": {"umbral_minimo": 2**60}}),
     )
 
+    for title, change in {
+        "Imagen que no es WebP": {"url": "/assets/products/jacket.png"},
+        "Imagen WebP sin https": {"url": "http://cdn.example.com/jacket.webp"},
+        "Imagen sin texto alternativo": {"alt": ""},
+    }.items():
+        run.step(title, 422, api.call("PUT", f"{product}/image", {**image, **change}))
+
     print("\n== MongoDB caído y de vuelta ==")
     mongo.down()
     answer, seconds = timed(lambda: api.call("GET", product))
@@ -225,6 +241,15 @@ def scenario(api: Api, mongo: TcpProxy, broker: TcpProxy) -> int:
     broker.up()
 
     print("\n== Borrar ==")
+    run.step("Quitar la imagen", 204, api.call("DELETE", f"{product}/image"))
+    without_image = {
+        "sku": SKU,
+        "attributes": {**before_outage[1]["attributes"], "color": "verde"},
+        "image": None,
+    }
+    run.step(
+        "Leer el producto sin imagen", 200, api.call("GET", product), body_expected=without_image
+    )
     run.step("Borrar el producto", 204, api.call("DELETE", product))
     run.step("Leer el producto borrado", 404, api.call("GET", product))
 

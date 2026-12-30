@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from audit_catalog.domain.catalog import CatalogProduct, Sku
+from audit_catalog.domain.catalog import CatalogProduct, ProductImage, Sku
 from audit_catalog.domain.tenant import TenantId
 
 TENANT = TenantId("default")
@@ -24,6 +24,8 @@ ATTRIBUTES = {
     "grande": 2**53 - 1,
     "negativo": -2.5,
 }
+
+IMAGE = ProductImage("/assets/products/jacket.webp", "Chaqueta azul y naranja")
 
 
 def new(tenant: TenantId = TENANT, sku: Sku = SKU, **attributes: object) -> CatalogProduct:
@@ -78,6 +80,22 @@ class CatalogRepositoryContract:
         assert dict(stored.attributes) == {"color": "azul", "talla": "M"}
         assert isinstance(stored.revision, str)
         assert stored.revision != product.revision
+
+    def test_the_image_is_read_back_on_its_own_and_in_the_page(self, catalog):
+        catalog.add(CatalogProduct(TENANT, SKU, {"color": "azul"}, image=IMAGE))
+        catalog.add(new(sku=Sku("TSH-002")))
+
+        assert catalog.get(TENANT, SKU).image == IMAGE
+        assert [product.image for product in catalog.page(TENANT, None, 10)] == [IMAGE, None]
+
+    def test_an_update_saves_the_image_and_can_remove_it(self, catalog):
+        catalog.add(new(color="azul"))
+        for image in (IMAGE, None):
+            product = catalog.get(TENANT, SKU)
+            product.change_image(image)
+            assert catalog.update(product) is True
+            stored = catalog.get(TENANT, SKU)
+            assert (stored.image, dict(stored.attributes)) == (image, {"color": "azul"})
 
     def test_an_update_over_a_newer_revision_changes_nothing(self, catalog):
         catalog.add(new(color="azul"))

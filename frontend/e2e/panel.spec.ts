@@ -96,6 +96,23 @@ test('la barra muestra la tienda y la conexión, y recuerda el modo elegido', as
   await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(23, 18, 13)');
 });
 
+test('el shell entrega la imagen genérica y las fotos de ejemplo en WebP', async ({ page }) => {
+  await page.goto('/');
+  const photos = ['backpack', 'beanie', 'boots', 'flask', 'jacket', 'mug', 'sweater', 'tent'];
+  for (const name of ['generic', ...photos]) {
+    const url = `/assets/products/${name}.webp`;
+    const response = await page.request.get(url);
+    expect(response.headers()['content-type']).toBe('image/webp');
+    const width = await page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      return image.naturalWidth;
+    }, url);
+    expect(width).toBeGreaterThan(500);
+  }
+});
+
 for (const width of [320, 390, 600, 768, 1366, 1920]) {
   test(`la barra cabe en una ventana de ${String(width)} px`, async ({ page }) => {
     await useBrand(page, { display_name: 'Supercalifragilisticoespialidoso y Compañía Limitada' });

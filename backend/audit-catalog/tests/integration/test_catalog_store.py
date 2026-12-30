@@ -14,7 +14,7 @@ from audit_catalog.application.use_cases.catalog import (
     get_catalog_product,
     update_catalog_attributes,
 )
-from audit_catalog.domain.catalog import CatalogProduct, Sku
+from audit_catalog.domain.catalog import CatalogProduct, ProductImage, Sku
 from audit_catalog.domain.tenant import TenantId
 from audit_catalog.infrastructure.persistence.catalog_store import CATALOG, MongoCatalogRepository
 from audit_catalog.infrastructure.persistence.event_store import create_client
@@ -37,7 +37,12 @@ def catalog(mongo_client: MongoClient[dict[str, Any]], test_db: Db) -> MongoCata
 
 def test_the_document_keeps_the_attributes_without_a_schema(catalog, test_db):
     catalog.add(
-        CatalogProduct(TenantId("default"), Sku("TSH-001"), {"talla": ["S"], "garantia_meses": 12})
+        CatalogProduct(
+            TenantId("default"),
+            Sku("TSH-001"),
+            {"talla": ["S"], "garantia_meses": 12},
+            image=ProductImage("/polera.webp", "Polera azul"),
+        )
     )
 
     document = test_db[CATALOG].find_one()
@@ -47,8 +52,27 @@ def test_the_document_keeps_the_attributes_without_a_schema(catalog, test_db):
         "sku": "TSH-001",
         "revision": document["revision"],
         "attributes": {"garantia_meses": 12, "talla": ["S"]},
+        "image": {"url": "/polera.webp", "alt": "Polera azul"},
     }
     assert re.fullmatch(r"[0-9a-f]{32}", document["revision"])
+
+
+def test_a_document_from_before_the_images_is_read_without_one(catalog, test_db):
+    test_db[CATALOG].insert_one(
+        {
+            "_id": "default/TSH-001",
+            "tenant_id": "default",
+            "sku": "TSH-001",
+            "revision": "r1",
+            "attributes": {"color": "azul"},
+        }
+    )
+
+    product = catalog.get(TenantId("default"), Sku("TSH-001"))
+
+    assert (product.image, dict(product.attributes)) == (None, {"color": "azul"})
+    product.change_image(ProductImage("/polera.webp", "Polera azul"))
+    assert catalog.update(product) is True
 
 
 def test_uniqueness_needs_no_index_besides_the_id(catalog, test_db):
