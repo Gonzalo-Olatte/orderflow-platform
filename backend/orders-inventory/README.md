@@ -527,7 +527,7 @@ precio en el cuerpo, como texto y en la moneda del producto:
 - Si ya no lo es, responde 409 `CartPriceChangedError` y no cambia nada, tampoco el vencimiento. El
   precio que envió el cliente viene en `changes[0].seen_price` y el actual en
   `changes[0].current_price`: hay que mostrárselo antes de volver a aceptar.
-- Sin `price` responde 422.
+- Sin `price`, o con más decimales que los de la moneda, responde 422: nunca se redondea.
 
 Si el precio cambia justo después de aceptarlo, el carrito conserva el aceptado y la compra lo
 detecta (paso 2).

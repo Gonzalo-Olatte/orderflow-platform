@@ -18,6 +18,7 @@ segunda lo encuentra ya comprado.
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 
 from orders_inventory.application.idempotency import request_hash, run_once, validated_key
 from orders_inventory.application.ports import IdempotencyRecord, UnitOfWork
@@ -34,6 +35,7 @@ from orders_inventory.domain.cart import Cart, CartId, CartPolicy, CartStatus
 from orders_inventory.domain.errors import (
     CartExpiredError,
     CartNotFoundError,
+    InvalidMoneyError,
     ProductNotFoundError,
 )
 from orders_inventory.domain.order import OrderId, OrderPolicy
@@ -253,6 +255,8 @@ def accept_price(
         cart = _locked_cart(uow, cart_id)
         current = _product(uow, sku).price
         seen = Money.of(command.price, current.currency)
+        if seen.amount != Decimal(command.price):  # redondeado sería otro precio, no el que vio
+            raise InvalidMoneyError(f"El precio aceptado tiene decimales de más: {command.price}")
         cart.accept_price(sku, seen, current, clock(), policy)
         view = _view(uow, cart)
         uow.commit()

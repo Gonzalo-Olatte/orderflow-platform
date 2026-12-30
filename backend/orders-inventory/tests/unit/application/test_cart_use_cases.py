@@ -265,7 +265,7 @@ def test_a_price_that_changes_after_accepting_it_is_asked_again(store):
         buy(store, cart_id)
 
 
-@pytest.mark.parametrize("price", ["", "abc", "-1", "NaN"])
+@pytest.mark.parametrize("price", ["", "abc", "-1", "NaN", "9989.6", "9990.4"])
 def test_an_invalid_accepted_price_changes_nothing(store, price):
     cart_id = filled(store)
     before = carts.get_cart(uow(store), cart_id, at())

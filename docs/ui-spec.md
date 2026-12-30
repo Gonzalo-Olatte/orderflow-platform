@@ -429,9 +429,9 @@ se mantiene.
     (`POST /carts/{id}/items/{sku}/price-acceptance`).
   - Bajada: _"¡Buenas noticias! El precio de Polera bajó de $12.000 a $10.000."_ y botón "Aplicar
     precio nuevo" (mismo endpoint: la API exige aceptar también las bajadas antes de comprar).
-  - Los dos botones envían `{"price": "12000"}`: el precio nuevo que muestra ese aviso, venga de
-    `current_price` o de `price_changed`. Nunca se relee el precio al hacer clic: se enviaría uno que
-    el cliente no vio.
+  - Los dos botones envían el precio nuevo que muestra ese aviso, venga de `current_price` o de
+    `price_changed`: `{"price": "12000"}` en la subida y `{"price": "10000"}` en la bajada.
+    Nunca se relee el precio al hacer clic: se enviaría uno que el cliente no vio.
   - **409 `CartPriceChangedError` al aceptar:** el precio volvió a cambiar y el carrito sigue igual. El
     aviso pasa a mostrar `changes[0].current_price`, con el texto y el botón que correspondan frente a
     `unit_price`, y aparece el toast "El precio volvió a cambiar. Revísalo antes de aceptarlo". El
