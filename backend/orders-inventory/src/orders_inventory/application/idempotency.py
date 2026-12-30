@@ -32,7 +32,7 @@ class IdempotencyKeyInProgressError(DomainError):
     """Otra petición con la misma clave sigue en curso: aún no se sabe si creará algo.
 
     Nada cambió y repetir la petición es seguro. Los datos de la otra todavía no están guardados,
-    así que no se comparan: si eran distintos, lo dirá el reintento
+    así que no se comparan: si eran distintos y la otra creó la orden, lo dirá el reintento
     (``IdempotencyKeyReusedError``).
     """
 

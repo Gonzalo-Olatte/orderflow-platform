@@ -1,7 +1,8 @@
 """Una petición repetida mientras la primera sigue en curso: 409 inmediato, sin esperar en la base.
 
-Nada depende del reloj: la prueba retiene un producto, la primera petición queda en curso
-esperándolo y las repetidas tienen que responder antes de que se suelte.
+La prueba retiene un producto, la primera petición queda en curso esperándolo y las repetidas tienen
+que responder antes de que se suelte. No mide tiempos: una repetida que esperara un bloqueo fallaría
+con un 500 por el ``lock_timeout`` del motor de pruebas (``conftest.py``).
 """
 
 from collections.abc import Callable
@@ -20,7 +21,7 @@ type Send = Callable[[str], Any]
 
 ITEMS = {"items": [{"sku": "TSH-001", "quantity": 2}, {"sku": "MUG-002", "quantity": 1}]}
 REPEATED = 8
-ANSWER_SECONDS = 20  # solo se agota si una repetida se queda esperando a la primera
+ANSWER_SECONDS = 20  # tope para no colgar la prueba; el lock_timeout corta antes
 
 
 @pytest.fixture

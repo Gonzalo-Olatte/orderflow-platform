@@ -294,9 +294,10 @@ si no, `InvalidIdempotencyKeyError`.
 - **Misma clave con otro cuerpo:** `IdempotencyKeyReusedError` (422 en la 2.7) y nada cambia. El
   cuerpo se compara por su SHA-256 canónico: el orden de los campos no importa, el de las líneas sí.
 - **La primera petición sigue en curso** (un doble clic): `IdempotencyKeyInProgressError`, 409
-  inmediato con `Retry-After: 1`. No espera en la base ni cambia nada; el cliente repite la misma
-  petición con la misma clave. Vale también si el cuerpo es otro, porque el de la primera aún no
-  está guardado: el reintento recibe el 422.
+  inmediato con `Retry-After: 1`. No espera a la primera ni cambia nada; el cliente repite la misma
+  petición con la misma clave. Como toda petición, necesita una conexión libre del pool. Vale
+  también si el cuerpo es otro, porque el de la primera aún no está guardado: si la primera crea la
+  orden, el reintento recibe el 422.
 - **Un intento que falló** (por ejemplo, sin stock) no guarda la clave: repetirlo lo vuelve a intentar.
 
 La clave se guarda en `idempotency_keys` con el hash, el estado (201) y la respuesta en JSONB, en el

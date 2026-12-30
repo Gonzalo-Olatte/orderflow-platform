@@ -297,15 +297,18 @@ class SqlTenantRepository:
 class SqlIdempotencyKeyRepository:
     """Claves de idempotencia: una sola petición en curso por clave, sin que las demás esperen.
 
-    ``claim`` intenta ``pg_try_advisory_xact_lock`` sobre un hash de ``idempotency:<clave>`` (el
-    prefijo separa este espacio del de los pagos) y después lee la clave. El orden importa: el
-    bloqueo se libera cuando la transacción ya terminó y cada sentencia de READ COMMITTED (el
-    aislamiento por defecto) ve lo ya confirmado, así que quien lo obtiene ve la orden de la
-    petición anterior, si la creó. Sin bloqueo y sin nada guardado, otra petición sigue en curso.
-    Si hay algo guardado se devuelve aunque falte el bloqueo: quien lo tiene es otro reintento.
+    ``claim`` intenta ``pg_try_advisory_xact_lock`` sobre un hash de la clave y después la lee. El
+    orden importa: el bloqueo se libera cuando la transacción ya terminó y cada sentencia de READ
+    COMMITTED (el aislamiento por defecto) ve lo ya confirmado, así que quien lo obtiene ve la
+    orden de la petición anterior, si la creó. Sin bloqueo y sin nada guardado, otra petición sigue
+    en curso. Si hay algo guardado se devuelve aunque falte el bloqueo: quien lo tiene es otro
+    reintento.
 
-    El hash es de 64 bits: que dos claves distintas coincidan es casi imposible, y bastaría con
-    reintentar. La clave primaria de ``idempotency_keys`` sigue siendo la garantía final.
+    El bloqueo es el mismo de la v0.3.0: durante un despliegue gradual, las dos versiones se
+    excluyen entre sí. El hash es de 64 bits: que dos claves distintas coincidan es casi imposible,
+    y bastaría con reintentar, igual que si una clave imitara la referencia de un pago en curso
+    (``payment:<referencia>``). La clave primaria de ``idempotency_keys`` sigue siendo la garantía
+    final.
     """
 
     def __init__(self, connection: Connection) -> None:
@@ -313,7 +316,7 @@ class SqlIdempotencyKeyRepository:
         self._added: dict[str, IdempotencyRecord] = {}
 
     def claim(self, key: str) -> IdempotencyRecord | None:
-        lock_key = func.hashtextextended(f"idempotency:{key}", 0)
+        lock_key = func.hashtextextended(key, 0)
         taken = self._connection.scalar(select(func.pg_try_advisory_xact_lock(lock_key)))
         row = _one(self._connection, select(IDEMPOTENCY_KEYS).where(IDEMPOTENCY_KEYS.c.key == key))
         if row is not None:
