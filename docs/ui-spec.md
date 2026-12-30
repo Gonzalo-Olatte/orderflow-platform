@@ -471,6 +471,7 @@ se mantiene.
   SKU, y sin foto, la imagen genérica.
 - Al lado, el detalle (§5.5) de la orden elegida o, si no se eligió ninguna, de la primera. En ventanas de
   menos de 1080 px la elegida pasa sobre la lista. Elegir otra conserva la página y los filtros.
+  "Actualizar" no cambia de orden mientras siga en la página, aunque haya otra más nueva arriba.
 - **Plazo o motivo**, en la lista y en el detalle:
 
   | Estado                | Texto                                                                                                |
