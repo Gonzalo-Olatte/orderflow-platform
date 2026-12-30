@@ -94,9 +94,9 @@ def list_orders(
 ) -> orders.OrderPage:
     """Las órdenes de la más nueva a la más antigua, por páginas.
 
-    Una orden nueva aparece al volver a pedir la primera página: no repite ni salta órdenes en
-    las siguientes. Con un filtro, una orden que cambia de estado entre dos páginas entra o sale
-    de la lista. 422 si `after` no es una orden.
+    Una orden nueva aparece al volver a pedir la primera página: no hace que se repitan ni se
+    salten las que ya estaban. Con un filtro, una orden que cambia de estado entre dos páginas
+    entra o sale de la lista. 422 si `after` no es una orden.
     """
     return orders.list_orders(uow, orders.ListOrders(statuses=statuses, after=after, limit=limit))
 

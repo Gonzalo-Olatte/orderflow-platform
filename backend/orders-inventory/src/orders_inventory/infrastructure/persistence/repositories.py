@@ -193,10 +193,12 @@ class SqlOrderRepository:
         self, statuses: Collection[OrderStatus], after: Order | None, limit: int
     ) -> Sequence[Order]:
         """Sigue desde la posición de ``after`` en vez de saltar filas (``OFFSET``): las órdenes
-        nuevas no mueven las páginas y la última cuesta lo mismo que la primera.
+        nuevas no mueven las páginas.
 
         PostgreSQL elige entre ``ix_orders_created_at_id``, para recorrer las órdenes desde la más
         nueva, y ``ix_orders_status_created_at_id``, cuando hay pocas en esos estados.
+        Con varios estados cuyas órdenes son todas antiguas puede recorrer muchas filas: con un
+        millón de órdenes se midieron 142 ms.
         """
         position = tuple_(ORDERS.c.created_at, ORDERS.c.id)
         statement = (

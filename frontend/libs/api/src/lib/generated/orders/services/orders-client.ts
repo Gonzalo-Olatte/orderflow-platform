@@ -277,9 +277,9 @@ export class OrdersClient extends OrdersBaseClient {
    *
    * Las órdenes de la más nueva a la más antigua, por páginas.
    *
-   * Una orden nueva aparece al volver a pedir la primera página: no repite ni salta órdenes en
-   * las siguientes. Con un filtro, una orden que cambia de estado entre dos páginas entra o sale
-   * de la lista. 422 si `after` no es una orden.
+   * Una orden nueva aparece al volver a pedir la primera página: no hace que se repitan ni se
+   * salten las que ya estaban. Con un filtro, una orden que cambia de estado entre dos páginas
+   * entra o sale de la lista. 422 si `after` no es una orden.
    *
    * This method provides access to the full `HttpResponse`, allowing access to response headers.
    * To access only the response body, use `listOrders()` instead.
@@ -296,9 +296,9 @@ export class OrdersClient extends OrdersBaseClient {
    *
    * Las órdenes de la más nueva a la más antigua, por páginas.
    *
-   * Una orden nueva aparece al volver a pedir la primera página: no repite ni salta órdenes en
-   * las siguientes. Con un filtro, una orden que cambia de estado entre dos páginas entra o sale
-   * de la lista. 422 si `after` no es una orden.
+   * Una orden nueva aparece al volver a pedir la primera página: no hace que se repitan ni se
+   * salten las que ya estaban. Con un filtro, una orden que cambia de estado entre dos páginas
+   * entra o sale de la lista. 422 si `after` no es una orden.
    *
    * This method provides access only to the response body.
    * To access the full response (for headers, for example), `listOrders$Response()` instead.

@@ -348,8 +348,9 @@ class OrderPage:
 def list_orders(uow: UnitOfWork, query: ListOrders) -> OrderPage:
     """Las órdenes de la más nueva a la más antigua, en alguno de los estados o en todos.
 
-    Las que se crean entre una página y la siguiente no repiten ni saltan ninguna. ``after`` sirve
-    aunque esa orden ya no esté en los estados pedidos; si no existe, ``InvalidOrderError``.
+    Las que se crean entre una página y la siguiente no repiten ni saltan ninguna de las que ya
+    estaban; las nuevas se ven al volver a la primera. ``after`` sirve aunque esa orden ya no esté
+    en los estados pedidos; si no existe, ``InvalidOrderError``.
     """
     after_id = None if query.after is None else OrderId.parse(query.after)
     with uow:

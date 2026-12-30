@@ -601,9 +601,10 @@ tenant) y el instante actual llega como parámetro, siempre con zona horaria.
 | `after`   | El `next_after` de la página anterior, que es el id de su última orden. |
 
 `next_after` es `null` en la última página. La página siguiente empieza en la posición de esa orden
-(`created_at` e id) y no en un número de fila, así que una compra entre dos páginas no repite ni salta
-órdenes. La posición sirve aunque esa orden ya haya salido del estado pedido. Una orden que cambia de
-estado mientras se recorre la lista sí puede entrar o salir del filtro.
+(`created_at` e id) y no en un número de fila, así que una compra entre dos páginas no hace que se
+repitan ni se salten las órdenes que ya estaban; la nueva se ve al volver a la primera página. La
+posición sirve aunque esa orden ya haya salido del estado pedido. Una orden que cambia de estado
+mientras se recorre la lista sí puede entrar o salir del filtro.
 
 ### Rutas del ciclo de vida y pasarela simulada
 
