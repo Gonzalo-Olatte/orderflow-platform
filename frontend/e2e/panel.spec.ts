@@ -614,13 +614,12 @@ test('se busca una orden y su línea de tiempo recibe un evento en vivo', async 
   let events = [CREATED];
   await serveOrders(page, () => [PENDING]);
   await serveTimeline(page, () => events);
-  let notify: () => void = () => undefined;
+  let notify: (() => void) | null = null;
   await page.routeWebSocket('ws://localhost:8001/ws', (socket) => {
     socket.onMessage((data) => {
-      const message = JSON.parse(String(data)) as { type: string; id?: string; channel?: string };
-      if (message.type !== 'subscribe') return;
-      socket.send(JSON.stringify({ type: 'subscribed', id: message.id }));
-      if (message.channel !== 'order') return;
+      const message = JSON.parse(String(data)) as { type: string; channel?: string };
+      if (message.type !== 'subscribe' || message.channel !== 'order') return;
+      // Sin confirmarla: así lo único que hace releer es el evento.
       notify = () => {
         const order_id = PENDING.order_id;
         socket.send(
@@ -650,7 +649,8 @@ test('se busca una orden y su línea de tiempo recibe un evento en vivo', async 
   await expect(items.first().locator('pre')).toContainText(CREATED.event_id);
 
   events = [CREATED, PAID];
-  notify();
+  await expect.poll(() => notify).not.toBeNull();
+  (notify as (() => void) | null)?.();
   await expect(items).toHaveCount(2);
   await expect(items.last()).toContainText('Pago aprobado');
   await expect(items.last()).toContainText('1 min después');

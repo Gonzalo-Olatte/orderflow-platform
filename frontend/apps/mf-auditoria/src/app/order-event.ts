@@ -60,7 +60,7 @@ const KINDS: Readonly<Record<string, EventKind>> = {
     tone: 'ok',
     needs: ['retract_until'],
     say: ({ retract_until }, store) =>
-      `El cliente puede retractarse hasta el ${store.lastDay(retract_until)}, 23:59.`,
+      `Plazo de retracto: hasta el ${store.lastDay(retract_until)}, 23:59.`,
   },
   OrderRetracted: {
     label: 'Retracto aceptado',

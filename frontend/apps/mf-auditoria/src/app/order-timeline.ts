@@ -1,4 +1,13 @@
-import { Component, computed, DestroyRef, inject, input, OnInit, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  DestroyRef,
+  ElementRef,
+  inject,
+  input,
+  OnInit,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import {
@@ -24,6 +33,7 @@ import { elapsed, eventView } from './order-event';
  */
 @Component({
   selector: 'of-order-timeline',
+  host: { tabindex: '-1' },
   imports: [Badge, Icon, ProductPhoto, RouterLink, StateMessage],
   templateUrl: './order-timeline.html',
   styleUrl: './order-timeline.css',
@@ -34,6 +44,7 @@ export class OrderTimeline implements OnInit {
   private readonly live = inject(Live);
   private readonly permissions = inject(Permissions);
   private readonly destroyed = inject(DestroyRef);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly reads = new Subject<void>();
   private readonly follows = new Subject<void>();
   protected readonly products = inject(Products);
@@ -138,8 +149,14 @@ export class OrderTimeline implements OnInit {
     this.start();
   }
 
-  /** Lee la línea de tiempo y sigue sus cambios; "Reintentar" hace lo mismo. */
-  protected start(): void {
+  /** "Reintentar". El botón desaparece al pulsarlo: el foco queda en la vista y no vuelve al inicio. */
+  protected retry(): void {
+    this.host.nativeElement.focus({ preventScroll: true });
+    this.start();
+  }
+
+  /** Lee la línea de tiempo y sigue sus cambios. */
+  private start(): void {
     this.error.set(null);
     this.liveStopped.set(false);
     this.reads.next();

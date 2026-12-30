@@ -54,7 +54,7 @@ it.each<[string, object, string, string]>([
     // La medianoche que cierra el 9 de enero en Chile.
     { retract_until: '2027-01-10T03:00:00Z' },
     'Entregada',
-    'El cliente puede retractarse hasta el 09-01-2027, 23:59.',
+    'Plazo de retracto: hasta el 09-01-2027, 23:59.',
   ],
   ['OrderRetracted', {}, 'Retracto aceptado', 'El cliente debe devolver el producto.'],
   [

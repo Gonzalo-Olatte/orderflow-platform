@@ -4,7 +4,7 @@
     [message]="failure"
     [image]="image()"
     actionLabel="Reintentar"
-    (action)="start()"
+    (action)="retry()"
   />
 } @else {
   <div class="page">
@@ -12,12 +12,12 @@
     @if (failure(); as failure) {
       <div class="notice bad" role="alert">
         <span>No pudimos actualizar la línea de tiempo: puede faltar lo último. {{ failure }}</span>
-        <button type="button" (click)="start()">Reintentar</button>
+        <button type="button" (click)="retry()">Reintentar</button>
       </div>
     } @else if (events() !== null && liveStopped()) {
       <div class="notice warn" role="status">
         <span>Los eventos nuevos de esta orden no llegan en vivo.</span>
-        <button type="button" (click)="start()">Volver a conectar</button>
+        <button type="button" (click)="retry()">Volver a conectar</button>
       </div>
     }
     <div class="columns">

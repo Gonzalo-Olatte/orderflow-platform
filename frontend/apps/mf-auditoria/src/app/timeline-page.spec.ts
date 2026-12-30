@@ -55,6 +55,10 @@ const PAID = event('e2', 'OrderPaid', '2026-12-30T15:05:07Z', {
 });
 const FROZEN = event('e3', 'OrderFrozen', '2026-12-30T15:05:07Z', {});
 
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
 async function setup(url: string, without: readonly Permission[] = []) {
   const channels: Subject<EventUpdate>[] = [];
   const follow = vi.fn((_id: string) => {
@@ -83,6 +87,7 @@ async function setup(url: string, without: readonly Permission[] = []) {
   const http = TestBed.inject(HttpTestingController);
   const harness = await RouterTestingHarness.create(url);
   const element = harness.fixture.nativeElement as HTMLElement;
+  document.body.append(element);
 
   const settle = async () => {
     await harness.fixture.whenStable();
@@ -120,6 +125,7 @@ async function setup(url: string, without: readonly Permission[] = []) {
     click: async (label: string) => {
       const target = [...element.querySelectorAll('button')].find((one) => text(one) === label);
       if (!target) throw new Error(`No hay un botón "${label}"`);
+      target.focus();
       target.click();
       await settle();
     },
@@ -182,7 +188,7 @@ describe('línea de tiempo de una orden', () => {
     expect(page.texts('.arrived h2')).toEqual(['Pago aprobado']);
   });
 
-  it('dos avisos seguidos dejan solo la última lectura', async () => {
+  it('un aviso durante una lectura la reemplaza', async () => {
     const page = await setup(PAGE);
     const first = page.take(TIMELINE);
     await page.live({ type: 'reload' });
@@ -235,6 +241,7 @@ describe('línea de tiempo de una orden', () => {
 
     await page.click('Reintentar');
     expect(page.follow).toHaveBeenCalledTimes(2);
+    expect(document.activeElement?.localName).toBe('of-order-timeline');
     await page.reply(TIMELINE, { events: [CREATED] });
     expect(page.texts('li')).toHaveLength(1);
   });

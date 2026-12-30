@@ -618,20 +618,21 @@ Las dos rutas, con "Ver detalle", piden `orders:read_timeline`.
     detalle" despliega el JSON completo, con `event_id` y `correlation_id`.
 - Nombres y frases:
 
-  | Evento                | Nombre                 | Frase                                                                          |
-  | --------------------- | ---------------------- | ------------------------------------------------------------------------------ |
-  | `OrderCreated`        | "Orden creada"         | "Unidades apartadas: 1 × Botas, 2 × Tazón. Total: $20.000."                    |
-  | `OrderPaid`           | "Pago aprobado"        | "La pasarela confirmó $20.000. Pago {referencia}."                             |
-  | `OrderDispatched`     | "Despachada"           | "Salió de la bodega con {courier}, seguimiento {número}."                      |
-  | `OrderDelivered`      | "Entregada"            | "El cliente puede retractarse hasta el 09-01-2027, 23:59."                     |
-  | `OrderRetracted`      | "Retracto aceptado"    | "El cliente debe devolver el producto."                                        |
-  | `OrderDeliveryFailed` | "No se pudo entregar"  | El motivo (§5.5)                                                               |
-  | `OrderReturned`       | "Devolución recibida"  | "3 unidades volvieron al stock: 1 × Botas, 2 × Tazón."                         |
-  | `OrderCancelled`      | "Cancelada"            | El motivo (§5.5) y las unidades que volvieron al stock                         |
+  | Evento                | Nombre                 | Frase                                                                           |
+  | --------------------- | ---------------------- | ------------------------------------------------------------------------------- |
+  | `OrderCreated`        | "Orden creada"         | "Unidades apartadas: 1 × Botas, 2 × Tazón. Total: $20.000."                     |
+  | `OrderPaid`           | "Pago aprobado"        | "La pasarela confirmó $20.000. Pago {referencia}."                              |
+  | `OrderDispatched`     | "Despachada"           | "Salió de la bodega con {courier}, seguimiento {número}."                       |
+  | `OrderDelivered`      | "Entregada"            | "Plazo de retracto: hasta el 09-01-2027, 23:59."                                |
+  | `OrderRetracted`      | "Retracto aceptado"    | "El cliente debe devolver el producto."                                         |
+  | `OrderDeliveryFailed` | "No se pudo entregar"  | El motivo (§5.5)                                                                |
+  | `OrderReturned`       | "Devolución recibida"  | "3 unidades volvieron al stock: 1 × Botas, 2 × Tazón."                          |
+  | `OrderCancelled`      | "Cancelada"            | El motivo (§5.5) y las unidades que volvieron al stock                          |
   | `RefundRequested`     | "Reembolso solicitado" | "Hay que devolver $20.000. Motivo: …" (retracto, entrega fallida o cancelación) |
 
   Un tipo que el panel no conoce se muestra con su `event_type` como nombre, y un evento al que le falta un
   dato, sin frase: el JSON siempre está.
+
 - **Resumen de la orden** al lado: fotos, total, estado, tiempo entre el primer y el último evento y "Ver la
   orden". Sale de orders-inventory: si no responde, no se muestra y la línea de tiempo se ve igual, con el
   SKU en lugar del nombre.
