@@ -1,9 +1,12 @@
-"""Rutas de las órdenes: crear (con ``Idempotency-Key``), consultar, cancelar y su ciclo de
+"""Rutas de las órdenes: crear (con ``Idempotency-Key``), listar, consultar, cancelar y su ciclo de
 vida (pago, despacho, entrega, entrega fallida, retracto y devolución)."""
 
-from fastapi import APIRouter, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Response, status
 
 from orders_inventory.application.use_cases import orders
+from orders_inventory.domain.order import OrderStatus
 from orders_inventory.infrastructure.api.dependencies import CurrentTenant, Gateway, Uow
 from orders_inventory.infrastructure.api.errors import (
     GATEWAY_UNAVAILABLE,
@@ -18,12 +21,15 @@ from orders_inventory.infrastructure.api.schemas import (
     DispatchIn,
     OrderIn,
     OrderOut,
+    OrderPageOut,
     PaymentIn,
     PaymentOut,
     PaymentTransactionOut,
 )
 
 router = APIRouter(prefix="/orders", tags=["órdenes"])
+
+MAX_PAGE_SIZE = 100
 
 
 @router.post(
@@ -64,6 +70,35 @@ def create_order(
         items=[orders.OrderItem(sku=item.sku, quantity=item.quantity) for item in body.items],
     )
     return answered(orders.create_order(uow, command, tenant.policies.order_policy), response)
+
+
+@router.get("", response_model=OrderPageOut, responses=error_responses(422))
+def list_orders(
+    uow: Uow,
+    statuses: Annotated[
+        list[OrderStatus],
+        Query(
+            alias="status",
+            default_factory=list,
+            description="Solo las órdenes en este estado; se repite para pedir varios "
+            "(`status=DELIVERED&status=RETURNED`). Sin él, todas",
+        ),
+    ],
+    after: Annotated[
+        str | None,
+        Query(description="`next_after` de la página anterior: el id de su última orden"),
+    ] = None,
+    limit: Annotated[
+        int, Query(ge=1, le=MAX_PAGE_SIZE, description="Órdenes por página")
+    ] = orders.DEFAULT_PAGE_SIZE,
+) -> orders.OrderPage:
+    """Las órdenes de la más nueva a la más antigua, por páginas.
+
+    Una orden nueva aparece al volver a pedir la primera página: no hace que se repitan ni se
+    salten las que ya estaban. Con un filtro, una orden que cambia de estado entre dos páginas
+    entra o sale de la lista. 422 si `after` no es una orden.
+    """
+    return orders.list_orders(uow, orders.ListOrders(statuses=statuses, after=after, limit=limit))
 
 
 @router.get("/{order_id}", response_model=OrderOut, responses=error_responses(404, 422))

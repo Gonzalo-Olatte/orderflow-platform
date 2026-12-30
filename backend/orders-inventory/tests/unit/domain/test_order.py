@@ -272,7 +272,7 @@ class TestOrderCreation:
 
     def test_requires_lines(self):
         with raises_exactly(InvalidOrderError, "La orden debe tener al menos una línea"):
-            Order(OrderId.new(), [], pay_until=PAY_UNTIL)
+            Order(OrderId.new(), [], created_at=NOW, pay_until=PAY_UNTIL)
 
     def test_rejects_repeated_sku(self):
         with raises_exactly(
@@ -287,7 +287,9 @@ class TestOrderCreation:
             new_order(order_line("AAA-1", currency="USD"), order_line("BBB-2", currency="EUR"))
 
     def test_accepts_any_iterable_of_lines(self):
-        order = Order(OrderId.new(), (item for item in [order_line()]), pay_until=PAY_UNTIL)
+        order = Order(
+            OrderId.new(), (item for item in [order_line()]), created_at=NOW, pay_until=PAY_UNTIL
+        )
         assert len(order.lines) == 1
 
     def test_accepts_lines_up_to_the_platform_limit(self):
@@ -304,12 +306,13 @@ class TestOrderRehydration:
     def test_a_saved_order_over_the_limit_can_still_be_read(self):
         """Bajar el tope no puede dejar ilegibles las órdenes guardadas antes."""
         lines = [order_line(f"SKU-{n}") for n in range(151)]
-        assert len(Order(ORDER_ID, lines, pay_until=PAY_UNTIL).lines) == 151
+        assert len(Order(ORDER_ID, lines, created_at=NOW, pay_until=PAY_UNTIL).lines) == 151
 
     def test_rebuilds_every_field_without_events(self):
         order = Order(
             ORDER_ID,
             [order_line()],
+            created_at=NOW,
             pay_until=PAY_UNTIL,
             status=OrderStatus.RETURNED,
             payment_ref=PAYMENT_REF,
@@ -327,7 +330,9 @@ class TestOrderRehydration:
 
     def test_rebuilds_an_order_with_its_payment_in_progress(self):
         """Si se perdiera al leerla, la orden se podría cancelar mientras se cobra."""
-        order = Order(ORDER_ID, [order_line()], pay_until=PAY_UNTIL, payment_token=TOKEN)
+        order = Order(
+            ORDER_ID, [order_line()], created_at=NOW, pay_until=PAY_UNTIL, payment_token=TOKEN
+        )
         assert order.payment_token == TOKEN
         with raises_exactly(PaymentInProgressError, IN_PROGRESS):
             order.cancel(CancelReason.CUSTOMER)
@@ -336,6 +341,7 @@ class TestOrderRehydration:
         order = Order(
             ORDER_ID,
             [order_line()],
+            created_at=NOW,
             pay_until=PAY_UNTIL,
             status=OrderStatus.CANCELLED,
             cancel_reason=CancelReason.STORE,
@@ -370,7 +376,7 @@ class TestOrderRehydration:
     def test_requires_the_data_of_its_status(self, status, missing):
         message = f"La orden {ORDER_ID} en estado {status} requiere {missing}"
         with raises_exactly(InvalidOrderError, message):
-            Order(ORDER_ID, [order_line()], pay_until=PAY_UNTIL, status=status)
+            Order(ORDER_ID, [order_line()], created_at=NOW, pay_until=PAY_UNTIL, status=status)
 
     def test_delivered_order_needs_only_the_retract_deadline_when_the_rest_is_there(self):
         message = f"La orden {ORDER_ID} en estado DELIVERED requiere el plazo de retracto"
@@ -378,6 +384,7 @@ class TestOrderRehydration:
             Order(
                 ORDER_ID,
                 [order_line()],
+                created_at=NOW,
                 pay_until=PAY_UNTIL,
                 status=OrderStatus.DELIVERED,
                 payment_ref=PAYMENT_REF,
@@ -388,6 +395,7 @@ class TestOrderRehydration:
         order = Order(
             ORDER_ID,
             [order_line()],
+            created_at=NOW,
             pay_until=PAY_UNTIL,
             status=OrderStatus.RETURNED,
             payment_ref=PAYMENT_REF,
@@ -416,6 +424,7 @@ class TestOrderRehydration:
             Order(
                 ORDER_ID,
                 [order_line()],
+                created_at=NOW,
                 pay_until=PAY_UNTIL,
                 status=status,
                 payment_ref=PAYMENT_REF,
@@ -424,13 +433,28 @@ class TestOrderRehydration:
                 delivery_failure_reason=DeliveryFailureReason.LOST,
             )
 
+    def test_an_order_keeps_when_it_was_created(self):
+        order = new_order()
+        order.cancel(CancelReason.CUSTOMER)
+        assert order.created_at == NOW
+
+    def test_rejects_a_naive_creation_date(self):
+        with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
+            Order(OrderId.new(), [order_line()], created_at=NAIVE, pay_until=PAY_UNTIL)
+
     def test_rejects_a_naive_payment_deadline(self):
         with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
-            Order(OrderId.new(), [order_line()], pay_until=NAIVE)
+            Order(OrderId.new(), [order_line()], created_at=NOW, pay_until=NAIVE)
 
     def test_rejects_a_naive_retract_deadline(self):
         with raises_exactly(InvalidOrderError, NAIVE_MESSAGE):
-            Order(OrderId.new(), [order_line()], pay_until=PAY_UNTIL, retract_until=NAIVE)
+            Order(
+                OrderId.new(),
+                [order_line()],
+                created_at=NOW,
+                pay_until=PAY_UNTIL,
+                retract_until=NAIVE,
+            )
 
 
 class TestHoldsStock:
@@ -797,6 +821,7 @@ class TestRetract:
         order = Order(
             ORDER_ID,
             [order_line()],
+            created_at=NOW,
             pay_until=PAY_UNTIL,
             status=OrderStatus.DELIVERED,
             payment_ref="WP-0009",
@@ -1010,8 +1035,8 @@ class TestTransitionMatrix:
 class TestOrderIdentity:
     def test_equal_by_id(self):
         order_id = OrderId.new()
-        a = Order(order_id, [order_line("AAA-1")], pay_until=PAY_UNTIL)
-        b = Order(order_id, [order_line("BBB-2")], pay_until=PAY_UNTIL)
+        a = Order(order_id, [order_line("AAA-1")], created_at=NOW, pay_until=PAY_UNTIL)
+        b = Order(order_id, [order_line("BBB-2")], created_at=NOW, pay_until=PAY_UNTIL)
         assert a == b
         assert hash(a) == hash(b)
         assert a != new_order()

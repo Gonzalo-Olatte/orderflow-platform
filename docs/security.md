@@ -74,7 +74,7 @@ obtiene en local con esa semilla.
 
 | Categoría | Estado | Prueba o motivo |
 |-----------|--------|-----------------|
-| API1 Autorización a nivel de objeto | Pendiente | Aún no hay usuarios ni sesión: quien conoce un id accede a él. [Tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
+| API1 Autorización a nivel de objeto | Pendiente | Aún no hay usuarios ni sesión: `GET /orders` lista las órdenes de todos y quien conoce un id accede a él. [Tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
 | API2 Autenticación | Pendiente | [Tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
 | API3 Autorización a nivel de propiedad | Cubierta en la entrada | Un campo no admitido da 422: [`test_unknown_fields_are_rejected_by_name`](../backend/orders-inventory/tests/unit/infrastructure/api/test_request_limits.py), [`test_price_and_quantity_cannot_be_altered`](../e2e/tests/security/test_business_abuse.py). Quién puede ver cada campo depende de la [tarea de acceso](https://app.clickup.com/t/1dffe4jf9pr). |
 | API4 Consumo de recursos sin límite | Parcial | Topes de cuerpo, líneas, página y mensaje: [`test_resource_limits.py`](../e2e/tests/security/test_resource_limits.py). En el backlog: [límites por cliente](https://app.clickup.com/t/1dffe4jfc2t) y [paginación de productos](https://app.clickup.com/t/1dffe4jfc2v). |

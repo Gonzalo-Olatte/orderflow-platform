@@ -467,9 +467,10 @@ se mantiene.
   copiar), fecha de creación, estado (insignia de color, §5.5), total y una columna "Plazo o motivo":
   "Pagar antes de" en Pendiente de pago, courier y seguimiento en En despacho, "Retracto hasta" en
   Entregada y el motivo en Cancelada.
-- Filtro por estado y paginación de 20.
-- **Dependencia pendiente:** orders-inventory todavía no expone `GET /orders`. Hace falta una lista
-  paginada con filtro por estado antes de construir esta pantalla (derivado a planificación).
+- Filtro por uno o varios estados y páginas de 20, con `GET /orders?status=…&after=…`. Cada página trae
+  en `next_after` el `after` de la siguiente, o `null` si no hay más. Las páginas no llevan número: para
+  volver atrás, el panel recuerda los `after` que ya usó.
+- Una orden nueva aparece al volver a pedir la primera página y no mueve las demás.
 - **Vacío:** "Aún no hay órdenes" con `images.empty_orders` y botón "Crear orden".
 
 ### 5.4 Órdenes: creación (`/ordenes/nueva`)
@@ -704,11 +705,10 @@ Ningún mensaje muestra trazas, nombres de hosts ni el JSON crudo de la respuest
 
 ## 10. Pendientes
 
-| Pendiente                                                                                                                | Dónde se resuelve        |
-| ------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
-| `GET /orders` con paginación y filtro por estado                                                                         | Derivado a planificación |
-| Protocolo `/ws`, reanudación y avisos del carrito                                                                        | 3.8 y 3.9                |
-| Resolución del tenant actual                                                                                             | 4.11                     |
-| Exigir los permisos de [`docs/roles-and-permissions.md`](roles-and-permissions.md) y mostrar a cada persona solo lo suyo | Con la 4.11              |
-| Tienda para clientes con el tenant por dominio y selector de tenant para el administrador de plataforma                  | Va a planificación       |
-| Avisar cuando el color de la tienda sea poco legible                                                                     | 4.12                     |
+| Pendiente                                                                                                                | Dónde se resuelve  |
+| ------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| Protocolo `/ws`, reanudación y avisos del carrito                                                                        | 3.8 y 3.9          |
+| Resolución del tenant actual                                                                                             | 4.11               |
+| Exigir los permisos de [`docs/roles-and-permissions.md`](roles-and-permissions.md) y mostrar a cada persona solo lo suyo | Con la 4.11        |
+| Tienda para clientes con el tenant por dominio y selector de tenant para el administrador de plataforma                  | Va a planificación |
+| Avisar cuando el color de la tienda sea poco legible                                                                     | 4.12               |

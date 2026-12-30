@@ -122,6 +122,7 @@ def order_values(order: Order) -> AggregateValues:
             "id": order.id.value,
             "status": order.status.value,
             "currency": order.currency,
+            "created_at": order.created_at,
             "pay_until": order.pay_until,
             "payment_token": order.payment_token,
             "payment_ref": order.payment_ref,
@@ -159,6 +160,7 @@ def order_from_rows(row: Row, lines: Sequence[Row]) -> Order:
             )
             for line in lines
         ],
+        created_at=row["created_at"],
         pay_until=row["pay_until"],
         status=OrderStatus(row["status"]),
         payment_token=row["payment_token"],

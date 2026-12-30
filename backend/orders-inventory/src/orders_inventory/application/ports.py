@@ -21,7 +21,7 @@ La pasarela de pago (``PaymentGateway``) es un puerto aparte: se consulta fuera 
 trabajo, así una llamada de red lenta no mantiene bloqueos en la base.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -31,7 +31,7 @@ from typing import Any, Protocol, Self
 
 from orders_inventory.domain.cart import Cart, CartId
 from orders_inventory.domain.errors import DomainError
-from orders_inventory.domain.order import Order, OrderId
+from orders_inventory.domain.order import Order, OrderId, OrderStatus
 from orders_inventory.domain.product import Product
 from orders_inventory.domain.tenant import Tenant
 from orders_inventory.domain.value_objects import Money, Sku
@@ -94,6 +94,18 @@ class OrderRepository(Protocol):
         transacción tiene bloqueada se salta (``SELECT ... FOR UPDATE SKIP LOCKED``): dos
         procesos que vencen órdenes a la vez se reparten el trabajo sin esperarse ni tomar la
         misma orden.
+        """
+        ...
+
+    def newest_first(
+        self, statuses: Collection[OrderStatus], after: Order | None, limit: int
+    ) -> Sequence[Order]:
+        """Hasta ``limit`` órdenes, de la más nueva a la más antigua, sin bloquear.
+
+        Solo las que están en alguno de ``statuses``; vacío las incluye todas. ``after`` es la
+        última orden de la página anterior: siguen las creadas antes que ella y, con la misma
+        fecha, las de id menor. Esa posición no cambia aunque se creen órdenes o ``after`` pase a
+        otro estado.
         """
         ...
 

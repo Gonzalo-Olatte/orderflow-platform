@@ -7,7 +7,8 @@ outbox en memoria con el mismo formato que la tabla ``outbox``.
 
 import copy
 import json
-from collections.abc import Callable, Hashable, Iterable, Sequence
+import uuid
+from collections.abc import Callable, Collection, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -165,6 +166,23 @@ class InMemoryOrderRepository(_InMemoryRepository[OrderId, Order]):
                 self.tracker.loaded(stored.id, partial(copy.deepcopy, stored), locked=True)
             )
         return locked
+
+    def newest_first(
+        self, statuses: Collection[OrderStatus], after: Order | None, limit: int
+    ) -> Sequence[Order]:
+        def position(order: Order) -> tuple[datetime, uuid.UUID]:
+            return order.created_at, order.id.value
+
+        found = [
+            order
+            for order in self._stored.values()
+            if (not statuses or order.status in statuses)
+            and (after is None or position(order) < position(after))
+        ]
+        return [
+            self.tracker.loaded(stored.id, partial(copy.deepcopy, stored), locked=False)
+            for stored in sorted(found, key=position, reverse=True)[:limit]
+        ]
 
 
 class InMemoryCartRepository(_InMemoryRepository[CartId, Cart]):

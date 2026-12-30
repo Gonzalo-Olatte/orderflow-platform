@@ -210,7 +210,7 @@ class TestOrderEvents:
 
     def test_rehydrating_an_order_records_nothing(self):
         line = OrderLine(TSHIRT, Quantity(1), Money.of("1", "USD"))
-        assert Order(OrderId.new(), [line], pay_until=NOW).pull_events() == []
+        assert Order(OrderId.new(), [line], created_at=NOW, pay_until=NOW).pull_events() == []
 
     def test_cancel_records_order_cancelled_with_released_lines(self):
         products = {TSHIRT: tshirt(), MUG: mug()}

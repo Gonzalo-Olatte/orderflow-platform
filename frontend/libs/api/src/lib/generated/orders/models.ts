@@ -13,6 +13,8 @@ export type { OrderIn } from './models/order-in';
 export type { OrderItemIn } from './models/order-item-in';
 export type { OrderLineOut } from './models/order-line-out';
 export type { OrderOut } from './models/order-out';
+export type { OrderPageOut } from './models/order-page-out';
+export type { OrderStatus } from './models/order-status';
 export type { PaymentIn } from './models/payment-in';
 export type { PaymentOut } from './models/payment-out';
 export type { PaymentTransactionOut } from './models/payment-transaction-out';

@@ -11,6 +11,8 @@ export type { AdjustStock$Params as AdjustStock$Params } from './fn/orders/adjus
 export { adjustStock as adjustStock } from './fn/orders/adjust-stock';
 export type { ChangePrice$Params as ChangePrice$Params } from './fn/orders/change-price';
 export { changePrice as changePrice } from './fn/orders/change-price';
+export type { ListOrders$Params as ListOrders$Params } from './fn/orders/list-orders';
+export { listOrders as listOrders } from './fn/orders/list-orders';
 export type { CreateOrder$Params as CreateOrder$Params } from './fn/orders/create-order';
 export { createOrder as createOrder } from './fn/orders/create-order';
 export type { GetOrder$Params as GetOrder$Params } from './fn/orders/get-order';

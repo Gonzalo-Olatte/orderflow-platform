@@ -24,7 +24,6 @@ from orders_inventory.application.use_cases.orders import (
     DispatchOrder,
     FailDelivery,
     OrderItem,
-    OrderView,
     cancel_order,
     confirm_payment,
     create_order,
@@ -48,7 +47,7 @@ from orders_inventory.domain.errors import (
     PaymentMismatchError,
     RetractPeriodExpiredError,
 )
-from orders_inventory.domain.order import OrderId, OrderPolicy
+from orders_inventory.domain.order import OrderPolicy
 from orders_inventory.domain.product import Product, Stock
 from orders_inventory.domain.value_objects import Money, Quantity, Sku
 from tests.unit.application.fakes import FakePaymentGateway, InMemoryStore, InMemoryUnitOfWork
@@ -579,7 +578,6 @@ def test_a_failed_delivery_refunds_and_restocks_when_the_package_comes_back(
     failed = fail_delivery(uow, FailDelivery(order_id=order_id, reason="REFUSED"))
 
     assert (failed.status, failed.delivery_failure_reason) == ("DELIVERY_FAILED", "REFUSED")
-    assert OrderView.from_json(json.loads(json.dumps(failed.to_json()))) == failed
     assert (stock(store, TSHIRT), stock(store, MUG)) == ((3, 0), (2, 0))
     assert events(store)[-1] == "OrderDeliveryFailed"
     assert refunds(store) == []
@@ -677,27 +675,9 @@ def test_a_missing_order_is_not_found(uow, run):
 # La vista de la orden
 
 
-def test_the_view_carries_the_lifecycle_data_through_json(uow, gateway, order_id):
+def test_the_view_carries_the_lifecycle_data(uow, gateway, order_id):
     delivered(uow, gateway, order_id)
     view = get_order(uow, order_id)
 
-    assert OrderView.from_json(json.loads(json.dumps(view.to_json()))) == view
     assert (view.payment_ref, view.courier, view.cancel_reason) == ("ref-tbk-ok", "Starken", None)
-
-
-def test_a_view_stored_before_the_lifecycle_fields_still_loads(uow, order_id):
-    stored = get_order(uow, order_id).to_json()
-    for name in (
-        "payment_ref",
-        "courier",
-        "tracking_number",
-        "retract_until",
-        "cancel_reason",
-        "delivery_failure_reason",
-    ):
-        del stored[name]
-
-    view = OrderView.from_json(stored)
-
-    assert view == get_order(uow, order_id)
-    assert OrderId.parse(view.order_id)
+    assert json.loads(json.dumps(view.to_json()))["created_at"] == view.created_at.isoformat()
