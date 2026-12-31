@@ -126,6 +126,19 @@
               [priceChanged]="data.changed('price', item.sku)"
               (opened)="open(item.sku)"
             >
+              @if (permissions.can('carts:use_own')) {
+                <button
+                  type="button"
+                  class="primary"
+                  [disabled]="item.available === 0"
+                  [attr.aria-label]="
+                    item.available === 0 ? null : 'Agregar ' + item.name + ' al carrito'
+                  "
+                  (click)="add(item.sku)"
+                >
+                  {{ item.available === 0 ? 'Sin stock' : 'Agregar' }}
+                </button>
+              }
               @if (permissions.can('stock:adjust')) {
                 <button type="button" class="adjust" (click)="adjust(item.sku)">
                   Ajustar stock
@@ -144,14 +157,18 @@
 <p class="visually-hidden" aria-live="polite">
   {{ all().length === 0 ? data.failure() : data.announcement() }}
 </p>
-<!-- La ficha va antes que el ajuste: al pasar de una al otro se cierra primero y devuelve el foco a su tarjeta. -->
+<!-- La ficha va antes que el ajuste: al pasar de una a otro se cierra primero y devuelve el foco a su tarjeta. -->
 @if (opened(); as item) {
   <of-product-sheet
     [item]="item"
     [hasDetails]="data.details() !== null"
+    (add)="add(item.sku)"
     (adjust)="adjust(item.sku)"
     (closed)="open(null)"
   />
+}
+@if (adding(); as item) {
+  <of-add-to-cart [item]="item" (closed)="add(null)" />
 }
 @if (adjusting(); as item) {
   <of-adjust-stock [item]="item" (closed)="adjust(null)" />

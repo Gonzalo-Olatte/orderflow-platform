@@ -76,8 +76,8 @@ para Angular 20 y 21.
   bundles con hash en el nombre se pueden guardar en caché sin límite.
 - Los remotos no se importan entre sí ni se comunican directamente. Lo compartido pasa por
   servicios de las librerías: la marca y la sesión (las provee el shell), la conexión en vivo (una
-  sola por pestaña) y el carrito activo (`CartStore` en `libs/api`: id del carrito
-  y cantidad de productos). El shell lo usa para la insignia del carrito en la barra superior; `mf-catalogo` lo
+  sola por pestaña) y el carrito activo (`CartStore` en `libs/api`: su última lectura, y en el
+  navegador su id con los SKU, cantidades y precios vistos; todas las pestañas comparten el mismo). El shell lo usa para la insignia del carrito en la barra superior; `mf-catalogo` lo
   usa para "Agregar al carrito" y `mf-carrito` para mostrarlo. Así la insignia y el botón de agregar
   funcionan aunque `mf-carrito` esté caído.
 - Navegar de un dominio a otro se hace con rutas (por ejemplo, "Ver auditoría" navega a
@@ -358,7 +358,7 @@ Una tarjeta por producto, ordenadas por SKU. Toda la tarjeta abre la ficha:
 | Estado    | Insignia con color, ícono y texto: "Con stock", "Pocas unidades" (`available` igual o menor al umbral del tenant) o "Sin stock" (`available` es 0) |
 | Stock     | `available` en grande y al lado "libres, N apartadas". `reserved` son órdenes pendientes de pago o pagadas por despachar                           |
 | Atributos | etiquetas `nombre: valor` de audit-catalog (hasta 3; si hay más, 2 y "+N"), sin `categoria`, `marca` ni `descripcion`                              |
-| Acciones  | "Ajustar stock", y "Agregar" cuando exista el carrito (4.9.3)                                                                                      |
+| Acciones  | "Agregar" y "Ajustar stock"; la ficha tiene las mismas                                                                                             |
 
 - **Ficha:** diálogo con la foto grande, `descripcion`, categoría, marca, todos los atributos, lo
   disponible, lo apartado y lo que hay en bodega.
@@ -406,8 +406,12 @@ se mantiene.
 - **Foco:** si una tarjeta cambia de lugar, lo conserva; si el control que lo tenía desaparece (un aviso
   resuelto, una tarjeta que ya no pasa el filtro), pasa al título de la vista.
 - **Vacío:** "Todavía no hay productos en el catálogo" con `images.empty_catalog`.
-- **Agregar al carrito** (4.9.3): botón en cada tarjeta; al pulsarlo pide la cantidad (1 por defecto, hasta
-  `available`). Deshabilitado si `available` es 0 ("Sin stock").
+- **Agregar al carrito:** botón en cada tarjeta y en la ficha; al pulsarlo pide la cantidad (1 por defecto,
+  hasta `available` menos lo que ya está en el carrito). Deshabilitado si `available` es 0 ("Sin stock").
+  Si no hay un carrito que sirva, lo crea. Si el guardado venció, arma otro con lo que tenía más lo agregado
+  y lo avisa: "Tu carrito había vencido: lo armamos de nuevo con los precios de hoy". Con una compra del
+  carrito sin resultado no agrega nada y lo explica. Si se pierde la respuesta, relee el carrito para saber
+  si se agregó, y si tampoco puede leerlo lo dice: repetir a ciegas sumaría dos veces.
 
 ### 5.2 Carrito (`/carrito`)
 
@@ -421,7 +425,9 @@ se mantiene.
   ("Tu carrito vence en 1 h 42 min"), contada en el navegador desde `seconds_left` (lo calcula el
   servidor en cada respuesta del carrito) con el reloj monótono `performance.now()`, nunca con la
   hora del equipo. Se retoma con cada respuesta de la API, al recargar y al volver a la pestaña
-  (`visibilitychange`), releyendo el carrito. Bajo 10 minutos la cuenta pasa a `warning`.
+  (`visibilitychange`), releyendo el carrito. Bajo 10 minutos aparece el aviso `warning`
+  "Tu carrito está por vencer", que se repite bajo 1 minuto. Al llegar a 0 relee el carrito cada 5 s: que
+  venció lo dice el servidor.
 - **Cambio de precio** (`price_change` del ítem): aviso sobre el producto con el precio anterior y el
   nuevo, con estos textos exactos:
   - Subida: _"El precio de Polera subió de $10.000 a $12.000 desde que la agregaste. Acéptalo para
@@ -429,9 +435,10 @@ se mantiene.
     (`POST /carts/{id}/items/{sku}/price-acceptance`).
   - Bajada: _"¡Buenas noticias! El precio de Polera bajó de $12.000 a $10.000."_ y botón "Aplicar
     precio nuevo" (mismo endpoint: la API exige aceptar también las bajadas antes de comprar).
-  - Los dos botones envían el precio nuevo que muestra ese aviso, venga de `current_price` o de
-    `price_changed`: `{"price": "12000"}` en la subida y `{"price": "10000"}` en la bajada.
-    Nunca se relee el precio al hacer clic: se enviaría uno que el cliente no vio.
+  - Los dos botones envían el precio nuevo que muestra ese aviso, que es el `current_price` leído o el del
+    último 409: `{"price": "12000"}` en la subida y `{"price": "10000"}` en la bajada.
+    Nunca se relee el precio al hacer clic: se enviaría uno que el cliente no vio. Por lo mismo, el
+    botón espera 1 s desde que el aviso aparece o cambia de precio.
   - **409 `CartPriceChangedError` al aceptar:** el precio volvió a cambiar y el carrito sigue igual. El
     aviso pasa a mostrar `changes[0].current_price`, con el texto y el botón que correspondan frente a
     `unit_price`, y aparece el toast "El precio volvió a cambiar. Revísalo antes de aceptarlo". El
@@ -442,7 +449,8 @@ se mantiene.
     sigue hasta usar el botón.
   - `price_change` solo vale `UP`, `DOWN` o `null`: un producto nunca cambia de moneda.
 - **Comprar** queda deshabilitado mientras `price_changes` sea `true`, con el texto de ayuda "Acepta
-  los precios nuevos para continuar". El botón es `of-buy-button` (§7.1).
+  los precios nuevos para continuar", y mientras haya un cambio del carrito sin terminar, aunque se haya
+  pedido desde el catálogo: la orden saldría distinta de lo que se ve. El botón es `of-buy-button` (§7.1).
 - **409 al comprar por cambio de precio:** la vista se queda en el carrito, marca los productos de
   `changes` con su aviso y muestra un toast "Algunos precios cambiaron. Revísalos antes de comprar".
 - **410 carrito vencido:** la vista reemplaza el contenido por "Tu carrito venció por inactividad" y
@@ -451,14 +459,19 @@ se mantiene.
   nuevo, con los precios actuales.
 - **Stock insuficiente al comprar (409 `InsufficientStockError`):** la respuesta no trae campos por
   producto, así que el panel vuelve a leer `GET /products/{sku}` de los productos del carrito y marca
-  los que no alcanzan con "Solo queda 1 unidad" o "Solo quedan N unidades" y un botón para ajustar la
+  los que no alcanzan con el mismo aviso de stock y el botón "Usar N", que ajusta la
   cantidad. Si no queda ninguna: "Sin stock: pediste M y no quedan unidades." con el botón "Quitar".
 - **409 `InvalidCartStateError`** (el carrito ya se compró, por ejemplo desde otra pestaña): "Este
-  carrito ya se compró" con enlace a la orden (`order_id` de `GET /carts/{id}`).
+  carrito ya se compró" con enlace a la orden (`order_id` de `GET /carts/{id}`). Se muestra al entrar aunque
+  se haya comprado con la vista cerrada, y deja de mostrarse después de verlo. Si la compra terminó en esta
+  pestaña, el cliente ya conoce el resultado y la vista empieza vacía.
+- **Cambio de vista sin que el cliente haga nada** (venció, se compró en otra pestaña): se anuncia, y si el
+  foco estaba en la vista pasa al título.
 - **En vivo (3.9):** con el carrito abierto, el panel se suscribe al canal `cart` con sus SKU y
   vuelve a enviar la lista al agregar o quitar productos (`unsubscribe` al vaciarlo o comprarlo).
-  `price_changed` muestra el aviso sin recargar y `stock_changed` avisa "Quedan N unidades; pediste
-  M" (o "Queda 1 unidad", o el texto de "Sin stock" si llega a 0) si `available` ya no alcanza para
+  `price_changed` hace releer el carrito, que muestra el aviso sin recargar: un aviso atrasado no puede
+  pisar el precio vigente. `stock_changed` avisa "Solo quedan N unidades; pediste M" (o "Solo queda 1
+  unidad; pediste M", o el texto de "Sin stock" si llega a 0) si `available` ya no alcanza para
   la cantidad del carrito; si alcanza, no muestra nada. También llega cuando otra persona compra o
   libera unidades, y con la compra propia. Por eso, antes de mostrar que no alcanza, el panel relee
   `GET /carts/{id}`: si el carrito ya se compró, muestra "Este carrito ya se compró" con enlace a la

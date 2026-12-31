@@ -108,4 +108,12 @@ describe('Store', () => {
     expect(store.lowStock()).toBe(5);
     expect(logged).toHaveBeenCalledTimes(2);
   });
+
+  it('un plazo de hoy dice solo la hora, con la fecha de Chile y no la del equipo', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-31T01:00:00Z') });
+    const { store } = setup();
+    expect(store.deadline('2026-12-31T02:30:00Z')).toBe('de las 23:30');
+    expect(store.deadline('2026-12-31T03:30:00Z')).toBe('del 31-12-2026, 00:30');
+    vi.useRealTimers();
+  });
 });

@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { OrderOut, provideApi, Store } from '@orderflow/api';
-import { deadline, noteOf, remaining } from './order-view';
+import { noteOf, remaining } from './order-view';
 
 /** 22:00 del 30-12 en Chile; en UTC ya es 31. */
 const NOW = '2026-12-31T01:00:00Z';
@@ -81,10 +81,6 @@ describe('el plazo o el motivo de cada estado', () => {
   ])('%s', (_, change, note) => {
     expect(noteOf({ ...ORDER, ...change }, TestBed.inject(Store))).toBe(note);
   });
-});
-
-it('hoy se decide con la fecha de Chile, no con la del equipo', () => {
-  expect(deadline('2026-12-30T12:00:00Z', TestBed.inject(Store))).toBe('de las 09:00');
 });
 
 it.each([

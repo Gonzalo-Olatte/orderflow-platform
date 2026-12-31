@@ -55,6 +55,12 @@
     @if (permissions.can('carts:use_own')) {
       <a class="tool" routerLink="/carrito" routerLinkActive="active" ariaCurrentWhenActive="page">
         <of-icon name="cart" /><span>Carrito</span>
+        @if (cart.units(); as units) {
+          <b class="count">
+            {{ units
+            }}<span class="visually-hidden">{{ units === 1 ? ' unidad' : ' unidades' }}</span>
+          </b>
+        }
       </a>
     }
   </div>

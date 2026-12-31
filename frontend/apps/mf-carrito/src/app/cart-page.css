@@ -1,0 +1,70 @@
+.problem {
+  margin-bottom: 20px;
+}
+
+/* La zona de los avisos siempre existe: vacía no ocupa lugar. */
+.notices {
+  display: contents;
+}
+
+.lines {
+  display: flex;
+  flex: 2 1 460px;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+section {
+  display: flex;
+  flex: 1 1 300px;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 22px;
+  border: 2px solid var(--line);
+}
+
+section > [role='status']:empty {
+  display: none;
+}
+
+.between > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sum {
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin: 0 -22px;
+  padding: 14px 22px 0;
+}
+
+.sum strong {
+  font-size: 56px;
+}
+
+.help {
+  text-align: center;
+}
+
+@media (width < 600px) {
+  .lines,
+  section {
+    flex-basis: 100%;
+  }
+
+  section {
+    padding: 16px;
+  }
+
+  .sum {
+    margin: 0 -16px;
+    padding: 14px 16px 0;
+  }
+
+  .sum strong {
+    font-size: 44px;
+  }
+}

@@ -89,6 +89,12 @@ export class Store {
     return this.format(instant, { day: '2-digit', month: '2-digit', year: 'numeric' });
   }
 
+  /** Hasta cuándo se puede hacer algo: "de las 18:40", o "del 16-12-2026, 00:10" si no es hoy. */
+  deadline(instant: string): string {
+    const [day, time] = [this.date(instant), this.time(instant)];
+    return day === this.date(new Date().toISOString()) ? `de las ${time}` : `del ${day}, ${time}`;
+  }
+
   /**
    * El último día completo de un plazo: termina en la medianoche que lo cierra, así que se muestra ese día
    * y no el siguiente.

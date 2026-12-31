@@ -19,8 +19,7 @@ import {
   Purchases,
   Store,
 } from '@orderflow/api';
-import { BuyButton, ProductPhoto, STATUSES, statusView, Toasts } from '@orderflow/ui';
-import { deadline } from './order-view';
+import { BuyButton, createdNotice, ProductPhoto, Toasts } from '@orderflow/ui';
 
 /** Cuántos productos muestra el buscador a la vez. */
 const RESULTS = 6;
@@ -123,14 +122,8 @@ export class NewOrderPage {
     this.focus('product-search');
   }
 
-  /** Al reintentar mucho después, la orden ya creada puede estar pagada o cancelada. */
   protected created(order: OrderOut): void {
-    const view = statusView(order);
-    this.toasts.show(
-      view === STATUSES.PENDING_PAYMENT
-        ? `Orden creada. Págala antes ${deadline(order.pay_until, this.store)}`
-        : `La orden ya estaba creada: ${view.label}`,
-    );
+    this.toasts.show(createdNotice(order, this.store));
   }
 
   /** Sin stock suficiente se vuelve a leer, para marcar qué líneas no alcanzan. */

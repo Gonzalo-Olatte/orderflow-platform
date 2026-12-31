@@ -168,7 +168,7 @@ servidor lo reenvía también. Sin `channel`, reenvía solo lo posterior a `even
      `stock_changed` (o `event` de stock en `stock`, sea ajuste, reserva o liberación) y el último
      `price_changed` (o `event` con `ProductPriceChanged` en `stock`). Lo intermedio ya no importa:
      el disponible y el precio vigentes son los del último. El `old_price` de un cambio de precio reenviado es el del último cambio, no el que vio
-     el cliente: el panel compara el precio nuevo con el que tiene su carrito;
+     el cliente: el panel relee su carrito, que trae el que vio y el vigente;
    - de cada orden, todos sus eventos: son su línea de tiempo (una orden tiene a lo sumo unos 8).
 
    Si el último aviso de un SKU no se puede armar (al evento le falta un dato), se reenvía el

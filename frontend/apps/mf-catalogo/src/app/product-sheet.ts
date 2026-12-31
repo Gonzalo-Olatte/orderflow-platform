@@ -51,8 +51,18 @@ import { CatalogItem, LEVELS } from './catalog-item';
           </dl>
           <of-barcode [value]="product.sku" />
           <div class="row">
+            @if (permissions.can('carts:use_own')) {
+              <button
+                type="button"
+                class="primary"
+                [disabled]="product.available === 0"
+                (click)="add.emit()"
+              >
+                {{ product.available === 0 ? 'Sin stock' : 'Agregar al carrito' }}
+              </button>
+            }
             @if (permissions.can('stock:adjust')) {
-              <button type="button" class="primary" (click)="adjust.emit()">Ajustar stock</button>
+              <button type="button" (click)="adjust.emit()">Ajustar stock</button>
             }
             <button type="button" (click)="closed.emit()">Volver</button>
           </div>
@@ -70,6 +80,7 @@ export class ProductSheet {
   readonly item = input.required<CatalogItem>();
   /** Si audit-catalog ya respondió. */
   readonly hasDetails = input.required<boolean>();
+  readonly add = output();
   readonly adjust = output();
   readonly closed = output();
 }

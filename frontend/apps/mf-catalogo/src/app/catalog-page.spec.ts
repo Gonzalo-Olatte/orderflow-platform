@@ -3,6 +3,8 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import {
+  CartOut,
+  CartStore,
   CatalogPage,
   Permission,
   Permissions,
@@ -64,6 +66,7 @@ const DETAILS_PAGE: CatalogPage = {
 let showModal: PropertyDescriptor | undefined;
 
 beforeEach(() => {
+  localStorage.clear();
   // jsdom no implementa showModal.
   showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
   HTMLDialogElement.prototype.showModal = function () {
@@ -789,6 +792,243 @@ describe('permisos', () => {
 
     expect(page.texts('button')).not.toContain('Ajustar stock');
   });
+});
+
+describe('agregar al carrito', () => {
+  const CARTS = 'https://orders.test/carts';
+  const cartOf = (quantity: number, cart_id = 'c-1') =>
+    ({
+      cart_id,
+      items: quantity > 0 ? [{ sku: JACKET.sku, quantity }] : [],
+      order_id: null,
+      seconds_left: 7200,
+    }) as unknown as CartOut;
+  const remember = (quantity: number) => {
+    const items = [{ sku: JACKET.sku, quantity }];
+    localStorage.setItem('orderflow.cart', JSON.stringify({ cart_id: 'c-1', items }));
+  };
+  const toasts = () =>
+    TestBed.inject(Toasts)
+      .visible()
+      .map(({ text }) => text);
+
+  async function open(options?: Options) {
+    const page = await setup(options);
+    const call = async (method: string, url: string) => {
+      // El almacén envía cada petición cuando termina la anterior.
+      const request = await vi.waitFor(() => page.http.expectOne({ method, url }));
+      return {
+        body: request.request.body as unknown,
+        reply: async (body: object, status = 200) => {
+          if (status === 0) request.error(new ProgressEvent('error'));
+          else request.flush(body, { status, statusText: 'Respuesta' });
+          await page.stable();
+        },
+      };
+    };
+    const add = (name: string) =>
+      page.element.querySelector<HTMLElement>(`[aria-label="Agregar ${name} al carrito"]`);
+    return {
+      ...page,
+      call,
+      add,
+      openDialog: async (name = JACKET.name) => {
+        add(name)?.click();
+        await page.stable();
+      },
+      units: (value: string) => page.type('dialog input', value),
+      send: async () => {
+        page.element.querySelector('dialog form')?.dispatchEvent(new Event('submit'));
+        await page.stable();
+      },
+      aria: () => page.element.querySelector('dialog .primary')?.getAttribute('aria-disabled'),
+      problem: () => page.text('#add-problem'),
+      event: page.send,
+    };
+  }
+
+  it('pide la cantidad, arma el carrito y lo confirma', async () => {
+    const page = await open();
+    await page.answer();
+
+    await page.openDialog();
+    expect(page.text('dialog h2')).toBe('Agregar Chaqueta cortaviento al carrito');
+    expect(page.text('#add-note')).toBe('$89.990 cada uno. Quedan 3 disponibles.');
+    await page.units('2');
+    await page.send();
+    expect(page.text('dialog .primary')).toBe('Agregando…');
+    expect(page.element.querySelector<HTMLInputElement>('dialog input')?.readOnly).toBe(true);
+    // Un segundo envío mientras se espera no agrega dos veces.
+    await page.send();
+
+    await (await page.call('POST', CARTS)).reply(cartOf(0), 201);
+    const item = await page.call('POST', `${CARTS}/c-1/items`);
+    expect(item.body).toEqual({ sku: JACKET.sku, quantity: 2 });
+    await item.reply(cartOf(2));
+
+    await vi.waitFor(() => {
+      expect(toasts()).toEqual(['Agregaste 2 × Chaqueta cortaviento al carrito']);
+    });
+    await page.stable();
+    expect(page.element.querySelector('dialog')).toBeNull();
+    page.http.verify();
+  });
+
+  it('desde la ficha también se agrega, y cerrar no envía nada', async () => {
+    const page = await open();
+    await page.answer();
+    await page.click(JACKET.name);
+    await page.click('Agregar al carrito');
+    expect(page.texts('dialog h2')).toEqual(['Agregar Chaqueta cortaviento al carrito']);
+
+    // Escape: el navegador avisa con `close`.
+    page.element.querySelector('dialog')?.dispatchEvent(new Event('close'));
+    await page.stable();
+    expect(page.element.querySelector('dialog')).toBeNull();
+
+    await page.openDialog();
+    await page.click('Volver');
+    expect(page.element.querySelector('dialog')).toBeNull();
+    page.http.verify();
+  });
+
+  it('un producto agotado lo dice y no se puede agregar', async () => {
+    const page = await open();
+    await page.answer();
+    expect(page.button('Sin stock', page.card(PACK.sku)).disabled).toBe(true);
+
+    await page.click(PACK.name);
+    const dialog = page.element.querySelector('dialog') ?? undefined;
+    expect(page.button('Sin stock', dialog).disabled).toBe(true);
+  });
+
+  it('sin permiso para usar un carrito no hay botones para agregar', async () => {
+    const page = await open({ without: ['carts:use_own'] });
+    await page.answer();
+    expect(page.add(JACKET.name)).toBeNull();
+    await page.click(JACKET.name);
+    expect(page.texts('button')).not.toContain('Agregar al carrito');
+    expect(page.texts('button')).not.toContain('Sin stock');
+  });
+
+  it('solo deja enviar una cantidad entera que alcance, y sigue el stock en vivo', async () => {
+    const page = await open();
+    await page.answer();
+    await page.openDialog();
+
+    for (const [value, problem] of [
+      ['4', 'Puedes agregar hasta 3'],
+      ['0', 'Escribe un número entero desde 1'],
+      ['1.5', 'Escribe un número entero desde 1'],
+      ['', ''],
+    ] as const) {
+      await page.units(value);
+      expect(page.problem()).toBe(problem);
+      expect(page.aria()).toBe('true');
+      await page.send();
+    }
+    page.http.verify();
+
+    await page.units('3');
+    expect(page.aria()).toBe('false');
+    await page.event(moved(JACKET.sku, 5, 4));
+    expect(page.text('#add-note')).toContain('Queda 1 disponible.');
+    expect(page.problem()).toBe('Puedes agregar hasta 1');
+    await page.event(moved(JACKET.sku, 5, 5));
+    expect(page.problem()).toBe('No quedan más unidades para agregar');
+  });
+
+  it('cuenta lo que ya está en el carrito', async () => {
+    remember(2);
+    const page = await open();
+    await page.answer();
+    void TestBed.inject(CartStore).load();
+    await (await page.call('GET', `${CARTS}/c-1`)).reply(cartOf(2));
+    await page.openDialog();
+
+    expect(page.text('#add-note')).toContain('Quedan 3 disponibles, y ya tienes 2 en el carrito.');
+    await page.units('2');
+    expect(page.problem()).toBe('Puedes agregar hasta 1');
+  });
+
+  it('si el carrito había vencido, avisa que se armó de nuevo', async () => {
+    remember(1);
+    const page = await open();
+    await page.answer();
+    await page.openDialog();
+    await page.send();
+    await (await page.call('GET', `${CARTS}/c-1`)).reply({ error: 'CartExpiredError' }, 410);
+    await (await page.call('POST', CARTS)).reply(cartOf(0, 'c-2'), 201);
+    const item = await page.call('POST', `${CARTS}/c-2/items`);
+    expect(item.body).toEqual({ sku: JACKET.sku, quantity: 2 });
+    await item.reply(cartOf(2, 'c-2'));
+
+    await vi.waitFor(() => {
+      expect(toasts()).toEqual([
+        'Tu carrito había vencido: lo armamos de nuevo con los precios de hoy. Agregaste 1 × Chaqueta cortaviento',
+      ]);
+    });
+  });
+
+  it('con una compra sin resultado no agrega y lo explica', async () => {
+    const page = await open();
+    await page.answer();
+    vi.spyOn(TestBed.inject(CartStore), 'add').mockResolvedValue('locked');
+    await page.openDialog();
+    await page.send();
+    await vi.waitFor(() => {
+      expect(page.problem()).toContain('Tu compra se está procesando');
+    });
+    // Al cambiar la cantidad, el mensaje del intento anterior ya no corresponde.
+    await page.units('2');
+    expect(page.problem()).toBe('');
+  });
+
+  it('si falla lo dice en el diálogo, y distingue cuando no se sabe si se agregó', async () => {
+    remember(1);
+    const page = await open();
+    await page.answer();
+    void TestBed.inject(CartStore).load();
+    await (await page.call('GET', `${CARTS}/c-1`)).reply(cartOf(1));
+    await page.openDialog();
+
+    await page.send();
+    const rejected = { error: 'InsufficientStockError', detail: 'No alcanza el stock' };
+    await (await page.call('POST', `${CARTS}/c-1/items`)).reply(rejected, 422);
+    await (await page.call('GET', `${CARTS}/c-1`)).reply(cartOf(1));
+    await vi.waitFor(() => {
+      expect(page.problem()).toBe('No alcanza el stock');
+    });
+
+    await page.send();
+    await (await page.call('POST', `${CARTS}/c-1/items`)).reply({}, 0);
+    await (await page.call('GET', `${CARTS}/c-1`)).reply({}, 0);
+    await vi.waitFor(() => {
+      expect(page.problem()).toContain('No sabemos si se agregó');
+    });
+    page.http.verify();
+  });
+
+  it.each([
+    [201, 'Agregaste 1 × Chaqueta cortaviento al carrito'],
+    [500, /^Chaqueta cortaviento: /],
+  ])(
+    'si se cierra antes de la respuesta (%i), el resultado se avisa igual',
+    async (status, text) => {
+      const page = await open();
+      await page.answer();
+      await page.openDialog();
+      await page.send();
+      await page.click('Volver');
+      await (await page.call('POST', CARTS)).reply(cartOf(0), status);
+      if (status === 201) {
+        await (await page.call('POST', `${CARTS}/c-1/items`)).reply(cartOf(1));
+      }
+      await vi.waitFor(() => {
+        expect(toasts()).toEqual([expect.stringMatching(text)]);
+      });
+    },
+  );
 });
 
 describe('ficha del producto', () => {

@@ -11,6 +11,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Permissions, Store } from '@orderflow/api';
 import { Icon, ProductCard, StateMessage } from '@orderflow/ui';
+import { AddToCart } from './add-to-cart';
 import { AdjustStock } from './adjust-stock';
 import { CatalogData } from './catalog-data';
 import { CatalogFilters } from './catalog-filters';
@@ -20,7 +21,7 @@ import { ProductSheet } from './product-sheet';
 
 @Component({
   selector: 'of-catalog-page',
-  imports: [AdjustStock, CatalogFilters, Icon, ProductCard, ProductSheet, StateMessage],
+  imports: [AddToCart, AdjustStock, CatalogFilters, Icon, ProductCard, ProductSheet, StateMessage],
   providers: [CatalogData],
   templateUrl: './catalog-page.html',
   styleUrl: './catalog-page.css',
@@ -76,8 +77,10 @@ export class CatalogPage {
 
   private readonly openSku = signal<string | null>(null);
   private readonly adjustSku = signal<string | null>(null);
+  private readonly addSku = signal<string | null>(null);
   protected readonly opened = computed(() => this.find(this.openSku()));
   protected readonly adjusting = computed(() => this.find(this.adjustSku()));
+  protected readonly adding = computed(() => this.find(this.addSku()));
 
   /** Lo que tiene el foco en esta vista; `null` si el usuario lo sacó. */
   private focused: HTMLElement | null = null;
@@ -125,6 +128,11 @@ export class CatalogPage {
   protected adjust(sku: string | null): void {
     this.openSku.set(null);
     this.adjustSku.set(sku);
+  }
+
+  protected add(sku: string | null): void {
+    this.openSku.set(null);
+    this.addSku.set(sku);
   }
 
   protected clearFilters(): void {
