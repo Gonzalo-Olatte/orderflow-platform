@@ -4,7 +4,7 @@ import { filter, firstValueFrom, fromEvent, Observable } from 'rxjs';
 import { ApiError, generalMessage } from './api-error';
 import type { CartItemOut, CartOut, PriceChangeOut } from './generated/orders/models';
 import { OrdersClient } from './generated/orders/services';
-import { Purchases } from './purchases';
+import { OpenPurchase, Purchases } from './purchases';
 
 const STORAGE_KEY = 'orderflow.cart';
 
@@ -44,7 +44,7 @@ export class CartStore {
   private readonly lost = signal<readonly SavedItem[] | null>(null);
   private readonly currentFailure = signal<string | null>(null);
   private readonly changes = signal(0);
-  /** El último carrito cuya compra terminó en esta pestaña: el cliente ya vio el resultado. */
+  /** El último carrito comprado desde esta pestaña: el cliente ya vio el resultado. */
   private settled: string | undefined;
   private last: Promise<unknown> = Promise.resolve();
   private nextLoad: Promise<void> | null = null;
@@ -77,14 +77,17 @@ export class CartStore {
   constructor() {
     // Al conocerse el resultado de una compra, el carrito cambió: se compró, o la rechazó un precio o el
     // stock. Vale también si el cliente ya salió de la vista.
-    let buying: string | undefined;
+    let buying: { id: string | undefined; open: OpenPurchase } | null = null;
     effect(() => {
-      const open = this.purchase() && this.id();
-      if (buying !== undefined && open === undefined) {
-        this.settled = buying;
+      const open = this.purchase();
+      if (buying !== null && open === undefined) {
+        const { id, open: finished } = buying;
+        void finished.reply?.then(({ status }) => {
+          if (status === 'created') this.settled = id;
+        });
         untracked(() => void this.load());
       }
-      buying = open;
+      buying = open === undefined ? null : { id: this.id(), open };
     });
     // Otra pestaña cambió el carrito, lo compró (queda sin guardar) o empezó uno nuevo.
     fromEvent<StorageEvent>(window, 'storage')
@@ -94,7 +97,11 @@ export class CartStore {
       )
       .subscribe(() => {
         const other = stored();
-        if (other !== null) this.saved.set(other);
+        if (other !== null) {
+          // Ya no hay un vencido que rearmar: hay que leer el que empezó la otra.
+          if (other.cart_id !== this.saved()?.cart_id) this.lost.set(null);
+          this.saved.set(other);
+        }
         void this.load();
       });
   }
@@ -176,9 +183,12 @@ export class CartStore {
   }
 
   private async place(sku: string, quantity: number): Promise<AddResult> {
-    const unreadable = this.unread() ? await this.read() : null;
-    // Sin saber qué tiene el carrito guardado, armar otro lo perdería.
-    if (unreadable !== null) throw unreadable;
+    // Sin saber qué tiene el carrito guardado, armar otro lo perdería. Se repite si otra pestaña lo reemplazó
+    // mientras se leía.
+    while (this.unread()) {
+      const unreadable = await this.read();
+      if (unreadable !== null) throw unreadable;
+    }
     const cart = this.cart();
     if (cart !== null && !this.bought()) {
       if (this.purchase()) return 'locked';
@@ -190,7 +200,10 @@ export class CartStore {
         // Se perdió la respuesta, no el envío: repetirlo sumaría dos veces.
         if (this.quantityOf(sku) === before + quantity) return 'added';
         // Sin respuesta, el servidor puede estar aplicándolo todavía aunque la relectura no lo muestre.
-        const unsure = failure.status === 0 || (failure.status >= 500 && this.failure() !== null);
+        // Un 502 o un 504 los responde un intermediario, que tampoco sabe si se aplicó.
+        const unsure =
+          [0, 502, 504].includes(failure.status) ||
+          (failure.status >= 500 && this.failure() !== null);
         if (unsure) return 'unknown';
         throw failure;
       }
@@ -251,7 +264,8 @@ export class CartStore {
         this.show(null);
         this.lost.set(saved.items);
       } else if (error.code !== null && [404, 410, 422].includes(error.status)) {
-        // Lo dice la API, y no un intermediario mientras ella no está: no existe, venció vacío o lo guardado no es un carrito: no hay nada que recuperar.
+        // Lo dice la API, y no un intermediario mientras ella no está: no existe, venció vacío o lo guardado
+        // no es un carrito. No hay nada que recuperar.
         this.show(null);
         this.save(null);
       } else {

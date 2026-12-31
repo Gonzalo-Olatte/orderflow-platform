@@ -312,6 +312,7 @@ describe('una respuesta perdida', () => {
 
   it.each([
     [0, 200],
+    [504, 200],
     [500, 0],
   ])('si no se sabe si se agregó lo dice (%i, relectura %i)', async (status, reading) => {
     const { cart, open, fail, answer } = start();
@@ -460,6 +461,22 @@ describe('la compra', () => {
     expect(cart.cart()).toBeNull();
   });
 
+  it('si aquí se rechazó y otra pestaña lo compró después, se conserva hasta que el cliente lo ve', async () => {
+    const { cart, open, settle, http, answer } = start();
+    await open({ A: 1 });
+    void TestBed.inject(Purchases).send({ cart_id: 'c-1' });
+    await settle();
+    http
+      .expectOne(`${CARTS}/c-1/checkout`)
+      .flush({ error: 'InsufficientStockError' }, { status: 409, statusText: 'x' });
+    await answer('GET', '/c-1', cartOf({ A: 1 }));
+    void cart.load();
+    await answer('GET', '/c-1', cartOf({ A: 1 }, { order_id: 'o-1' }));
+
+    cart.dismissBought(false);
+    expect(cart.bought()).toBe(true);
+  });
+
   it('solo deja de mostrar uno comprado, y no mientras la compra sigue en camino', async () => {
     const { cart, open, settle, http, answer } = start();
     await open({ A: 2 });
@@ -508,6 +525,38 @@ describe('otra pestaña', () => {
     expect(cart.units()).toBe(3);
   });
 
+  it('si renovó el vencido y no se puede leer, no se arma otro encima', async () => {
+    remember({ A: 1 });
+    const { cart, fail } = start();
+    void cart.load();
+    await fail('GET', '/c-1', 410, { error: 'CartExpiredError' });
+    remember({ A: 1, B: 2 }, 'c-9');
+    notify(KEY);
+    await fail('GET', '/c-9', 0);
+
+    expect(cart.expired()).toBe(false);
+    expect(cart.unread()).toBe(true);
+    await cart.renew();
+    expect(saved()).toMatchObject({ cart_id: 'c-9' });
+  });
+
+  it('si reemplaza el carrito mientras se lee para agregar, se agrega al nuevo', async () => {
+    remember({ A: 1 });
+    const { cart, settle, http, answer } = start();
+    const adding = cart.add('B', 1);
+    await settle();
+    remember({ C: 2 }, 'c-9');
+    notify(KEY);
+    http.expectOne(`${CARTS}/c-1`).flush(cartOf({ A: 1 }));
+    await answer('GET', '/c-9', cartOf({ C: 2 }, { cart_id: 'c-9' }));
+    const both = cartOf({ C: 2, B: 1 }, { cart_id: 'c-9' });
+    await answer('POST', '/c-9/items', both);
+    await answer('GET', '/c-9', both);
+
+    expect(await adding).toBe('added');
+    expect(cart.units()).toBe(3);
+  });
+
   it('si el carrito que armó no se puede leer, no lo pierde', async () => {
     const { cart, answer, fail } = start();
     const adding = outcome(cart.add('A', 1));
@@ -548,6 +597,15 @@ describe('otra pestaña', () => {
       items: accepted.items.map((item) => ({ ...item, unit_price: '1200.00' })),
     });
     expect(localStorage.getItem(KEY)).not.toBe(before);
+  });
+
+  it('muestra las cantidades que cambió la otra en el mismo carrito', async () => {
+    const { cart, open, answer } = start();
+    await open({ A: 1 });
+    remember({ A: 4 });
+    notify(KEY);
+    await answer('GET', '/c-1', cartOf({ A: 4 }));
+    expect(cart.quantityOf('A')).toBe(4);
   });
 
   it('reconoce que la otra lo compró', async () => {
